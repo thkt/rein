@@ -17,21 +17,24 @@ function problems(analysis: string, report: Record<string, unknown>) {
 
 try {
   const analysis = process.argv[2] ?? '';
-  assert(analysis === 'health' || analysis === 'dead-code', `Unknown fallow analysis: ${analysis}`);
   // 閾値と規則の有効・無効は.fallowrc.jsonに置く。
-  const options =
-    analysis === 'health'
-      ? ['--complexity']
-      : [
-          '--unused-files',
-          '--unused-exports',
-          '--unused-types',
-          '--unused-deps',
-          '--unlisted-deps',
-          '--unresolved-imports',
-          '--circular-deps',
-          '--fail-on-issues',
-        ];
+  const options = new Map([
+    ['health', ['--complexity']],
+    [
+      'dead-code',
+      [
+        '--unused-files',
+        '--unused-exports',
+        '--unused-types',
+        '--unused-deps',
+        '--unlisted-deps',
+        '--unresolved-imports',
+        '--fail-on-issues',
+      ],
+    ],
+    ['architecture', ['--cycles', '--fail-on-issues']],
+  ]).get(analysis);
+  assert(options, `Unknown fallow analysis: ${analysis}`);
   const result = spawnSync(
     process.execPath,
     [
