@@ -5,7 +5,7 @@ import { mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { createRequire } from 'node:module';
 import { pathToFileURL } from 'node:url';
-import { readObject, assertObject } from './values.ts';
+import { readObject, assertObject, versionAtLeast } from './values.ts';
 import { isAssurance, repoPath } from './config.ts';
 import { runtimePath } from './installed.ts';
 import { runSelection, isFullRunInput, selectQuality, type TestContext } from './selection.ts';
@@ -31,7 +31,7 @@ async function reachByVitest(
 ) {
   const reached = new Map<string, string[]>();
   const assuranceOnly = new Map<string, true | string[]>();
-  // experimental.recordDependenciesが有効だと、Vitestは手元の依存記録だけで到達先を決めます（vitest 5.1.0のRecordedModulesResolver）。
+  // experimental.recordDependenciesが有効だと、Vitestは手元の依存記録だけで到達先を決めます（vitest 5.1.2のRecordedModulesResolver）。
   // 記録はテストを実行した時点のimportで、取り込んだ変更でimportが増えても古いままです。
   // importのつながりは、実行時に組み立てたパスのimportを追えません。両方で照会し、どちらかで届くテストを届く先にします。
   // sinceLastRunは設定の解決でこの値を有効へ戻すため、作成時の指定ではなく解決後の値を切り替えます。
@@ -113,9 +113,9 @@ async function selectVitest(ctx: TestContext, apiPath: string) {
       const api: unknown = await import(pathToFileURL(apiPath).href);
       vitestAPI(api);
       const parsed = api.parseCLI(['vitest', 'related', ...pending, ...config.testArgs, '--run']);
-      // VitestのCLIは--excludeをcliExcludeへ移し、設定ファイルのexcludeへ足します（vitest 5.1.0のnormalizeCliOptions）。
+      // VitestのCLIは--excludeをcliExcludeへ移し、設定ファイルのexcludeへ足します（vitest 5.1.2のnormalizeCliOptions）。
       // parseCLIの結果はexcludeのままで、そのまま渡すと設定ファイルのexcludeを置き換えます。
-      const { exclude: parsedExclude, ...options } = parsed.options;
+      const { exclude: parsedExclude, related: _relatedSetPerQuery, ...options } = parsed.options;
       const context = await api.createVitest('test', {
         ...options,
         ...(parsedExclude === undefined ? {} : { cliExclude: [parsedExclude].flat() }),
@@ -149,6 +149,10 @@ export async function runVitestTests(ctx: TestContext) {
   assertObject(installed.bin);
   assert(typeof installed.bin.vitest === 'string', 'Vitestの公開CLIがありません');
   const cli = join(dirname(packagePath), installed.bin.vitest);
+  assert(typeof installed.version === 'string', 'Vitestのバージョンがありません');
+  const relatedCommand = versionAtLeast(installed.version, '5.1.0')
+    ? ['related', '--no-since-last-run']
+    : ['related'];
   const exclude = config.assurance.flatMap((path) => ['--exclude', excludePattern(root, path)]);
   // 到達先の照会でVitestがprocess.envへNODE_ENV=developmentなどを書き込むため、照会の前の環境を実行へ渡します。
   const env = { ...process.env };
@@ -156,7 +160,7 @@ export async function runVitestTests(ctx: TestContext) {
   // テストが失敗しても表示が残るよう、実行の前に出します。
   return runSelection(selected, async (ready) => {
     const selection =
-      ready.kind === 'all' ? ['run', ...quality] : ['related', ...ready.files, '--run'];
+      ready.kind === 'all' ? ['run', ...quality] : [...relatedCommand, ...ready.files, '--run'];
     const dir = await mkdtemp(join(tmpdir(), 'feedback-vitest-'));
     try {
       const report = join(dir, 'results.json');

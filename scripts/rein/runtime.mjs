@@ -87,6 +87,22 @@ function hasErrorCode(error, code) {
 function sha256(body) {
   return createHash("sha256").update(body).digest("hex");
 }
+function parseVersion(text) {
+  return /^(\d+)\.(\d+)\.(\d+)/.exec(text ?? "")?.slice(1).map(Number);
+}
+function versionAtLeast(version, minimum) {
+  const [actual, required] = [parseVersion(version), parseVersion(minimum)];
+  if (!actual || !required) {
+    return false;
+  }
+  for (const [index, part] of required.entries()) {
+    const found = actual[index] ?? 0;
+    if (found !== part) {
+      return found > part;
+    }
+  }
+  return true;
+}
 var bufferLimit = 64 * 1024 * 1024;
 var gitError = (args, stderr) => new Error(`git ${args.join(" ")} failed: ${stderr}`);
 function gitSync(cwd, args, env) {
@@ -1316,7 +1332,7 @@ async function selectVitest(ctx, apiPath) {
       const api = await import(pathToFileURL2(apiPath).href);
       vitestAPI(api);
       const parsed = api.parseCLI(["vitest", "related", ...pending, ...config.testArgs, "--run"]);
-      const { exclude: parsedExclude, ...options } = parsed.options;
+      const { exclude: parsedExclude, related: _relatedSetPerQuery, ...options } = parsed.options;
       const context = await api.createVitest("test", {
         ...options,
         ...parsedExclude === undefined ? {} : { cliExclude: [parsedExclude].flat() },
@@ -1342,11 +1358,13 @@ async function runVitestTests(ctx) {
   assertObject(installed.bin);
   assert9(typeof installed.bin.vitest === "string", "Vitestの公開CLIがありません");
   const cli = join11(dirname5(packagePath), installed.bin.vitest);
+  assert9(typeof installed.version === "string", "Vitestのバージョンがありません");
+  const relatedCommand = versionAtLeast(installed.version, "5.1.0") ? ["related", "--no-since-last-run"] : ["related"];
   const exclude = config.assurance.flatMap((path) => ["--exclude", excludePattern(root, path)]);
   const env = { ...process.env };
   const selected = await selectVitest(ctx, require2.resolve("vitest/node"));
   return runSelection(selected, async (ready) => {
-    const selection = ready.kind === "all" ? ["run", ...quality] : ["related", ...ready.files, "--run"];
+    const selection = ready.kind === "all" ? ["run", ...quality] : [...relatedCommand, ...ready.files, "--run"];
     const dir = await mkdtemp2(join11(tmpdir2(), "feedback-vitest-"));
     try {
       const report = join11(dir, "results.json");
