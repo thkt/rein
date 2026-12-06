@@ -251,6 +251,23 @@ test('導入先に置くlintの手順の終わり方の節は、見直した規�
   expect(positions).toEqual(positions.toSorted((a, b) => a - b));
 });
 
+test('導入先に置くlintの手順は、判別の基準の例を1か所だけ持ち、指摘を数える節の中に置く', async () => {
+  const procedure = await bundledReference('improve-lint.md');
+  const lines = procedure.split('\n');
+  const exampleLines = lines.flatMap((line, index) =>
+    line.includes('Buttonの余白を利用側で変えない') ? [index] : [],
+  );
+  expect(exampleLines).toHaveLength(1);
+  const countHeading = lines.indexOf('## 指摘を数える');
+  expect(countHeading).toBeGreaterThan(-1);
+  const nextHeading = lines.findIndex(
+    (line, index) => index > countHeading && line.startsWith('## '),
+  );
+  expect(nextHeading).toBeGreaterThan(countHeading);
+  expect(Number(exampleLines[0])).toBeGreaterThan(countHeading);
+  expect(Number(exampleLines[0])).toBeLessThan(nextHeading);
+});
+
 test('改善の手順とlintの手順は、開いているPRを両方の接頭辞で数える同じgh pr listの行を持ち、branchを自分の接頭辞で作る', async () => {
   const prefixes = [
     ['improve-tests.md', 'rein/improve-tests-'],
