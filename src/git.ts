@@ -51,7 +51,7 @@ export function resolveCommit(root: string, ref: string, subject: string): strin
 }
 
 /** baseは比較元の候補で、commitはその指すcommit。決められない場合はnullで、reasonがその理由である。 */
-export type DefaultBase = { base: string; commit: string } | { base: null; reason: string };
+type DefaultBase = { base: string; commit: string } | { base: null; reason: string };
 
 /** origin/HEADの指す先を優先し、なければmainとmasterのうち1つだけある方を比較元の候補にする。 */
 export function defaultBase(root: string): DefaultBase {

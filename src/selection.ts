@@ -36,7 +36,7 @@ type Source = {
   reach: (changes: Change[], fullRunKnown: boolean) => Promise<Reachability | undefined>;
 };
 
-export type Selection = Awaited<ReturnType<typeof selectQuality>>;
+type Selection = Awaited<ReturnType<typeof selectQuality>>;
 
 function classifyInputs({ root, quality, changes, config, verified }: TestContext) {
   const declared = new Set<string>();
