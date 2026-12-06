@@ -222,6 +222,7 @@ test('導入先に置く改善の手順は、ほかの手順書へのリンク�
 test('導入先に置くlintの手順は、見出しを持ち、ほかの手順書へのリンクを持たない', async () => {
   const procedure = await bundledReference('improve-lint.md');
   expect(procedure).toContain('# lintの規則の提案の手順');
+  expect(procedure).toContain('\n## 採用した規則の見直し\n');
   expect(procedure).not.toMatch(/\]\((?!https:)[^)]*\)/);
 });
 
