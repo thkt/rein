@@ -855,8 +855,8 @@ var mutator = "@mizchi/mutator";
 function needsMutator(config, inspected) {
   if (!config.mutation)
     return !1;
-  const declared = [inspected.devDependencies[mutator], inspected.dependencies[mutator]], different = declared.find((version) => version !== void 0 && version !== "0.5.5");
-  assert8(different === void 0, `\u65E2\u5B58\u306E\u30D0\u30FC\u30B8\u30E7\u30F3\u3092\u7F6E\u63DB\u3057\u307E\u305B\u3093: ${mutator}=${different}\u3002${"0.5.5"}\u306B\u305D\u308D\u3048\u308B\u304B\u3001.rein.json\u306Emutation\u3092false\u306B\u3057\u3066\u304F\u3060\u3055\u3044`);
+  const declared = [inspected.devDependencies[mutator], inspected.dependencies[mutator]], different = declared.find((version) => version !== void 0 && version !== "0.5.7");
+  assert8(different === void 0, `\u65E2\u5B58\u306E\u30D0\u30FC\u30B8\u30E7\u30F3\u3092\u7F6E\u63DB\u3057\u307E\u305B\u3093: ${mutator}=${different}\u3002${"0.5.7"}\u306B\u305D\u308D\u3048\u308B\u304B\u3001.rein.json\u306Emutation\u3092false\u306B\u3057\u3066\u304F\u3060\u3055\u3044`);
   return declared.every((version) => version === void 0);
 }
 var legacyAffected = "test:affected", affectedScript = `${runtimePath} affected`;
@@ -947,7 +947,7 @@ async function apply(root, inspected, feedback) {
     feedback
   ].map(shellQuote).join(" "), run = setupRunner(retryCommand);
   await classification(root, config, run);
-  const commands = reconcileCommands(config, inspected.scripts, feedback), { updates } = planGeneratedFiles(root, config, inspected.packageManager, "apply"), current = needsMutator(config, inspected) ? addDevDependencies(root, inspected.packageManager, [[mutator, "0.5.5"]]) : inspected, nextPackage = { ...current.pkg, scripts: { ...current.scripts, ...commands } };
+  const commands = reconcileCommands(config, inspected.scripts, feedback), { updates } = planGeneratedFiles(root, config, inspected.packageManager, "apply"), current = needsMutator(config, inspected) ? addDevDependencies(root, inspected.packageManager, [[mutator, "0.5.7"]]) : inspected, nextPackage = { ...current.pkg, scripts: { ...current.scripts, ...commands } };
   if (JSON.stringify(nextPackage) !== JSON.stringify(current.pkg))
     updates.set("package.json", `${JSON.stringify(nextPackage, null, 2)}
 `);

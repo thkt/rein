@@ -32,8 +32,8 @@ type DependencyRecords =
   | { kind: 'rejected'; reason: string; error?: unknown }
   | { kind: 'valid'; entries: Map<string, Entry> };
 
-export type RecordChanges = Pick<AffectedChanges, 'changed' | 'outside' | 'ancestorLockfiles'>;
-export type RecordedReads = Record<keyof RecordedInputs, Iterable<string>>;
+type RecordChanges = Pick<AffectedChanges, 'changed' | 'outside' | 'ancestorLockfiles'>;
+type RecordedReads = Record<keyof RecordedInputs, Iterable<string>>;
 // keep は以前の値を保持し、drop は削除する。入力集合はバッチの結果を採用できるときだけ保存する。
 export type FileUpdate = 'keep' | 'drop' | { inputs: Set<string>; failed: boolean };
 type ListingKind = 'list' | 'tree';

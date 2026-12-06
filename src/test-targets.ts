@@ -9,7 +9,7 @@ import type { Run } from './command.ts';
 import { gitRoot } from './inspect.ts';
 import { errorMessage, isRecord, nearestFile } from './values.ts';
 
-export type TestTargetOptions = {
+type TestTargetOptions = {
   tsconfigs: string[];
   linter: string | undefined;
   lintPaths: string[];

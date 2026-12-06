@@ -25,7 +25,7 @@ import {
 export type MutationRequest = { module: string; key: string | undefined; withAssurance: boolean };
 
 type Judged = ReturnType<typeof readJudged>[number];
-export type Item = Judged['item'];
+type Item = Judged['item'];
 
 export type MutationReport = Record<'survived' | 'uncovered' | 'timedOut', Item[]> & {
   errors: (Item & { reason: string })[];
