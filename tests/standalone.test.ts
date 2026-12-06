@@ -226,6 +226,31 @@ test('導入先に置くlintの手順は、見出しを持ち、ほかの手順�
   expect(procedure).not.toMatch(/\]\((?!https:)[^)]*\)/);
 });
 
+test('導入先に置くlintの手順は、既定のブランチの名前を読むコマンドを1行だけ持ち、採用した規則の見直しより前に置く', async () => {
+  const procedure = await bundledReference('improve-lint.md');
+  const lines = procedure.split('\n');
+  const commandLines = lines.flatMap((line, index) =>
+    line.startsWith('gh repo view --json defaultBranchRef') ? [index] : [],
+  );
+  expect(commandLines).toHaveLength(1);
+  const reviewHeading = lines.indexOf('## 採用した規則の見直し');
+  expect(reviewHeading).toBeGreaterThan(-1);
+  expect(Number(commandLines[0])).toBeLessThan(reviewHeading);
+});
+
+test('導入先に置くlintの手順の終わり方の節は、見直した規則、候補、採らなかった指摘の欄をこの順で決める', async () => {
+  const procedure = await bundledReference('improve-lint.md');
+  const section = /\n## 終わり方\n([\s\S]*?)(?=\n## )/.exec(procedure)?.[1] ?? '';
+  const positions = ['「見直した規則」', '「候補」', '「採らなかった指摘」'].map((field) =>
+    section.indexOf(field),
+  );
+  expect(
+    positions.every((position) => position >= 0),
+    positions.join(','),
+  ).toBe(true);
+  expect(positions).toEqual(positions.toSorted((a, b) => a - b));
+});
+
 test('改善の手順とlintの手順は、開いているPRを両方の接頭辞で数える同じgh pr listの行を持ち、branchを自分の接頭辞で作る', async () => {
   const prefixes = [
     ['improve-tests.md', 'rein/improve-tests-'],
