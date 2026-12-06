@@ -1,0 +1,44 @@
+id: no-code-comment
+valid:
+  - |
+    export function sum(a: number, b: number): number {
+      return a + b;
+    }
+  - |
+    // why-not: 例外を投げると呼び出し元の後始末が走らない
+    export const fallback = 0;
+  - |
+    // source: https://example.com/spec
+    export const limit = 64;
+  - |
+    // oxlint-disable-next-line no-console
+    console.log('x');
+  - |
+    /* oxlint-disable no-console */
+    console.log('x');
+  - |
+    // @ts-expect-error 型定義に無い引数を渡す
+    run(1);
+  - |
+    /// <reference types="bun" />
+    export const version = Bun.version;
+  - |
+    export const text = '// コメントではない文字列';
+invalid:
+  - |
+    /**
+     * 合計を返す。
+     */
+    export function sum(a: number, b: number): number {
+      return a + b;
+    }
+  - |
+    export function sum(a: number, b: number): number {
+      // 足し算をする。
+      return a + b;
+    }
+  - |
+    export const limit = 64; // 上限
+  - |
+    /* 合計を返す。 */
+    export const sum = (a: number, b: number): number => a + b;

@@ -1,0 +1,15 @@
+id: no-code-comment
+language: TypeScript
+severity: warning
+message: コードにコメントを書かない。意図は名前、型、テスト名に載せる
+note: 書けるのは、lintや型検査への指示と、why-not:かsource:で始まる1行のコメントに限る
+files:
+  - scripts/**/*.ts
+  - src/**/*.ts
+  - tests/**/*.ts
+ignores:
+  - scripts/rein/**
+rule:
+  kind: comment
+  not:
+    regex: '^(//\s*(why-not:|source:|oxlint-|eslint-|biome-ignore|ast-grep-ignore|@ts-)|///\s*<reference\s|/\*\s*(oxlint-|eslint-))'
