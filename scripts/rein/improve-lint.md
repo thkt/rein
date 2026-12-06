@@ -25,8 +25,8 @@ package managerは、`package.json`の`packageManager`か、lockfile（`package-
 | package manager | `check:feedback`の起動 | ast-grepの起動 | ast-grepを入れるコマンド |
 | --- | --- | --- | --- |
 | npm | `npm run check:feedback` | `npx ast-grep <引数>` | `npm install --save-dev --save-exact @ast-grep/cli` |
-| pnpm | `pnpm check:feedback` | `pnpm exec ast-grep <引数>` | `pnpm add --save-dev --save-exact @ast-grep/cli` |
-| Bun | `bun run check:feedback` | `bun x ast-grep <引数>` | `bun add --dev --exact @ast-grep/cli` |
+| pnpm | `pnpm check:feedback` | `pnpm exec ast-grep <引数>` | `pnpm add --save-dev --save-exact --allow-build=@ast-grep/cli @ast-grep/cli` |
+| Bun | `bun run check:feedback` | `bun x ast-grep <引数>` | `bun add --dev --exact --trust @ast-grep/cli` |
 
 `@ast-grep/cli`は、`sg`と`ast-grep`の2つのコマンドを入れる。`sg`を呼ぶと非推奨の警告が出るため、`ast-grep`を呼ぶ。
 
@@ -210,7 +210,8 @@ linterによっては、警告でも非ゼロで終わる。たとえば、`--de
 
 - `check:feedback`が走らせる既存のlinterの設定ファイル
 - ast-grepの`sgconfig.yml`、規則のファイル、規則のテストのファイル
-- 初めてast-grepの規則を足すときの`package.json`。変えるのは、`devDependencies`の`@ast-grep/cli`と、`scripts`の`check:feedback`だけである
+- 初めてast-grepの規則を足すときの`package.json`。変えるのは、`devDependencies`の`@ast-grep/cli`と、`scripts`の`check:feedback`と、`trustedDependencies`の`@ast-grep/cli`だけである
+- 初めてast-grepの規則を足すときの`pnpm-workspace.yaml`。変えるのは、`allowBuilds`の`@ast-grep/cli`だけである
 - 初めてast-grepの規則を足すときのlockfile
 
 ## PRを作る前の確認
