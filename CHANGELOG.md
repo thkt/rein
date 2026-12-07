@@ -2,6 +2,11 @@
 
 [更新手順](README.md#更新する) · [リリース日と関連PR](https://github.com/thkt/rein/releases) · [過去の検証条件と詳細](https://github.com/thkt/feedback-loop/blob/b10493236f1932f00203186eccad25c50c53d45f/CHANGELOG.md)
 
+## 0.6.1
+
+- Bun のテストが別のディレクトリで子 Bun を起動しても、`mutation` が最後まで動くようにしました。
+- Bun で失敗したテストがあるときは、変更をすべて元に戻しても `check:feedback` がそのテストだけを再実行します。
+
 ## 0.6.0
 
 - 名前を feedback-loop から rein へ変えました。マーケットプレイスは `rein`、プラグインとスキルは `setup-rein`、設定ファイルは `.rein.json`、導入版は `scripts/rein/`、依存記録は `.rein-records/`、環境変数は `REIN_*` です。旧名は読みません。（[#347](https://github.com/thkt/rein/pull/347)）

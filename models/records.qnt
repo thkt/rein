@@ -88,11 +88,9 @@ module records {
       if (dropAllOnFailure and failed != Set()) {
         Set()
       } else if (failed.contains(t)) {
-        rec.get(t).filter(r => adopted(adoption, r, base, work)).map(r => {
-          inputs: snapshot(r.inputs.keys().union(reads(t, work)), work),
-          base: base,
-          failed: true,
-        })
+        val prior = rec.get(t).filter(r => adopted(adoption, r, base, work))
+        val inputs = prior.fold(reads(t, work), (files, r) => files.union(r.inputs.keys()))
+        Set({ inputs: snapshot(inputs, work), base: base, failed: true })
       } else if (sel.contains(t)) {
         Set({ inputs: snapshot(reads(t, work), work), base: base, failed: false })
       } else {

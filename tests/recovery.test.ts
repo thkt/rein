@@ -190,16 +190,36 @@ test('選んだqualityが失敗したら、Bunの--changedが外したqualityの
   );
 });
 
+for (const warm of [false, true]) {
+  test(`バグを完全に戻したcheck:feedbackは失敗したqualityだけを一度再実行する（事前の成功記録: ${warm}）`, async () => {
+    await installedFixture(files, async (f) => {
+      if (warm) {
+        await seed(f);
+      }
+      const feedback = ['run', 'check:feedback'];
+      await writeFile(join(f.repo, 'src/input.ts'), 'export const value = 0;\n');
+      expect(expectFailure(run(f, feedback)).output).toContain(failedLine('a'));
+
+      await writeFile(join(f.repo, 'src/input.ts'), files['src/input.ts']);
+      expect(git(f.repo, 'status', '--porcelain')).toBe('');
+      const retried = expectSuccess(run(f, feedback));
+      expectPartialQuality(retried, 1, [passedLine('a')], [passedLine('b')]);
+      const cleared = expectFailure(run(f, feedback));
+      expect(cleared.output).toContain('変更なし: テストを実行しません');
+      expect(cleared.output).not.toContain(passedLine('a'));
+    });
+  });
+}
+
 async function commitBreakingChange(
   f: Fixture,
-  env: NodeJS.ProcessEnv = {},
   [nextPath, nextContent] = ['test/b.test.ts', files['test/b.test.ts'] + '\n'],
 ) {
   await writeFile(join(f.repo, 'src/input.ts'), 'export const value = 0;\n');
-  expectFailure(run(f, ['run', 'check:affected'], env));
+  expectFailure(run(f, ['run', 'check:affected']));
   commitFixture(f.repo, 'break');
   const unchanged = expectFailure(run(f, ['run', 'check:affected']));
-  expect(unchanged.output).toContain('変更なし: テストを実行しません');
+  expectOutputToContain(unchanged, 'test/a.test.ts:', '検査失敗または取消: 1');
   await writeFile(join(f.repo, nextPath), nextContent);
   return run(f, ['run', 'check:affected']);
 }
@@ -214,9 +234,7 @@ test('落ちたqualityを壊した変更が比較元に入っても、届かな�
 
 test('落ちたqualityを壊した変更が比較元に入った後、壊し方の記録ファイルだけの変更でも落ちたqualityを選んで失敗する', async () => {
   await seededFixture(files, async (f) => {
-    const result = expectFailure(
-      await commitBreakingChange(f, {}, ['mutator.accepted.json', '[]\n']),
-    );
+    const result = expectFailure(await commitBreakingChange(f, ['mutator.accepted.json', '[]\n']));
     expect(result.output).toContain(failedLine('a'));
     expect(result.output).not.toContain('変更なし: 壊し方の記録ファイルの変更だけのため');
   });
@@ -231,7 +249,7 @@ test('落ちたqualityを壊した変更が比較元に入った後、ignoredCha
     },
     async (f) => {
       const result = expectFailure(
-        await commitBreakingChange(f, {}, ['docs/note.md', '# note\n\nchanged\n']),
+        await commitBreakingChange(f, ['docs/note.md', '# note\n\nchanged\n']),
       );
       expect(result.output).toContain(failedLine('a'));
       expect(result.output).not.toContain(
@@ -266,7 +284,14 @@ test('--changedの実行で読み込み中に落ちたqualityは、壊した変�
         "import { value } from '../src/input.ts'; test('d', () => expect(process.env.FAIL_D ?? value).not.toBe('1'));\n",
     },
     async (f) => {
-      const result = expectFailure(await commitBreakingChange(f, { FAIL_D: '1' }));
+      await writeFile(join(f.repo, 'src/input.ts'), 'export const value = 0;\n');
+      expectFailure(run(f, ['run', 'check:affected'], { FAIL_D: '1' }));
+      commitFixture(f.repo, 'break');
+      const feedback = ['run', 'check:feedback'];
+      expect(expectFailure(run(f, feedback)).output).toContain('LOAD_BROKEN');
+      expect(expectFailure(run(f, feedback)).output).toContain('LOAD_BROKEN');
+      await writeFile(join(f.repo, 'test/b.test.ts'), files['test/b.test.ts'] + '\n');
+      const result = expectFailure(run(f, feedback));
       expectOutputToContain(result, 'LOAD_BROKEN', passedLine('d'));
       expect(result.output).not.toContain('選択したqualityが成功しました');
     },

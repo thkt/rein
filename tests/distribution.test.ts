@@ -3,7 +3,7 @@ import { createHash } from 'node:crypto';
 import { readFile, readdir, rm, writeFile } from 'node:fs/promises';
 import { join, relative, resolve } from 'node:path';
 import { isRecord } from './support/json.ts';
-import expected from './fixtures/distribution-0.6.0.json';
+import expected from './fixtures/distribution-0.6.1.json';
 import { files, header, installedFixture, run } from './support/rein-batch.ts';
 import { git, recordFile } from './support/runner-affected.ts';
 import { useGeneratedSkill } from './support/rein-skill.ts';
@@ -13,7 +13,7 @@ useGeneratedSkill();
 const runtime = 'scripts/rein/runtime.mjs';
 
 // Version-specific release pins are maintained independently of normal builds.
-test('配布物と導入版の全ファイルが0.6.0のSHA-256と一致する', async () => {
+test('配布物と導入版の全ファイルが0.6.1のSHA-256と一致する', async () => {
   const root = resolve(import.meta.dir, '..');
   const plugin = 'plugins/setup-rein';
   const skill = join(plugin, 'skills/setup-rein');

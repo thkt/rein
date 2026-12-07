@@ -97,6 +97,30 @@ function mutation(f: Fixture, args: string[], env: NodeJS.ProcessEnv = {}) {
   return { ...result, report: parseReport(result.stdout) };
 }
 
+test('mutation中に別の作業ディレクトリで子Bunを起動しても判定まで完了する', async () => {
+  await installedFixtureWithModules(
+    {
+      ...mutatorFiles,
+      'src/adult.ts': 'export const adult = (age: number) => age >= 18;\n',
+      'test/a.test.ts': `${header}import { adult } from '../src/adult.ts';
+test('adult', async () => {
+  const child = Bun.spawn([process.execPath, '-e', 'console.log(42)'], {
+    cwd: import.meta.dir, stdout: 'pipe', stderr: 'pipe',
+  });
+  const [code, out, err] = await Promise.all([child.exited, child.stdout.text(), child.stderr.text()]);
+  expect(code, err).toBe(0);
+  expect(out.trim()).toBe('42');
+  expect(adult(19)).toBe(true);
+});`,
+    },
+    async (f) => {
+      const result = expectSuccess(run(f, ['run', 'mutation', 'src/adult.ts']));
+      const survived = listed(parseReport(result.stdout), 'survived');
+      expect(keyOf(survived, 'age >= 18', 'age > 18')).toBeTruthy();
+    },
+  );
+});
+
 test('モジュールの壊し方をqualityだけで判定して標準出力のJSONに分け、ログ出力だけの文も判定し、型検査に通らない壊し方と記録した鍵を一覧から外し、追跡ファイルを変えない', async () => {
   await installedFixtureWithModules(mutationFiles, async (f) => {
     const userOptions = '--preload=./scripts/user-preload.ts';

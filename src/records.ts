@@ -115,6 +115,11 @@ function readDependencyRecords(
   }
 }
 
+export function localFailedQuality(root: string, quality: string[]) {
+  const loaded = readDependencyRecords(root);
+  return loaded.kind === 'valid' ? quality.filter((file) => loaded.entries.get(file)?.failed) : [];
+}
+
 function ignoredPaths(top: string): (fromTop: string) => boolean {
   let ignored: Set<string> | undefined;
   return (fromTop) => {

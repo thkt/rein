@@ -5,13 +5,13 @@
   "plugins/setup-rein/skills/setup-rein/references/mutation.md": "b8c1edd0e5cd763525ea1c43e396403ba7b9a1ff13596b3ebccc40aca9f71dc2",
   "plugins/setup-rein/skills/setup-rein/references/runners.md": "8bb03275ced5c8c5864209f7c0fc7138263e3a40ed357126ea5cbd8538b45b1c",
   "plugins/setup-rein/skills/setup-rein/references/tools.md": "c1904b81ca1bcac3f033f1ab1a587ad4017d2b339e3b730e0c71ecb965702b48",
-  "plugins/setup-rein/skills/setup-rein/scripts/mutation-preload.ts": "ef8e54376113c1e987ee087031bc81464dd7fc9b2b45566c085f809b2bc6e82a",
-  "plugins/setup-rein/skills/setup-rein/scripts/record-modules.ts": "c30ffc84bec1af12ab9ea71ba4c3c6e85ce777a5ca85c0b178b4af8743f0ccbc",
-  "plugins/setup-rein/skills/setup-rein/scripts/runtime.mjs": "441e02e9f5a9a488ace0845cd7f2b174155ea83fa02b07c70bfe0a7c93fb8687",
-  "plugins/setup-rein/skills/setup-rein/scripts/setup.mjs": "31fc9ac1164ab47ac27f759393a1ef3f65de2b866063c3680d58bb52a86f2e09",
+  "plugins/setup-rein/skills/setup-rein/scripts/mutation-preload.ts": "5a1128bea44899e4de42218d48e2b00050729a42bd8c591fdcaad03f38239be1",
+  "plugins/setup-rein/skills/setup-rein/scripts/record-modules.ts": "ad6e9b34f46f42ae627a8af3e6dd2a397de511edb91590a44e1dc1c8543e6870",
+  "plugins/setup-rein/skills/setup-rein/scripts/runtime.mjs": "3a2231bc46266ed07a9a1c093c9c68c93340b1add29ccaadd92186ef59bcf201",
+  "plugins/setup-rein/skills/setup-rein/scripts/setup.mjs": "3db3bf2a1ff2c54ef147d1d48a57c77c99783534edfe488c1a1f070f30a11e1f",
   "scripts/rein/improve-lint.md": "cbb9594048ff1a70388ee0301f5c9777777eeca1c503c0eec4a470e9b4b3bd9f",
   "scripts/rein/improve-tests.md": "f9b9eac079c1570d89fe69d7392eeeec42acf20467c953b81ae2e3d6b73afbc9",
-  "scripts/rein/mutation-preload.ts": "ef8e54376113c1e987ee087031bc81464dd7fc9b2b45566c085f809b2bc6e82a",
-  "scripts/rein/record-modules.ts": "c30ffc84bec1af12ab9ea71ba4c3c6e85ce777a5ca85c0b178b4af8743f0ccbc",
-  "scripts/rein/runtime.mjs": "8324a36bfd0466cb81550ab172f7c48e3547471c3cab746f249c058c1aa8426e"
+  "scripts/rein/mutation-preload.ts": "5a1128bea44899e4de42218d48e2b00050729a42bd8c591fdcaad03f38239be1",
+  "scripts/rein/record-modules.ts": "ad6e9b34f46f42ae627a8af3e6dd2a397de511edb91590a44e1dc1c8543e6870",
+  "scripts/rein/runtime.mjs": "124ecc28279d7cb3e5ea1069f2d40b44328af097e870d56a90e894468117b41d"
 }
