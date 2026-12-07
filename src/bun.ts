@@ -73,7 +73,10 @@ function batchRecorder(
       const result = results.get(file);
       if (!result || result.failed) {
         const inputs = previous.get(file)?.union(modules);
-        return inputs === undefined ? 'drop' : { inputs, failed: true };
+        if (inputs === undefined && !result?.failed) {
+          return 'drop';
+        }
+        return { inputs: inputs ?? modules, failed: true };
       }
       return result.passed > 0 && (allowSkipped || result.skipped === 0)
         ? { inputs: modules, failed: false }
@@ -121,7 +124,7 @@ export function selectBunQuality(
   });
 }
 
-export async function runBunTests(ctx: TestContext) {
+export async function runBunTests(ctx: TestContext, retry?: string[]) {
   const { root, quality, config, run } = ctx;
   const { comparison } = ctx.changes;
   const records = openRecords(
@@ -133,9 +136,11 @@ export async function runBunTests(ctx: TestContext) {
     quality,
   );
   const { previous, failing, stale, fullRunReason } = records;
-  const selected = await selectBunQuality(ctx, previous, { fullRunReason, failing });
+  const selected = retry
+    ? await selectQuality(ctx, { failing: new Set(retry), reach: async () => undefined })
+    : await selectBunQuality(ctx, previous, { fullRunReason, failing });
   return runSelection(selected, async (ready) => {
-    if (ready.kind === 'some' && stale > 0) {
+    if (!retry && ready.kind === 'some' && stale > 0) {
       console.log(`依存記録が古いため、${stale}件のqualityを記録なしとして選びます`);
     }
     // npm/Vitestの実行にはBunを要求しません。記録器はBunの分岐でだけ読み込みます。
@@ -189,8 +194,8 @@ export async function runBunTests(ctx: TestContext) {
       }
     };
     try {
-      await runBatch(quality, 0);
-      if (ready.kind === 'some') {
+      await runBatch(retry ?? quality, retry ? 1 : 0);
+      if (!retry && ready.kind === 'some') {
         const remaining = ready.files.filter((file) => states.get(file) === 'keep');
         if (remaining.length > 0) {
           await runBatch(remaining, 1);
@@ -207,7 +212,9 @@ export async function runBunTests(ctx: TestContext) {
       settled = true;
     } finally {
       try {
-        records.save(states, await changedAfterRun(root, comparison), settled);
+        if (!retry || settled) {
+          records.save(states, await changedAfterRun(root, comparison), settled);
+        }
       } finally {
         await rm(dir, { recursive: true, force: true });
       }

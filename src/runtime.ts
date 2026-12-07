@@ -17,6 +17,7 @@ import { classification } from './classification.ts';
 import { isAssurance, isFile, readConfig } from './config.ts';
 import { runtimePath } from './installed.ts';
 import type { PackageManager } from './installed.ts';
+import { localFailedQuality } from './records.ts';
 import { runBunTests } from './bun.ts';
 import { runVitestTests } from './vitest.ts';
 import { commandRunner, ReportedFailure, reportedExitCode, runMonitor } from './command.ts';
@@ -266,10 +267,11 @@ async function affected(root: string, args: string[]) {
   showBase(base);
   console.log(`quality候補: ${quality.length}件（全体checkではありません）`);
   // Vitestは外の変更からもテストへ届くため、届くかどうかを選択の後に判定します。
-  assert(
-    full || changed.length > 0 || (config.runner === 'vitest' && outside.length > 0),
-    '変更なし: テストを実行しません',
-  );
+  let retry: string[] | undefined;
+  if (!full && changed.length === 0 && !(config.runner === 'vitest' && outside.length > 0)) {
+    retry = config.runner === 'bun' ? localFailedQuality(root, quality) : [];
+    assert(retry.length > 0, '変更なし: テストを実行しません');
+  }
   assert(quality.length > 0, '候補0件: qualityがありません');
   if (config.prepare.length > 0) {
     await run(config.prepare);
@@ -282,15 +284,18 @@ async function affected(root: string, args: string[]) {
   }
   const verified = openVerified(root, changes);
   const execute = config.runner === 'bun' ? runBunTests : runVitestTests;
-  const outcome = await execute({
-    root,
-    config,
-    quality,
-    changes,
-    run,
-    verified: verified.unchanged,
-    full,
-  });
+  const outcome = await execute(
+    {
+      root,
+      config,
+      quality,
+      changes,
+      run,
+      verified: verified.unchanged,
+      full,
+    },
+    retry,
+  );
   assert(outcome.kind !== 'none', '変更なし: テストを実行しません');
   if (outcome.kind === 'ran') {
     if (outcome.full) {

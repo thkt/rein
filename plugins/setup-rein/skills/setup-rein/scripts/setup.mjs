@@ -1,5 +1,5 @@
 // 生成元: thkt/rein scripts/build.ts。直接編集せず、正本を変更して再生成してください
-// バージョン: 0.6.0
+// バージョン: 0.6.1
 import assert8 from "assert/strict";
 import { spawnSync as spawnSync4 } from "child_process";
 import { existsSync as existsSync6, mkdtempSync, rmSync, readFileSync as readFileSync2, realpathSync as realpathSync4 } from "fs";

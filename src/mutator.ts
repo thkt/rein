@@ -101,7 +101,7 @@ function bunRunnerArgs(root: string, config: FeedbackConfig, tests: string[], di
   const bunfig = join(directory, 'bunfig.toml');
   writeFileSync(
     bunfig,
-    `[test]\npathIgnorePatterns = [${ignored.map((file) => JSON.stringify(escapeGlob(file))).join(', ')}]\n`,
+    `[test]\npreload = [${JSON.stringify(join(root, mutationPreloadPath))}]\npathIgnorePatterns = [${ignored.map((file) => JSON.stringify(escapeGlob(file))).join(', ')}]\n`,
   );
   const workers = String(config.bunWorkers);
   return [
@@ -133,7 +133,6 @@ function bunTestEnvironment(root: string, config: FeedbackConfig) {
   );
   const options = [
     ...(user === undefined || user.trim() === '' ? [] : [user]),
-    `--preload=./${mutationPreloadPath}`,
     `--timeout=${timeout}`,
     ...config.bunArgs,
   ];
@@ -319,6 +318,7 @@ export async function mutation(
     : bunRunnerArgs(root, config, tests, files.directory);
   const argv = [
     runtime,
+    ...(bun ? ['--preload', join(root, mutationPreloadPath)] : []),
     join(dirname(entry), 'cli.js'),
     ...args,
     '--include',

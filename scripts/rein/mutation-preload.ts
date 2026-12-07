@@ -1,5 +1,5 @@
 // 生成元: thkt/rein scripts/build.ts。直接編集せず、正本を変更して再生成してください
-// バージョン: 0.6.0
+// バージョン: 0.6.1
 import { readFileSync } from 'node:fs';
 
 const originalBunOptions = process.env.REIN_MUTATION_BUN_OPTIONS;
