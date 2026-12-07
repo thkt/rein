@@ -61,16 +61,16 @@ function testTimeoutMs(testArgs: string[]) {
 }
 
 function assertInstallOnlyBunfig(root: string) {
-  // No header yet: only dotted install keys. After a header, only its table matters.
-  let installTable: boolean | undefined;
+  let lastHeaderIsInstall: boolean | undefined;
   for (const raw of existingText(join(root, 'bunfig.toml'))?.split(/\r?\n/) ?? []) {
     const line = raw.trim();
     const header = /^\[\[?\s*([^\]]+?)\s*\]\]?\s*(?:#.*)?$/.exec(line);
     if (header) {
-      installTable = /^install(?:\.|$)/.test(header[1] ?? '');
+      lastHeaderIsInstall = /^install(?:\.|$)/.test(header[1] ?? '');
     } else if (line !== '' && !line.startsWith('#')) {
+      const isDottedInstallKey = line.startsWith('install.');
       assert(
-        installTable ?? line.startsWith('install.'),
+        lastHeaderIsInstall ?? isDottedInstallKey,
         'bunfig.tomlが[install]のほかの設定を持つため、壊し方を実行せずに止めます。mutationは導入先のbunfig.tomlを引き継がず、[install]だけのbunfig.tomlで動きます',
       );
     }

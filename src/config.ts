@@ -110,7 +110,6 @@ export function readConfig(root: string) {
   } satisfies Record<string, unknown> & { runner: 'bun' | 'vitest' };
 }
 
-// *は同階層、**は階層をまたぐglobです。正規表現の記号はリテラルとして扱います。
 const globTokens: Record<string, string> = {
   '**/': '(?:.*/)?',
   '**': '.*',
@@ -140,16 +139,13 @@ export function mappedTests(path: string, config: FeedbackConfig): string[] {
     .flatMap((entry) => entry.tests);
 }
 
-// Gitの候補では長すぎるパスも対象外。依存記録ではその読み取りエラーを保存側へ返す。
 export function pathStat(path: string, use: 'candidate' | 'record') {
   try {
     return statSync(path, { throwIfNoEntry: false });
   } catch (error) {
-    // 親が通常ファイルのとき、BunはENOTDIRを投げ、Nodeはundefinedを返す。
-    if (
-      hasErrorCode(error, 'ENOTDIR') ||
-      (use === 'candidate' && hasErrorCode(error, 'ENAMETOOLONG'))
-    ) {
+    const parentIsRegularFile = hasErrorCode(error, 'ENOTDIR');
+    const candidatePathTooLong = use === 'candidate' && hasErrorCode(error, 'ENAMETOOLONG');
+    if (parentIsRegularFile || candidatePathTooLong) {
       return undefined;
     }
     throw error;
