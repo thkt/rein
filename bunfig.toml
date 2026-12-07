@@ -12,3 +12,6 @@ minimumReleaseAgeExcludes = [
   "@mizchi/mutator-vitest",
   "@mizchi/test-impact",
 ]
+
+[test]
+preload = ["./tests/support/default-timeout.ts"]
