@@ -20,23 +20,15 @@
 
 ## コマンドの呼び方
 
-package managerは、`package.json`の`packageManager`か、lockfile（`package-lock.json`、`pnpm-lock.yaml`、`bun.lock`）で決める。`package.json`のディレクトリに`packageManager`とlockfileのどちらも無ければ、Gitのルートまでの祖先のうち、lockfileのある一番近いディレクトリの`packageManager`とlockfileで決める。`apply`と同じ規則である。
-
 | package manager | `check:feedback`の起動 | ast-grepの起動 | ast-grepを入れるコマンド |
 | --- | --- | --- | --- |
 | npm | `npm run check:feedback` | `npx ast-grep <引数>` | `npm install --save-dev --save-exact @ast-grep/cli` |
 | pnpm | `pnpm check:feedback` | `pnpm exec ast-grep <引数>` | `pnpm add --save-dev --save-exact --allow-build=@ast-grep/cli @ast-grep/cli` |
 | Bun | `bun run check:feedback` | `bun x ast-grep <引数>` | `bun add --dev --exact --trust @ast-grep/cli` |
 
-`@ast-grep/cli`は、`sg`と`ast-grep`の2つのコマンドを入れる。`sg`を呼ぶと非推奨の警告が出るため、`ast-grep`を呼ぶ。
-
 ## 始める前の確認
 
-1. `git status --porcelain`を実行し、出力が空であることを確かめる。
-2. `gh auth status`を実行し、成功することを確かめる。
-3. `package.json`の`scripts`に`check:feedback`があることを確かめる。
-
-1から3のうち1つでも満たさなければ、何も変えずに非ゼロで終わる。
+次のどれかに当たれば、何も変えずに非ゼロで終わる。作業ツリーに変更がある。`gh`が認証されていない。`package.json`の`scripts`に`check:feedback`が無い。
 
 次に、開いている改善のPRを探す。改善のPRは、branchの名前が`rein/improve-tests-`か`rein/improve-lint-`で始まるPRである。
 
@@ -52,7 +44,7 @@ gh pr list --state open --limit 1000 --json headRefName --jq '[.[] | select(.hea
 gh repo view --json defaultBranchRef --jq .defaultBranchRef.name
 ```
 
-最後に、`git rev-parse HEAD`で、checkoutしたcommitを控える。PRを作る前の確認で、このcommitからの差分を並べる。
+checkoutしたcommitを控える。PRを作る前に、このcommitからの差分のパスを確かめる。
 
 ## 採用した規則の見直し
 
@@ -122,29 +114,11 @@ gh pr list --state merged --base '<既定のブランチ>' --limit 1000 --json n
 
 ## 指摘を集める
 
-読むPRは既定のブランチへmergeしたPRのうち、mergeした日時の新しい順の100件である。次のコマンドは作った日時の新しい順の1000件から、mergeした日時の新しい順に100件を選ぶ。`<既定のブランチ>`には「始める前の確認」で読んだ名前を書く。
-
-```sh
-gh pr list --state merged --base '<既定のブランチ>' --limit 1000 --json number,mergedAt --jq 'sort_by(.mergedAt) | reverse | .[:100]'
-```
-
-各PRについて、レビューと2種類のコメントと、PRの本文を読む。
-
-| 読むもの | コマンド |
-| --- | --- |
-| PRのレビュー（`reviews`）と、PRの会話のコメント | `gh pr view <番号> --json reviews,comments` |
-| 行へのレビューのコメント | `gh api --paginate 'repos/{owner}/{repo}/pulls/<番号>/comments'` |
-| PRの本文 | `gh pr view <番号> --json body` |
+読むPRは、既定のブランチへmergeしたPRのうち、mergeした日時の新しい順の100件である。各PRについて、レビュー、PRの会話のコメント、行へのレビューのコメント、PRの本文を読む。
 
 PRの本文のうち指摘として読むのは、レビューの指摘を項目として並べた節だけである。見出しの例は`## Review`と`## Findings and responses`である（これらに限らない）。節が指摘を並べているかは、エージェントが読んで決める。
 
-revertは既定のブランチの`Revert "`で始まるcommitを読む。範囲は選んだ100件のうち一番古い`mergedAt`より後のcommitである。
-
-```sh
-git log --since='<一番古いmergedAt>' --format='%H %s' --grep='^Revert "' HEAD
-```
-
-revertは戻したcommitを持ち込んだPRへの指摘として数える。戻したcommitはrevertの本文の`This reverts commit <commit>.`から読む。そのcommitを持ち込んだPRは`gh pr list --state merged --search '<commit>' --json number`で探す。指摘の中身は戻した差分を読んで決める。
+既定のブランチの`Revert "`で始まるcommitのうち、選んだ100件の一番古い`mergedAt`より後のものは、戻したcommitを持ち込んだPRへの指摘として数える。指摘の中身は戻した差分を読んで決める。
 
 ## 指摘を数える
 
@@ -177,17 +151,7 @@ revertは戻したcommitを持ち込んだPRへの指摘として数える。戻
 
 ### ast-grepの規則にする
 
-初めてast-grepの規則を足すときは、次の手順で入れる。
-
-1. ast-grepを入れるコマンドで、`@ast-grep/cli`を`devDependencies`へ入れる。
-2. `sgconfig.yml`を作り、規則のディレクトリ（`ruleDirs`）と規則のテストのディレクトリ（`testConfigs`）を書く。
-3. `package.json`の`scripts`の`check:feedback`の先頭に、`ast-grep scan && `を足す。
-
-規則を足す手順は次のとおりである。
-
-1. 規則のファイルを、`sgconfig.yml`の規則のディレクトリに足す。
-2. 違反の例（`invalid`）と許容の例（`valid`）を、規則のテストのファイルに書く。
-3. ast-grepの起動で`ast-grep test --skip-snapshot-tests`を実行し、成功することを確かめる。
+初めてast-grepの規則を足すときは、ast-grepを入れるコマンドで`@ast-grep/cli`を`devDependencies`へ入れ、`sgconfig.yml`に規則のディレクトリ（`ruleDirs`）と規則のテストのディレクトリ（`testConfigs`）を書き、`check:feedback`の先頭に`ast-grep scan && `を足す。規則ごとに、違反の例（`invalid`）と許容の例（`valid`）を規則のテストのファイルに書き、`ast-grep test --skip-snapshot-tests`が成功することを確かめる。
 
 ### 規則の強さ
 
@@ -214,21 +178,11 @@ linterによっては、警告でも非ゼロで終わる。たとえば、`--de
 - 初めてast-grepの規則を足すときの`pnpm-workspace.yaml`。変えるのは、`allowBuilds`の`@ast-grep/cli`だけである
 - 初めてast-grepの規則を足すときのlockfile
 
-## PRを作る前の確認
-
-1. `check:feedback`を実行する。失敗したら、この実行で足した規則と設定だけを直して再実行する。この実行より前からある規則を外さない。この実行より前からある規則を弱めない。検査の対象からファイルを外さない。通せなければ、PRを作らずに非ゼロで終わる。
-2. `rein/improve-lint-`に、UTCの日時（`YYYYMMDDHHMMSS`）を続けた名前のbranchを作る。
-3. 変えたパスだけを`git add -- <パス>...`で加え、commitする。
-4. `git status --porcelain`を実行し、出力が空であることを確かめる。
-5. `git diff --name-only <控えたcommit> HEAD`を実行し、変えたパスを並べる。
-6. 4の出力が空でないか、5のパスに変えてよいファイルの外のパスがあれば、pushもPRの作成もせずに非ゼロで終わる。
-
 ## PRを作る
 
-1. branchをpushする。
-2. `gh pr create --draft`で、既定のブランチへのdraft PRを作る。本文はcheckoutの外の一時ファイルに書いて`--body-file`で渡す。
+`check:feedback`が失敗したら、この実行で足した規則と設定だけを直して再実行する。この実行より前からある規則を外さない。この実行より前からある規則を弱めない。検査の対象からファイルを外さない。通せなければ、PRを作らずに非ゼロで終わる。控えたcommitからの差分に、変えてよいファイルの外のパスがあれば、pushもPRの作成もせずに非ゼロで終わる。
 
-PRを作ったら、終了0で終わる。PRはdraftのままにし、mergeしない。本文には次の節を置く。該当がない節には「なし」と書く。
+`rein/improve-lint-`に、UTCの日時（`YYYYMMDDHHMMSS`）を続けた名前のbranchを作る。変えたパスだけをcommitし、既定のブランチへのdraft PRを作る。PRを作ったら、終了0で終わる。PRはdraftのままにし、mergeしない。本文には次の節を置く。該当がない節には「なし」と書く。
 
 | 節 | 書くこと |
 | --- | --- |
