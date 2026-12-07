@@ -32,6 +32,7 @@ export type MutationReport = Record<'survived' | 'uncovered' | 'timedOut', Item[
 };
 export type KeyReport = ReturnType<typeof singleVerdict>;
 
+const childProcessReason = 'possibly reached in a child process';
 const bunDefaultTimeoutMs = 5000;
 const timeoutFactor = 3;
 const preloadOriginalVariable = 'REIN_MUTATION_BUN_OPTIONS';
@@ -187,6 +188,10 @@ function readJudged(directory: string, path: string) {
         rule: mutant.mutatorName,
         original: source.slice(range.start, range.end),
         replacement: mutant.replacement,
+        ...(typeof mutant.statusReason === 'string' &&
+        mutant.statusReason.startsWith(childProcessReason)
+          ? { childProcess: true as const }
+          : {}),
       },
       range,
       outcome: verdicts.get(mutant.status) ?? {

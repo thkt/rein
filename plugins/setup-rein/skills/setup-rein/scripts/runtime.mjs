@@ -1,5 +1,5 @@
 // 生成元: thkt/rein scripts/build.ts。直接編集せず、正本を変更して再生成してください
-// バージョン: 0.6.2
+// バージョン: 0.6.3
 import assert2 from "node:assert/strict";
 import { execFile, spawnSync } from "node:child_process";
 import { posix, resolve } from "node:path";
@@ -992,7 +992,7 @@ async function selectQuality(ctx, source) {
   const details = {
     assuranceReach: exempt.assuranceReach,
     verified: exempt.verified,
-    ignoredButUsed: requests.map(({ path }) => path).filter((path) => matchesAny(path, config.ignoredChanges) && (!declared.has(path) || runnerTargets(path).length > 0))
+    ignoredButUsed: requests.filter(({ path, targets }) => matchesAny(path, config.ignoredChanges) && (targets.length > 0 || runnerTargets(path).length > 0 || !declared.has(path) && !isBuiltInFullRunInput(path, affected, config))).map(({ path }) => path)
   };
   if (fullRun.size + reasons.unreached.length + reasons.untracked.length > 0 || record !== undefined) {
     return { kind: "all", reasons, files: quality, ...details };
@@ -1012,6 +1012,9 @@ var fullRunGlobs = [
 ];
 function isFullRunInput(path, { lockfileChanges }, config) {
   return lockfileChanges.includes(path) || matchesAny(path, [...fullRunGlobs, ...config.globalChanges]);
+}
+function isBuiltInFullRunInput(path, changes, config) {
+  return isFullRunInput(path, changes, config) && !matchesAny(path, config.globalChanges);
 }
 function shownPath(path) {
   return /[,;"\p{Cc}]|^\s|\s$/u.test(path) ? JSON.stringify(path) : path;
@@ -1813,6 +1816,7 @@ function vitestRunnerArgs(root, config) {
     return ["--runner", "vitest", "--config", file];
   };
 }
+var childProcessReason = "possibly reached in a child process";
 var bunDefaultTimeoutMs = 5000;
 var timeoutFactor = 3;
 var preloadOriginalVariable = "REIN_MUTATION_BUN_OPTIONS";
@@ -1934,7 +1938,8 @@ function readJudged(directory, path) {
         line: mutant.location.start.line,
         rule: mutant.mutatorName,
         original: source.slice(range.start, range.end),
-        replacement: mutant.replacement
+        replacement: mutant.replacement,
+        ...typeof mutant.statusReason === "string" && mutant.statusReason.startsWith(childProcessReason) ? { childProcess: true } : {}
       },
       range,
       outcome: verdicts.get(mutant.status) ?? {

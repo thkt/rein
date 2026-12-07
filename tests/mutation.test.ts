@@ -121,6 +121,49 @@ test('adult', async () => {
   );
 });
 
+test('子プロセスで動くかもしれない壊し方には、mutatorが観測できないことを一覧の項目に示す', async () => {
+  await installedFixtureWithModules(
+    {
+      ...mutatorFiles,
+      'src/adult.ts': 'export const adult = (age: number) => age >= 18;\n',
+      'src/cli.ts':
+        "import { adult } from './adult.ts';\nconsole.log(adult(Number(process.argv[2])));\n",
+      'test/a.test.ts': `${header}import { adult } from '../src/adult.ts';
+test('adult', () => expect(adult(30)).toBe(true));`,
+      'test/cli.test.ts': `${header}import { spawnSync } from 'node:child_process';
+test('cli', () => {
+  const child = spawnSync(process.execPath, ['src/cli.ts', '30'], { encoding: 'utf8' });
+  expect(child.stdout.trim()).toBe('true');
+});`,
+    },
+    async (f) => {
+      const result = expectSuccess(run(f, ['run', 'mutation', 'src/adult.ts']));
+      const report = parseReport(result.stdout);
+      const boundary = listed(report, 'survived').find(
+        (item) => item.original === 'age >= 18' && item.replacement === 'age > 18',
+      );
+      expect(boundary, result.stdout).toMatchObject({ childProcess: true });
+    },
+  );
+});
+
+test('子プロセスを起動しないテストだけが届く壊し方には、子プロセスの印を付けない', async () => {
+  await installedFixtureWithModules(
+    {
+      ...mutatorFiles,
+      'src/adult.ts': 'export const adult = (age: number) => age >= 18;\n',
+      'test/a.test.ts': `${header}import { adult } from '../src/adult.ts';
+test('adult', () => expect(adult(30)).toBe(true));`,
+    },
+    async (f) => {
+      const result = expectSuccess(run(f, ['run', 'mutation', 'src/adult.ts']));
+      const survived = listed(parseReport(result.stdout), 'survived');
+      expect(survived.length, result.stdout).toBeGreaterThan(0);
+      expect(survived.filter((item) => 'childProcess' in item)).toEqual([]);
+    },
+  );
+});
+
 test('モジュールの壊し方をqualityだけで判定して標準出力のJSONに分け、ログ出力だけの文も判定し、型検査に通らない壊し方と記録した鍵を一覧から外し、追跡ファイルを変えない', async () => {
   await installedFixtureWithModules(mutationFiles, async (f) => {
     const userOptions = '--preload=./scripts/user-preload.ts';
