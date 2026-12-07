@@ -792,3 +792,22 @@ test('導入後のdevDependenciesが指定した固定バージョンと違え�
     );
   });
 });
+
+test('旧名の.feedback-loop.jsonだけがあれば、調査は移行の手順を示し、applyは変更前にその手順を示して止まる', async () => {
+  const { '.rein.json': legacy, ...rest } = files;
+  await fixture({ ...rest, '.feedback-loop.json': legacy }, async (f) => {
+    const before = await snapshot(f.repo);
+    const migration = 'https://github.com/thkt/rein/blob/main/CHANGELOG.md#060';
+    const inspected = expectSuccess(run(f, [setup, 'inspect', '--repo', f.repo]));
+    const { diagnostics } = object(inspected.stdout);
+    assert(Array.isArray(diagnostics));
+    expect(diagnostics.join('\n')).toContain(migration);
+    for (const args of [
+      ['apply', '--update'],
+      ['apply', '--feedback-command', 'bun run check:affected'],
+    ]) {
+      expect(expectFailure(run(f, [setup, ...args, '--repo', f.repo])).output).toContain(migration);
+    }
+    expect(await snapshot(f.repo)).toEqual(before);
+  });
+});

@@ -1,5 +1,5 @@
 // 生成元: thkt/rein scripts/build.ts。直接編集せず、正本を変更して再生成してください
-// バージョン: 0.6.1
+// バージョン: 0.6.2
 import assert8 from "assert/strict";
 import { spawnSync as spawnSync4 } from "child_process";
 import { existsSync as existsSync6, mkdtempSync, rmSync, readFileSync as readFileSync2, realpathSync as realpathSync4 } from "fs";
@@ -91,7 +91,15 @@ function versionAtLeast(version, minimum) {
   }
   return !0;
 }
+function legacyConfigDiagnostic(root) {
+  if (existsSync2(join2(root, ".rein.json")) || !existsSync2(join2(root, ".feedback-loop.json")))
+    return;
+  return ".feedback-loop.json\u306F\u65E7\u540Dfeedback-loop\u306E\u8A2D\u5B9A\u3067\u3001rein\u306F\u8AAD\u307F\u307E\u305B\u3093\u3002https://github.com/thkt/rein/blob/main/CHANGELOG.md#060 \u306E\u300C\u66F4\u65B0\u306E\u3068\u304D\u306B\u78BA\u8A8D\u3059\u308B\u70B9\u300D\u306B\u5F93\u3063\u3066\u79FB\u3057\u3066\u304F\u3060\u3055\u3044";
+}
 function readConfig(root) {
+  const legacy = legacyConfigDiagnostic(root);
+  if (legacy !== void 0)
+    assert2.fail(legacy);
   const value = readObject(join2(root, ".rein.json")), {
     runner,
     base,
@@ -406,7 +414,7 @@ function inspect(root) {
   const pkg = readObject(join6(root, "package.json")), scripts = stringRecord(pkg.scripts ?? {}), devDependencies = stringRecord(pkg.devDependencies ?? {}), dependencies = stringRecord(pkg.dependencies ?? {}), top = gitRoot(root), manager = detectPackageManager(root, top, pkg.packageManager), inherited = manager.packageManager === null ? void 0 : manager.inherited, configFiles = [...new Set([root, top])].flatMap((directory) => readdirSync2(directory, { withFileTypes: !0 }).filter((entry) => entry.isFile() && /(?:config|lock|mise|bunfig|\.rein\.json|eslint|prettier|biome|oxlint|oxfmt|fallow)/.test(entry.name)).map((entry) => relative3(root, join6(directory, entry.name)))), workflow = join6(top, ".github/workflows");
   if (existsSync4(workflow))
     configFiles.push(...readdirSync2(workflow).map((name) => relative3(root, join6(workflow, name))));
-  const comparison = defaultBase(root);
+  const comparison = defaultBase(root), legacy = legacyConfigDiagnostic(root);
   return {
     packageManager: manager.packageManager,
     packageManagerFrom: inherited?.lockfiles ?? null,
@@ -419,7 +427,8 @@ function inspect(root) {
     tools: Object.keys({ ...dependencies, ...devDependencies }).filter((name) => /eslint|prettier|biome|oxlint|oxfmt|fallow|typescript|vitest/.test(name)),
     diagnostics: [
       ...manager.packageManager === null ? [manager.reason] : [],
-      ...comparison.base === null ? [`\u6BD4\u8F03\u5143\u3092\u6C7A\u3081\u3089\u308C\u307E\u305B\u3093\u3002${comparison.reason}`] : []
+      ...comparison.base === null ? [`\u6BD4\u8F03\u5143\u3092\u6C7A\u3081\u3089\u308C\u307E\u305B\u3093\u3002${comparison.reason}`] : [],
+      ...legacy === void 0 ? [] : [legacy]
     ],
     pkg,
     manager

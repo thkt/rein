@@ -2,6 +2,10 @@
 
 [更新手順](README.md#更新する) · [リリース日と関連PR](https://github.com/thkt/rein/releases) · [過去の検証条件と詳細](https://github.com/thkt/feedback-loop/blob/b10493236f1932f00203186eccad25c50c53d45f/CHANGELOG.md)
 
+## 0.6.2
+
+- 旧名の `.feedback-loop.json` だけがある repo では、`inspect` が診断に移行の手順への案内を出し、`apply` は何も変えずにその案内を表示して止まります。
+
 ## 0.6.1
 
 - Bun のテストが別のディレクトリで子 Bun を起動しても、`mutation` が最後まで動くようにしました。
