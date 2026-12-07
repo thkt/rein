@@ -145,7 +145,7 @@ CIは `proofs/*.lean` のモデルを検証します。`bun run check`は`models
 
 `src/`または手順の正本（`improve-tests.md`、`improve-lint.md`）を変更したら`bun run build:rein`で再生成します。`bun run check`は、静的検査、生成物と正本の照合、全テストを実行します。全テストは 4 並列で実行します。`--parallel`の値を省くと CPU のコア数になり、コア数と同じ並列数では 4 並列より遅くなるためです。
 
-テストファイルを個別に実行するときは、`bun run test:file ./tests/<ファイル名>`を使います。`bun test`を直接呼ぶと Bun の既定の 5 秒で動き、ほかの処理と並行して走るとテストが時間切れになります。
+テストファイルを個別に実行するときは、`bun test ./tests/<ファイル名>`を使います。`bunfig.toml`の preload が、テストの既定のタイムアウトを`.rein.json`の`testArgs`の値にします。
 
 バージョンを上げるときは、`plugins/setup-rein/.claude-plugin/plugin.json`の`version`と[変更履歴](CHANGELOG.md)を同じ PR で変えます。生成物の先頭にバージョンを書くので、`version`を変えたら`bun run build:rein`で再生成します。このコマンドは導入版の`scripts/rein/`も書きます。
 

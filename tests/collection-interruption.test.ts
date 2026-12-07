@@ -104,7 +104,7 @@ test('Bunの実行部が収集中にSIGTERMを受けると、収集のコマン�
   });
 }, 20000);
 
-// 実Vitestを使う対照実行と復旧も含むため、テスト全体にはtest:fileの制限を使う。
+// 実Vitestを使う対照実行と復旧も含むため、テスト全体には既定のタイムアウトを使う。
 test('Nodeの実行部が収集中にSIGTERMを受けると、収集のコマンドが残らず、次の実行は関連選択へ戻る', async () => {
   const nodeFiles = collectingFiles(vitestConfig, vitestHeader, vitestFiles['test/b.test.ts']);
   await installedFixtureWithModules(nodeFiles, async (f) => {

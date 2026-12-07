@@ -4,8 +4,7 @@
   "type": "module",
   "packageManager": "bun@1.4.5",
   "scripts": {
-    "test": "bun run test:file --parallel=4 ./tests",
-    "test:file": "bun test --timeout 60000",
+    "test": "bun test --parallel=4 ./tests",
     "build:rein": "bun scripts/build.ts",
     "check:generated": "bun scripts/build.ts --check",
     "typecheck": "bun --check",
