@@ -2,6 +2,11 @@
 
 [更新手順](README.md#更新する) · [リリース日と関連PR](https://github.com/thkt/rein/releases) · [過去の検証条件と詳細](https://github.com/thkt/feedback-loop/blob/b10493236f1932f00203186eccad25c50c53d45f/CHANGELOG.md)
 
+## 0.6.3
+
+- `ignoredChanges` に当たる導入版のファイル（`scripts/rein/` の下）を、どのテストにも届かないのに「ignoredChangesの指定を見直してください」と案内しなくなりました。
+- `mutation` の一覧で、テストが子プロセスで動かすために mutator が観測できない壊し方に `childProcess: true` を付けます。テストの改善の手順では、エージェントがその壊し方に向けて、モジュールを import して呼ぶテストを足します。導入済みの手順には `apply --update` で反映します。
+
 ## 0.6.2
 
 - commit の前の hook が時間切れか異常終了になったときは、commit を止めます。0.6.0 までは時間切れでは commit を止めませんでした。（[#352](https://github.com/thkt/rein/pull/352)）

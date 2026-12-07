@@ -141,12 +141,14 @@ export async function selectQuality(ctx: TestContext, source: Source) {
     assuranceReach: exempt.assuranceReach,
     verified: exempt.verified,
     ignoredButUsed: requests
-      .map(({ path }) => path)
       .filter(
-        (path) =>
+        ({ path, targets }) =>
           matchesAny(path, config.ignoredChanges) &&
-          (!declared.has(path) || runnerTargets(path).length > 0),
-      ),
+          (targets.length > 0 ||
+            runnerTargets(path).length > 0 ||
+            (!declared.has(path) && !isBuiltInFullRunInput(path, affected, config))),
+      )
+      .map(({ path }) => path),
   };
   if (
     fullRun.size + reasons.unreached.length + reasons.untracked.length > 0 ||
@@ -179,6 +181,10 @@ export function isFullRunInput(
   return (
     lockfileChanges.includes(path) || matchesAny(path, [...fullRunGlobs, ...config.globalChanges])
   );
+}
+
+function isBuiltInFullRunInput(path: string, changes: AffectedChanges, config: FeedbackConfig) {
+  return isFullRunInput(path, changes, config) && !matchesAny(path, config.globalChanges);
 }
 
 function shownPath(path: string) {

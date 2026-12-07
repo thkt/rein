@@ -704,3 +704,22 @@ test('Bunは依存記録のある状態で全件の実行で確かめた中身�
     );
   });
 });
+
+test('ignoredChangesに当たる導入版のファイルは、どのテストにも届かなければ宣言の見直しを案内しない', async () => {
+  await installedFixture(
+    {
+      ...files,
+      '.rein.json': JSON.stringify({ ...config, ignoredChanges: ['**/*.md'], globalChanges: [] }),
+    },
+    async (f) => {
+      await recordEveryQuality(f);
+      await writeFile(join(f.repo, 'scripts/rein/improve-tests.md'), 'v2\n');
+      const full = expectSuccess(run(f, ['run', 'check:affected']));
+      expect(full.output).toContain('全件の入力: scripts/rein/improve-tests.md');
+      expectOutputNotToContain(full, 'ignoredChangesの指定を見直してください');
+      const verified = expectSuccess(run(f, ['run', 'check:affected']));
+      expect(verified.output).toContain('全件で確かめた中身のままのため');
+      expectOutputNotToContain(verified, 'ignoredChangesの指定を見直してください');
+    },
+  );
+});
