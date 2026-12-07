@@ -9,7 +9,7 @@ description: JavaScript／TypeScriptのrepoへ静的検査と関連qualityテス
 
 ## 導入先を調べる
 
-複数packageに導入する場合は、調査・設定・動作確認を対象packageごとに行う。対象repoの指示と作業中の差分を読み、Bun 1.4.5以上で次を実行する。`--repo` は対象packageの絶対パス。変数が展開されない環境では、このスキルの絶対パスを使う。以降のCLI操作も同じ `setup.mjs` で実行する。引数は `--help` で確認できる。
+複数packageに導入する場合は、調査・設定・動作確認を対象packageごとに行う。対象repoの指示と作業中の差分を読み、次を実行する。`--repo` は対象packageの絶対パス。変数が展開されない環境では、このスキルの絶対パスを使う。以降のCLI操作も同じ `setup.mjs` で実行する。引数は `--help` で確認できる。
 
 ```sh
 bun ${CLAUDE_SKILL_DIR}/scripts/setup.mjs inspect --repo /absolute/project
@@ -47,16 +47,12 @@ bun ${CLAUDE_SKILL_DIR}/scripts/setup.mjs inspect --repo /absolute/project
 
 プラグインの更新で同梱のhookが変わると、Codexはそのhookの承認を求める。求められたら`/hooks`で承認し直すよう利用者に伝える。承認し直すまでhookは動かず、commitは検査されない。
 
-旧名`test:affected`を移す場合は、環境変数のラッパーごと値を`check:affected`に移し、旧名を消す。pre・postのscript、ほかのscriptsとCIからの呼び出し、globで一括実行する箇所も確認する。
-
 ## 導入したブランチで動作を確かめる
 
 1. `check:affected`を実行し、全qualityが成功し、assuranceを実行していないことを確かめる。Bunでは設定した`bunWorkers`で実行する。
 2. [関連選択を補う手順](references/runners.md#関連選択を補う)に従い、候補を読んで設定を直す。`test-targets` に通常checkのtsconfig、linter、対象パスを渡す。独自のlintスクリプトや専用設定は中身も照合する。型検査・lintの対象を広げるかは利用者に確認する。
 3. 設定変更後の全qualityを成功させる。次にqualityが読み込み、`globalChanges`に当たらないソースを1つだけ、テストが通る範囲で変更する。`check:affected`で関連するqualityだけが選ばれることを確認する。Bunで記録がなく全件になった場合は、成功後に同じブランチ・同じ差分で再実行する。比較元の参照は動かさず、確認用の変更を元に戻す。
 4. 導入先で普段使う環境で、採用した検査に小さな既知の違反を入れる。エージェントが診断を読んで直し、`check:feedback`を全段通せることを確認する。Codexでは普段使うサンドボックスで行い、外部接続などで止まった段は未完了として報告する。
-
-commitしていない変更だけを比較するには、npmなら`npm run check:affected -- --base HEAD`を使う。反復コマンド全体に同じ比較元を渡すには`REIN_BASE=HEAD npm run check:feedback`を使う。変更によらず全qualityを実行するには`REIN_FULL=1 npm run check:affected`を使う。変更が無いときも全qualityを実行する。受け付ける値は`1`だけで、ほかの値では診断を表示してテストの前に止まる。`REIN_FULL=1 REIN_BASE=HEAD npm run check:affected`のように、`REIN_BASE`と一緒に指定できる。
 
 ## エージェントへの指示と引き継ぎ
 
