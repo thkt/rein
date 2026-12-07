@@ -12,7 +12,18 @@ import {
 
 export type FeedbackConfig = ReturnType<typeof readConfig>;
 
+export function legacyConfigDiagnostic(root: string) {
+  if (existsSync(join(root, '.rein.json')) || !existsSync(join(root, '.feedback-loop.json'))) {
+    return undefined;
+  }
+  return '.feedback-loop.jsonは旧名feedback-loopの設定で、reinは読みません。https://github.com/thkt/rein/blob/main/CHANGELOG.md#060 の「更新のときに確認する点」に従って移してください';
+}
+
 export function readConfig(root: string) {
+  const legacy = legacyConfigDiagnostic(root);
+  if (legacy !== undefined) {
+    assert.fail(legacy);
+  }
   const value = readObject(join(root, '.rein.json'));
   const {
     runner,

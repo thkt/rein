@@ -1,5 +1,5 @@
 // 生成元: thkt/rein scripts/build.ts。直接編集せず、正本を変更して再生成してください
-// バージョン: 0.6.1
+// バージョン: 0.6.2
 import assert2 from "node:assert/strict";
 import { execFile, spawnSync } from "node:child_process";
 import { posix, resolve } from "node:path";
@@ -249,120 +249,22 @@ async function changesWithStatus(root, base) {
     ...untracked.map((path) => ({ status: "A", path: fromRoot(path) }))
   ];
 }
-import { join as join4, relative as relative2, sep as sep2 } from "node:path";
-import { mkdirSync, writeFileSync } from "node:fs";
-import { dirname as dirname2, join as join2 } from "node:path";
-var packageManagers = ["bun", "npm", "pnpm"];
-var installedDirectory = "scripts/rein";
-var runtimePath = `${installedDirectory}/runtime.mjs`;
-var recorderPath = `${installedDirectory}/record-modules.ts`;
-var improveTestsPath = `${installedDirectory}/improve-tests.md`;
-var improveLintPath = `${installedDirectory}/improve-lint.md`;
-var mutationPreloadPath = `${installedDirectory}/mutation-preload.ts`;
-function writePlaced(target, body) {
-  mkdirSync(dirname2(target), { recursive: true });
-  writeFileSync(target, body);
-}
-import { existsSync as existsSync2 } from "node:fs";
-import { dirname as dirname3, join as join3, relative, sep } from "node:path";
-var names = {
-  bun: "bun.lock",
-  npm: "package-lock.json",
-  yarn: "yarn.lock",
-  pnpm: "pnpm-lock.yaml"
-};
-var lockfileNames = packageManagers.map((manager) => names[manager]);
-function nearestLockfiles(root, top, ancestor) {
-  for (let directory = root;; directory = dirname3(directory)) {
-    const files = Object.entries(names).flatMap(([manager, name]) => {
-      const absolute = join3(directory, name);
-      const path = relative(root, absolute).split(sep).join("/");
-      const found = directory !== root && ancestor ? ancestor(manager, path) : existsSync2(absolute);
-      return found ? [{ manager, path }] : [];
-    });
-    if (files.length || directory === top || !directory.startsWith(top + sep)) {
-      return { directory, files };
-    }
-  }
-}
-function packageScripts(root) {
-  const pkg = optionalObject(join4(root, "package.json"));
-  return isRecord(pkg?.scripts) ? pkg.scripts : {};
-}
-import assert13 from "node:assert/strict";
-import { basename, join as join14 } from "node:path";
-import { fileURLToPath as fileURLToPath2 } from "node:url";
-import { parseArgs } from "node:util";
+import { join as join5, relative as relative3, sep as sep3 } from "node:path";
 import assert3 from "node:assert/strict";
-import { existsSync as existsSync3 } from "node:fs";
-import { join as join5 } from "node:path";
-var baseVariable = "REIN_BASE";
-function undecidable(root, reason) {
-  const hasOrigin = gitOutput(root, ["remote", "get-url", "origin"]) !== undefined;
-  return assert3.fail(`比較元を決められません（${reason}）。差分を取る比較元を、.rein.jsonのbase` + (hasOrigin ? '（例: "origin/main"）か、git remote set-head origin --autoで決めてください' : '（例: "main"）で決めてください'));
-}
-function runtimeBase(option) {
-  const variable = process.env[baseVariable];
-  delete process.env[baseVariable];
-  if (option !== undefined) {
-    return { ref: option, from: "option" };
-  }
-  if (variable === undefined) {
+import { existsSync as existsSync2, realpathSync, statSync } from "node:fs";
+import { isAbsolute as isAbsolute2, join as join2, relative, resolve as resolve2, sep } from "node:path";
+function legacyConfigDiagnostic(root) {
+  if (existsSync2(join2(root, ".rein.json")) || !existsSync2(join2(root, ".feedback-loop.json"))) {
     return;
   }
-  const ref = variable.trim();
-  assert3(ref !== "", `${baseVariable}には参照を指定してください`);
-  return { ref, from: "environment" };
+  return ".feedback-loop.jsonは旧名feedback-loopの設定で、reinは読みません。https://github.com/thkt/rein/blob/main/CHANGELOG.md#060 の「更新のときに確認する点」に従って移してください";
 }
-var fullVariable = "REIN_FULL";
-function runtimeFull() {
-  const value = process.env[fullVariable]?.trim();
-  delete process.env[fullVariable];
-  if (!value) {
-    return false;
-  }
-  assert3(value === "1", `${fullVariable}に指定できる値は1だけです: ${value}`);
-  return true;
-}
-var runtimeSources = {
-  option: { subject: "--baseに指定した参照", runtime: "実行時の指定" },
-  environment: { subject: `${baseVariable}に指定した参照`, runtime: `${baseVariable}の指定` }
-};
-function comparisonBase(root, config, runtime) {
-  const ref = runtime?.ref ?? config.base;
-  if (ref !== undefined) {
-    const source = runtime === undefined ? { subject: ".rein.jsonのbase" } : runtimeSources[runtime.from];
-    return { ...source, ref, commit: resolveCommit(root, ref, source.subject) };
-  }
-  const found = defaultBase(root);
-  if (found.base === null) {
-    return undecidable(root, found.reason);
-  }
-  return { subject: "既定の比較元", ref: found.base, commit: found.commit };
-}
-async function affectedChanges(root, base, manager) {
-  const { comparison, changed, outside, untracked, top } = await changesSince(root, base);
-  const { directory, files } = nearestLockfiles(root, top, (owner, path) => owner === manager && (outside.includes(path) || existsSync3(join5(root, path))));
-  const lockfile = directory === root ? undefined : files[0]?.path;
-  const lockfileChanges = lockfile !== undefined && (outside.includes(lockfile) || (await untrackedAmong(root, [lockfile])).length > 0) ? [lockfile] : [];
-  const ancestorLockfiles = lockfile !== undefined && existsSync3(join5(root, lockfile)) ? [lockfile] : [];
-  return {
-    comparison,
-    changed: [...changed, ...lockfileChanges],
-    outside: outside.filter((path) => !lockfileChanges.includes(path)),
-    untracked,
-    lockfileChanges,
-    ancestorLockfiles
-  };
-}
-import assert5 from "node:assert/strict";
-import { lstatSync, readdirSync, statSync as statSync2 } from "node:fs";
-import { join as join7 } from "node:path";
-import assert4 from "node:assert/strict";
-import { existsSync as existsSync4, realpathSync, statSync } from "node:fs";
-import { isAbsolute as isAbsolute2, join as join6, relative as relative3, resolve as resolve2, sep as sep3 } from "node:path";
 function readConfig(root) {
-  const value = readObject(join6(root, ".rein.json"));
+  const legacy = legacyConfigDiagnostic(root);
+  if (legacy !== undefined) {
+    assert3.fail(legacy);
+  }
+  const value = readObject(join2(root, ".rein.json"));
   const {
     runner,
     base,
@@ -382,37 +284,37 @@ function readConfig(root) {
     ...unknown
   } = value;
   const unknownKeys = Object.keys(unknown);
-  assert4(unknownKeys.length === 0, `.rein.jsonの未知のキーです: ${unknownKeys.join(", ")}`);
-  assert4(runner === "bun" || runner === "vitest", "runnerはbunまたはvitestです");
-  assert4(base === undefined || nonblank(base), "比較元baseが必要です");
+  assert3(unknownKeys.length === 0, `.rein.jsonの未知のキーです: ${unknownKeys.join(", ")}`);
+  assert3(runner === "bun" || runner === "vitest", "runnerはbunまたはvitestです");
+  assert3(base === undefined || nonblank(base), "比較元baseが必要です");
   if (collect !== undefined || runner === "vitest") {
     assertStringArray(collect, "collect");
-    assert4(collect.length > 0, "収集コマンドは空にできません");
+    assert3(collect.length > 0, "収集コマンドは空にできません");
   }
   assertStringArray(testGlobs, "testGlobs");
   assertStringArray(prepare, "prepare");
   assertStringArray(testArgs, "testArgs");
   assertStringArray(globalChanges, "globalChanges");
   assertStringArray(ignoredChanges, "ignoredChanges");
-  assert4(testGlobs.length > 0, "テストglobは必須です");
-  assert4(typeof allowSkipped === "boolean", "allowSkippedはbooleanです");
-  assert4(typeof mutation === "boolean", "mutationはbooleanです");
-  assert4(typeof commitHook === "boolean", "commitHookはbooleanです");
+  assert3(testGlobs.length > 0, "テストglobは必須です");
+  assert3(typeof allowSkipped === "boolean", "allowSkippedはbooleanです");
+  assert3(typeof mutation === "boolean", "mutationはbooleanです");
+  assert3(typeof commitHook === "boolean", "commitHookはbooleanです");
   assertStringArray(bunArgs, "bunArgs");
-  assert4(runner === "bun" || bunArgs.length === 0, "VitestにはbunArgsを指定できません");
-  assert4(typeof bunWorkers === "number" && Number.isSafeInteger(bunWorkers) && bunWorkers > 0, "bunWorkersは正の安全な整数で指定してください");
-  assert4(runner === "bun" || value.bunWorkers === undefined, "VitestにはbunWorkersを指定できません");
+  assert3(runner === "bun" || bunArgs.length === 0, "VitestにはbunArgsを指定できません");
+  assert3(typeof bunWorkers === "number" && Number.isSafeInteger(bunWorkers) && bunWorkers > 0, "bunWorkersは正の安全な整数で指定してください");
+  assert3(runner === "bun" || value.bunWorkers === undefined, "VitestにはbunWorkersを指定できません");
   const isolationFlag = /^--(?:no-)?(?:isolate|parallel)(?:=|$)/;
-  assert4(runner !== "bun" || ![...bunArgs, ...testArgs].some((arg) => isolationFlag.test(arg)), "テストファイルごとの分離は固定です。並列数はbunWorkersで指定してください");
+  assert3(runner !== "bun" || ![...bunArgs, ...testArgs].some((arg) => isolationFlag.test(arg)), "テストファイルごとの分離は固定です。並列数はbunWorkersで指定してください");
   assertStringArray(assurance, "assurance");
   assurance.forEach(assertRepoRelativePath);
-  assert4(Array.isArray(dependenciesValue), "dependencies配列が必要です");
+  assert3(Array.isArray(dependenciesValue), "dependencies配列が必要です");
   const dependencies = dependenciesValue.map((entry) => {
     assertObject(entry);
     const { inputs, tests } = entry;
     assertStringArray(inputs, "dependenciesのinputs");
     assertStringArray(tests, "dependenciesのtests");
-    assert4(inputs.length > 0 && tests.length > 0, "依存対応は空にできません");
+    assert3(inputs.length > 0 && tests.length > 0, "依存対応は空にできません");
     inputs.forEach(assertRepoRelativePath);
     tests.forEach(assertRepoRelativePath);
     return { inputs, tests };
@@ -471,14 +373,122 @@ function isFile(path) {
   return pathStat(path, "candidate")?.isFile() ?? false;
 }
 function relativeInside(root, absolute) {
-  const local = relative3(root, absolute);
-  return local === ".." || local.startsWith(`..${sep3}`) || isAbsolute2(local) ? undefined : local.split(sep3).join("/");
+  const local = relative(root, absolute);
+  return local === ".." || local.startsWith(`..${sep}`) || isAbsolute2(local) ? undefined : local.split(sep).join("/");
 }
 function repoPath(root, path) {
   const absolute = resolve2(root, path);
-  const canonical = existsSync4(absolute) ? realpathSync(absolute) : absolute;
+  const canonical = existsSync2(absolute) ? realpathSync(absolute) : absolute;
   return relativeInside(root, canonical) ?? absolute;
 }
+import { mkdirSync, writeFileSync } from "node:fs";
+import { dirname as dirname2, join as join3 } from "node:path";
+var packageManagers = ["bun", "npm", "pnpm"];
+var installedDirectory = "scripts/rein";
+var runtimePath = `${installedDirectory}/runtime.mjs`;
+var recorderPath = `${installedDirectory}/record-modules.ts`;
+var improveTestsPath = `${installedDirectory}/improve-tests.md`;
+var improveLintPath = `${installedDirectory}/improve-lint.md`;
+var mutationPreloadPath = `${installedDirectory}/mutation-preload.ts`;
+function writePlaced(target, body) {
+  mkdirSync(dirname2(target), { recursive: true });
+  writeFileSync(target, body);
+}
+import { existsSync as existsSync3 } from "node:fs";
+import { dirname as dirname3, join as join4, relative as relative2, sep as sep2 } from "node:path";
+var names = {
+  bun: "bun.lock",
+  npm: "package-lock.json",
+  yarn: "yarn.lock",
+  pnpm: "pnpm-lock.yaml"
+};
+var lockfileNames = packageManagers.map((manager) => names[manager]);
+function nearestLockfiles(root, top, ancestor) {
+  for (let directory = root;; directory = dirname3(directory)) {
+    const files = Object.entries(names).flatMap(([manager, name]) => {
+      const absolute = join4(directory, name);
+      const path = relative2(root, absolute).split(sep2).join("/");
+      const found = directory !== root && ancestor ? ancestor(manager, path) : existsSync3(absolute);
+      return found ? [{ manager, path }] : [];
+    });
+    if (files.length || directory === top || !directory.startsWith(top + sep2)) {
+      return { directory, files };
+    }
+  }
+}
+function packageScripts(root) {
+  const pkg = optionalObject(join5(root, "package.json"));
+  return isRecord(pkg?.scripts) ? pkg.scripts : {};
+}
+import assert13 from "node:assert/strict";
+import { basename, join as join14 } from "node:path";
+import { fileURLToPath as fileURLToPath2 } from "node:url";
+import { parseArgs } from "node:util";
+import assert4 from "node:assert/strict";
+import { existsSync as existsSync4 } from "node:fs";
+import { join as join6 } from "node:path";
+var baseVariable = "REIN_BASE";
+function undecidable(root, reason) {
+  const hasOrigin = gitOutput(root, ["remote", "get-url", "origin"]) !== undefined;
+  return assert4.fail(`比較元を決められません（${reason}）。差分を取る比較元を、.rein.jsonのbase` + (hasOrigin ? '（例: "origin/main"）か、git remote set-head origin --autoで決めてください' : '（例: "main"）で決めてください'));
+}
+function runtimeBase(option) {
+  const variable = process.env[baseVariable];
+  delete process.env[baseVariable];
+  if (option !== undefined) {
+    return { ref: option, from: "option" };
+  }
+  if (variable === undefined) {
+    return;
+  }
+  const ref = variable.trim();
+  assert4(ref !== "", `${baseVariable}には参照を指定してください`);
+  return { ref, from: "environment" };
+}
+var fullVariable = "REIN_FULL";
+function runtimeFull() {
+  const value = process.env[fullVariable]?.trim();
+  delete process.env[fullVariable];
+  if (!value) {
+    return false;
+  }
+  assert4(value === "1", `${fullVariable}に指定できる値は1だけです: ${value}`);
+  return true;
+}
+var runtimeSources = {
+  option: { subject: "--baseに指定した参照", runtime: "実行時の指定" },
+  environment: { subject: `${baseVariable}に指定した参照`, runtime: `${baseVariable}の指定` }
+};
+function comparisonBase(root, config, runtime) {
+  const ref = runtime?.ref ?? config.base;
+  if (ref !== undefined) {
+    const source = runtime === undefined ? { subject: ".rein.jsonのbase" } : runtimeSources[runtime.from];
+    return { ...source, ref, commit: resolveCommit(root, ref, source.subject) };
+  }
+  const found = defaultBase(root);
+  if (found.base === null) {
+    return undecidable(root, found.reason);
+  }
+  return { subject: "既定の比較元", ref: found.base, commit: found.commit };
+}
+async function affectedChanges(root, base, manager) {
+  const { comparison, changed, outside, untracked, top } = await changesSince(root, base);
+  const { directory, files } = nearestLockfiles(root, top, (owner, path) => owner === manager && (outside.includes(path) || existsSync4(join6(root, path))));
+  const lockfile = directory === root ? undefined : files[0]?.path;
+  const lockfileChanges = lockfile !== undefined && (outside.includes(lockfile) || (await untrackedAmong(root, [lockfile])).length > 0) ? [lockfile] : [];
+  const ancestorLockfiles = lockfile !== undefined && existsSync4(join6(root, lockfile)) ? [lockfile] : [];
+  return {
+    comparison,
+    changed: [...changed, ...lockfileChanges],
+    outside: outside.filter((path) => !lockfileChanges.includes(path)),
+    untracked,
+    lockfileChanges,
+    ancestorLockfiles
+  };
+}
+import assert5 from "node:assert/strict";
+import { lstatSync, readdirSync, statSync as statSync2 } from "node:fs";
+import { join as join7 } from "node:path";
 function excluded(name, hiddenDirectory) {
   return name === ".git" || name === "node_modules" || hiddenDirectory && name.startsWith(".");
 }
