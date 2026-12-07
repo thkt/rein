@@ -10,15 +10,7 @@
 
 ## コマンドの呼び方
 
-package managerは、`package.json`の`packageManager`か、lockfile（`package-lock.json`、`pnpm-lock.yaml`、`bun.lock`）で決める。`package.json`のディレクトリに`packageManager`とlockfileのどちらも無ければ、Gitのルートまでの祖先のうち、lockfileのある一番近いディレクトリの`packageManager`とlockfileで決める。`apply`と同じ規則である。
-
-| package manager | `mutation`の起動 | `check:feedback`の起動 |
-| --- | --- | --- |
-| npm | `npm run -s mutation -- <引数>` | `npm run check:feedback` |
-| pnpm | `pnpm -s mutation <引数>` | `pnpm check:feedback` |
-| Bun | `bun run mutation <引数>` | `bun run check:feedback` |
-
-`<引数>`には、次の呼び方の`mutation`より後ろを書く。鍵は、mutatorが作る短い文字列である（例: `c46dn6mavs`）。一覧のJSONの`key`を、単一引用符で囲んで渡す。
+`mutation`と`check:feedback`は、導入先のpackage managerのscriptとして呼ぶ。npmとpnpmでは`-s`を付け、標準出力を一覧のJSONだけにする。鍵は、mutatorが作る短い文字列である（例: `c46dn6mavs`）。一覧のJSONの`key`を、単一引用符で囲んで渡す。
 
 | 呼び方 | 使う場面 |
 | --- | --- |
@@ -28,12 +20,7 @@ package managerは、`package.json`の`packageManager`か、lockfile（`package-
 
 ## 始める前の確認
 
-1. `package.json`の`scripts`に`mutation`があることを確かめる。無ければ、何も変えずに非ゼロで終わる。`-s`を付けた呼び方は、scriptが無くても診断を表示しない。
-2. `git status --porcelain`を実行し、出力が空であることを確かめる。
-3. `gh auth status`を実行し、成功することを確かめる。
-4. 呼び出す側がモジュールの一覧を渡したことを確かめる。
-
-2から4のうち1つでも満たさなければ、何も変えずに非ゼロで終わる。
+次のどれかに当たれば、何も変えずに非ゼロで終わる。`package.json`の`scripts`に`mutation`が無い。作業ツリーに変更がある。`gh`が認証されていない。呼び出す側がモジュールの一覧を渡していない。
 
 次に、開いている改善のPRを探す。改善のPRは、branchの名前が`rein/improve-tests-`か`rein/improve-lint-`で始まるPRである。
 
@@ -45,14 +32,7 @@ gh pr list --state open --limit 1000 --json headRefName --jq '[.[] | select(.hea
 
 ## モジュールごとの実行
 
-渡されたモジュールを1つずつ扱う。
-
-1. `mutation <モジュール>`を実行する。
-2. 標準出力が空か、一覧のJSONとして読めなければ、終了コードによらず、そのモジュールを未完了に数える。標準エラーの診断を理由として控え、診断が無ければ、標準出力が一覧のJSONとして読めないことを理由として控える。次のモジュールへ進む。
-3. 標準出力が一覧のJSONとして読めれば、終了コードによらず、結果のJSONの`timedOut`・`survived`・`uncovered`を次の節に従って扱う。
-4. 一覧を取得したコマンドが非ゼロなら、読めた結果はそのまま処理し、`errors` の鍵・パス・行・`reason` を控える。そのモジュールは最終報告と終了コードの判定では未完了に数える。
-
-呼び出す側が時間の上限を渡したときは、上限を超えた`mutation`を止め、そのモジュールを未完了に数える。理由には、上限で止めたことと、止めた時点の判定の進み（例: 103件中84件）を書く。
+渡されたモジュールを1つずつ`mutation <モジュール>`に掛ける。標準出力が一覧のJSONとして読めないモジュール、コマンドが非ゼロで終わったモジュール、時間の上限で止めたモジュールは、理由を控えて未完了に数える。読めた結果は、非ゼロで終わったモジュールでも処理する。
 
 ## 結果の扱い
 
@@ -79,22 +59,13 @@ gh pr list --state open --limit 1000 --json headRefName --jq '[.[] | select(.hea
 
 HEADにあるファイルは消さない。改名は、元のパスの削除にあたるので行わない。HEADにあるスナップショットのファイル（`__snapshots__/`など）を持つテストには、スナップショットの比較を足さない。そのファイルが変わるためである。
 
-新しいファイルは、テストだけが読む前提で足す。ディレクトリを読んでファイルを拾う製品のコードやツールがあると、新しいファイルでも動作が変わる。ツールが名前で探す設定ファイルと、製品のコードが読むディレクトリには、ファイルを足さない。`mutation --check-changes`はこれを見分けないため、PRのレビューで利用者が確かめる。`.github/`の下と、`package.json`のディレクトリの外には、新しいファイルも足さない。`mutation --check-changes`が外の変更として示す。
-
-## PRを作る前の確認
-
-1. 埋めた壊し方と記録へ足した壊し方が1件もなければ、PRを作らない。未完了のモジュールがなければ終了0、あれば非ゼロで終わる。
-2. `check:feedback`を実行する。失敗したら、変えてよいファイルの中で直して再実行する。通せなければ、PRを作らずに非ゼロで終わる。
-3. `mutation --check-changes`を実行する。非ゼロで終わったら、PRを作らずに非ゼロで終わる。
+新しいファイルは、テストだけが読む前提で足す。ツールが名前で探す設定ファイルと、製品のコードが読むディレクトリには、ファイルを足さない。
 
 ## PRを作る
 
-1. `rein/improve-tests-`に、UTCの日時（`YYYYMMDDHHMMSS`）を続けた名前のbranchを作る。
-2. 変えたパスだけを`git add -- <パス>...`で加え、commitする。
-3. branchをpushする。
-4. `gh pr create --draft`で、既定のブランチへのdraft PRを作る。本文は、checkoutの外の一時ファイルに書いて`--body-file`で渡す。
+埋めた壊し方と記録へ足した壊し方が1件もなければ、PRを作らない。`check:feedback`か`mutation --check-changes`が通らなければ、PRを作らずに非ゼロで終わる。
 
-PR作成後は未完了のモジュールがあれば非ゼロ、なければ終了0とする。PRはdraftのままにし、mergeしない。本文には次の節を置く。該当がない節には「なし」と書く。
+`rein/improve-tests-`に、UTCの日時（`YYYYMMDDHHMMSS`）を続けた名前のbranchを作る。変えたパスだけをcommitし、既定のブランチへのdraft PRを作る。PRはdraftのままにし、mergeしない。未完了のモジュールがあれば非ゼロ、なければ終了0で終わる。本文には次の節を置く。該当がない節には「なし」と書く。
 
 | 節 | 書くこと |
 | --- | --- |
