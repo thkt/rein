@@ -4,12 +4,25 @@
 
 ## 0.6.2
 
-- 旧名の `.feedback-loop.json` だけがある repo では、`inspect` が診断に移行の手順への案内を出し、`apply` は何も変えずにその案内を表示して止まります。
+- commit の前の hook が時間切れか異常終了になったときは、commit を止めます。0.6.0 までは時間切れでは commit を止めませんでした。（[#352](https://github.com/thkt/rein/pull/352)）
+- commit の前の hook が読めない書き方の commit は、commit の後に reflog から見つけて検査します。（[#357](https://github.com/thkt/rein/pull/357)）
+- `apply` は AGENTS.md に `check:feedback` の指示を書かなくなりました。検査は commit の前の hook が行います。以前の版が書いた行があれば、`apply` と `apply --update` がその場所を表示します。`apply` の `--check-command` は廃止しました。（[#358](https://github.com/thkt/rein/pull/358)）
+- `REIN_FULL=1` を付けると、`check:affected` が変更によらず全 quality を実行します。（[#362](https://github.com/thkt/rein/pull/362)）
+- Bun で落ちたテストは、それを壊した変更が比較元に入った後も、成功するまで毎回選びます。変更をすべて元に戻した場合も、`check:feedback` が落ちたテストだけを再実行します。（[#366](https://github.com/thkt/rein/pull/366)、[#401](https://github.com/thkt/rein/pull/401)）
+- submodule の repo の worktree が main checkout の Bun の依存記録を使えるようにしました。（[#361](https://github.com/thkt/rein/pull/361)）
+- Vitest 5.1.2 以降で `sinceLastRun` を設定した導入先で、`check:affected` が例外で止まる問題を修正しました。（[#394](https://github.com/thkt/rein/pull/394)）
+- Bun のテストが別のディレクトリで子 Bun を起動しても、`mutation` が最後まで動くようにしました。（[#401](https://github.com/thkt/rein/pull/401)）
+- `changed --git-root` で、コマンドを Git のルートで実行し、Git のルートからのパスを渡せるようにしました。（[#351](https://github.com/thkt/rein/pull/351)）
+- `apply` が、繰り返すレビューの指摘と revert を lint の規則にする draft PR の手順 `scripts/rein/improve-lint.md` を置きます。手順は以前に足した規則の誤検知と残った指摘から、限定か撤回も提案します。呼び出し方は [mutation.md](plugins/setup-rein/skills/setup-rein/references/mutation.md#lintの規則の提案の手順の呼び出し) にあります。（[#375](https://github.com/thkt/rein/pull/375)、[#382](https://github.com/thkt/rein/pull/382)、[#387](https://github.com/thkt/rein/pull/387)、[#400](https://github.com/thkt/rein/pull/400)）
+- `apply` が入れる `@mizchi/mutator` を 0.5.7 にしました。（[#395](https://github.com/thkt/rein/pull/395)）
+- 旧名の `.feedback-loop.json` だけがある repo では、`inspect` が診断に移行の手順への案内を出し、`apply` は何も変えずにその案内を表示して止まります。（[#403](https://github.com/thkt/rein/pull/403)）
 
-## 0.6.1
+### 更新のときに確認する点
 
-- Bun のテストが別のディレクトリで子 Bun を起動しても、`mutation` が最後まで動くようにしました。
-- Bun で失敗したテストがあるときは、変更をすべて元に戻しても `check:feedback` がそのテストだけを再実行します。
+- hook の定義が変わったので、Codex では `/hooks` で承認し直します。
+- `apply --update` が AGENTS.md の以前の版の行を表示したら、その行を消します。
+- `--check-command` を付けて `apply` を呼ぶスクリプトからは、その引数を外します。
+- `@mizchi/mutator` 0.5.5 を入れた repo で `apply` を再実行すると、バージョンをそろえるよう案内して止まります。devDependencies を 0.5.7 に上げてから実行します。
 
 ## 0.6.0
 
