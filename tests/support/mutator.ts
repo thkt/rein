@@ -68,7 +68,7 @@ export function keyOf(items: Listed[], original: string, replacement: string) {
 }
 
 export function prepareCount(f: Fixture) {
-  const log = join(f.signals, 'prepare.log');
+  const log = join(f.signalsOutsideRepo, 'prepare.log');
   return existsSync(log) ? readFileSync(log, 'utf8').split('\n').filter(Boolean).length : 0;
 }
 

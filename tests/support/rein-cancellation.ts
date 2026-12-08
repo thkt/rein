@@ -4,12 +4,11 @@ import { spawn } from 'node:child_process';
 import { existsSync, readFileSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 import { isRecord } from './json.ts';
-import { affectedArgs, baseEnv, setup } from './rein-batch.ts';
+import { bunArgsOfGeneratedAffected, baseEnv, setup } from './rein-batch.ts';
 import type { Fixture } from './rein-batch.ts';
 
-// 導入が生成するcheck:affectedの中身。取消は、外側のbun runやnpm runではなく実行部へ送る。
-export const bunRuntime = [process.execPath, ...affectedArgs];
-export const nodeRuntime = ['node', 'scripts/rein/runtime.mjs', 'affected'];
+export const affectedRuntimeArgvUnderBun = [process.execPath, ...bunArgsOfGeneratedAffected];
+export const affectedRuntimeArgvUnderNode = ['node', 'scripts/rein/runtime.mjs', 'affected'];
 
 export function applyCommand(f: Fixture) {
   return [
@@ -41,8 +40,7 @@ export function forceKill(pid: number) {
   }
 }
 
-/** conditionが成り立つまで待つ。timeoutMsを過ぎたら待つのをやめ、成り立ったかを返す。 */
-async function settles(condition: () => boolean, timeoutMs: number) {
+async function becomesTrueWithin(condition: () => boolean, timeoutMs: number) {
   const deadline = performance.now() + timeoutMs;
   while (!condition()) {
     if (performance.now() >= deadline) {
@@ -54,11 +52,12 @@ async function settles(condition: () => boolean, timeoutMs: number) {
 }
 
 export async function waitFor(condition: () => boolean, message: () => string, timeoutMs = 8000) {
-  assert(await settles(condition, timeoutMs), message());
+  assert(await becomesTrueWithin(condition, timeoutMs), message());
 }
 
 export async function waitForPids(trace: string, message: () => string) {
-  await waitFor(() => existsSync(trace) && statSync(trace).size > 0, message);
+  const writerFinishedCreatingAndWroteContent = () => existsSync(trace) && statSync(trace).size > 0;
+  await waitFor(writerFinishedCreatingAndWroteContent, message);
   const observed: unknown = JSON.parse(readFileSync(trace, 'utf8'));
   assert(
     isRecord(observed) && typeof observed.child === 'number' && typeof observed.parent === 'number',
@@ -66,11 +65,6 @@ export async function waitForPids(trace: string, message: () => string) {
   return { child: observed.child, parent: observed.parent };
 }
 
-/**
- * argvを別のプロセスグループで起動し、取消対象の処理へ到達してから取り消す。
- * 取消対象の処理は、CANCEL_TRACEのファイルへ自分と親のPIDを書いて待ち続けるフィクスチャである。
- * 取消の後、出力のpipeが閉じるのを最大8秒待つ。続いて、取消対象の処理とその親の消滅を最大1秒待つ。goneAtは、消えたことを確かめた時刻である。
- */
 export async function cancelWithoutLeftovers(
   f: Fixture,
   argv: string[],
@@ -79,7 +73,7 @@ export async function cancelWithoutLeftovers(
 ) {
   const [executable, ...args] = argv;
   assert(executable);
-  const trace = join(f.signals, 'cancel-trace.json');
+  const trace = join(f.signalsOutsideRepo, 'cancel-trace.json');
   const child = spawn(executable, args, {
     cwd: f.repo,
     detached: true,
@@ -87,7 +81,7 @@ export async function cancelWithoutLeftovers(
     env: {
       ...baseEnv(f),
       CANCEL_TRACE: trace,
-      CANCEL_STARTED: join(f.signals, 'test-started'),
+      CANCEL_STARTED: join(f.signalsOutsideRepo, 'test-started'),
       ...env,
     },
   });
@@ -109,7 +103,6 @@ export async function cancelWithoutLeftovers(
   });
   const traced: number[] = [];
   try {
-    // 書込み側はファイルを作ってから内容を書くため、空の間は読みません。
     const observed = await waitForPids(trace, () => `取消対象の処理へ到達しません: ${output}`);
     traced.push(observed.child, observed.parent);
     const aliveBefore = traced.map(alive);
@@ -119,18 +112,20 @@ export async function cancelWithoutLeftovers(
     } else {
       child.kill(how);
     }
-    const closed = await settles(() => pipeClosed, 8000);
-    // pipeのcloseとPIDの消滅は同時ではありません。追加のkillはせず、
-    // 製品の強制終了猶予と同じ1秒を上限に、OSによる終了処理を待ちます。
-    await settles(() => traced.every((pid) => !alive(pid)), 1000);
+    const closed = await becomesTrueWithin(() => pipeClosed, 8000);
+    const osCleanupAfterPipeCloseWaitMsSameAsProductSigkillGrace = 1000;
+    await becomesTrueWithin(
+      () => traced.every((pid) => !alive(pid)),
+      osCleanupAfterPipeCloseWaitMsSameAsProductSigkillGrace,
+    );
     expect({ closed, remaining: traced.filter(alive) }, output).toEqual({
       closed: true,
       remaining: [],
     });
-    return { code, output, aliveBefore, goneAt: Date.now() };
+    return { code, output, aliveBefore, confirmedGoneAt: Date.now() };
   } finally {
-    // 終了を確認できた場合は、消滅中のグループへ再度killを送りません。
-    if (!pipeClosed || traced.some(alive)) {
+    const exitNotConfirmed = !pipeClosed || traced.some(alive);
+    if (exitNotConfirmed) {
       for (const pid of [...traced, ...(child.pid === undefined ? [] : [child.pid])]) {
         forceKill(-pid);
         forceKill(pid);

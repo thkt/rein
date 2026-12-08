@@ -16,8 +16,7 @@ const runtimePath = 'scripts/rein/runtime.mjs';
 const recorderPath = 'scripts/rein/record-modules.ts';
 const placed = [runtimePath, recorderPath, 'package.json', '.rein.json'];
 
-// 生成物の2行目にあるバージョンの行。apply --updateは、配置済みのバージョンをこの行から読む。
-const versionLinePattern = /^\/\/ バージョン: (\d+)\.(\d+)\.(\d+)$/m;
+const installedVersionLinePattern = /^\/\/ バージョン: (\d+)\.(\d+)\.(\d+)$/m;
 
 const pluginVersion = pluginManifest().version;
 
@@ -103,9 +102,10 @@ test('apply --updateはコミット済みの古い生成物を最新へ置き換
     expectSuccess(run(f, ['apply', '--update']));
     expect(await contents(f)).toEqual(current);
 
-    const repeated = expectSuccess(run(f, ['apply', '--update']));
-    // バージョンも内容も同じなら、そのバージョンを添えて表示する。
-    expect(repeated.output).toContain(`生成物は最新です（${pluginVersion}）。変更しません`);
+    const withSameVersionAndContent = expectSuccess(run(f, ['apply', '--update']));
+    expect(withSameVersionAndContent.output).toContain(
+      `生成物は最新です（${pluginVersion}）。変更しません`,
+    );
     expect(await contents(f)).toEqual(current);
   });
 });
@@ -122,17 +122,15 @@ test('applyが配置する実行部と記録器の先頭に、plugin.jsonのvers
 
 for (const { name, runner, eol } of [
   { name: '', runner: 'bun', eol: '\n' },
-  // Vitestのrepoへ配置するのは実行部だけである。
-  { name: 'Vitestのrepoでも、', runner: 'vitest', eol: '\n' },
-  // 改行をCRLFへ変えるcheckoutでも、バージョンを読む。
-  { name: '改行がCRLFでも、', runner: 'bun', eol: '\r\n' },
+  { name: '実行部だけを配置するVitestのrepoでも、', runner: 'vitest', eol: '\n' },
+  { name: '改行をCRLFへ変えるcheckoutでも、', runner: 'bun', eol: '\r\n' },
 ]) {
   test(`apply --updateは、${name}配置済みのバージョンがプラグインのバージョンより新しければ、どのファイルも書き換えず、プラグインの更新を案内して非ゼロ終了する`, async () => {
     await olderInstallFixture(async (f, current) => {
       await writeConfig(f, { ...feedbackConfig, runner });
       const newer = (current[runtimePath] ?? '')
         .replace(
-          versionLinePattern,
+          installedVersionLinePattern,
           (_, major: string, minor: string, patch: string) =>
             `// バージョン: ${major}.${minor}.${Number(patch) + 1}`,
         )
@@ -142,31 +140,35 @@ for (const { name, runner, eol } of [
       const before = await contents(f);
 
       const updated = expectFailure(run(f, ['apply', '--update']));
-      const installed = versionLinePattern.exec(newer.replaceAll('\r', ''))?.slice(1).join('.');
+      const installed = installedVersionLinePattern
+        .exec(newer.replaceAll('\r', ''))
+        ?.slice(1)
+        .join('.');
       expect(installed).not.toBe(pluginVersion);
       expect(updated.output).toContain(
         `配置済みの生成物が、このプラグインのバージョン（${pluginVersion}）より新しいため、どのファイルも更新しません。プラグインを更新してから再実行してください: ${runtimePath}（${installed}）`,
       );
-      // 内容だけが古い記録器も、書き換えない。
-      expect(await contents(f)).toEqual(before);
+      expect(await contents(f), '内容だけが古い記録器も、書き換えない').toEqual(before);
     });
   });
 }
 
-for (const { name, rewrite } of [
+for (const { when, rewrite } of [
   {
-    name: '古ければ',
-    rewrite: (body: string) => body.replace(versionLinePattern, '// バージョン: 0.0.1'),
+    when: '配置済みのバージョンが古ければ',
+    rewrite: (body: string) => body.replace(installedVersionLinePattern, '// バージョン: 0.0.1'),
   },
-  // リリース済みの0.4.2までの生成物には、バージョンの行がない。
-  { name: 'なければ', rewrite: (body: string) => body.replace(/^\/\/ バージョン: .*\n/m, '') },
-  // バージョンは2行目からだけ読む。3行目以降の同じ形の行を、配置済みのバージョンにしない。
   {
-    name: '2行目になければ',
-    rewrite: (body: string) => body.replace(versionLinePattern, '//\n// バージョン: 99.0.0'),
+    when: 'リリース済みの0.4.2までの生成物のようにバージョンの行がなければ',
+    rewrite: (body: string) => body.replace(/^\/\/ バージョン: .*\n/m, ''),
+  },
+  {
+    when: 'バージョンの行が2行目になければ、3行目以降の同じ形の行を配置済みのバージョンにせず',
+    rewrite: (body: string) =>
+      body.replace(installedVersionLinePattern, '//\n// バージョン: 99.0.0'),
   },
 ]) {
-  test(`apply --updateは、配置済みのバージョンが${name}、生成物を置き換える`, async () => {
+  test(`apply --updateは、${when}、生成物を置き換える`, async () => {
     await fixture(files, async (f) => {
       expectSuccess(run(f, ['apply', '--feedback-command', 'bun run check:affected']));
       const current = await contents(f);

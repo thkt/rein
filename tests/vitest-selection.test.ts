@@ -10,8 +10,7 @@ import { assertObject } from '../src/values.ts';
 
 useGeneratedSkill();
 
-// 偽のVitestでは依存グラフの到達先を確かめられないため、固定バージョンのVitestを実行する。
-const installed = resolve(import.meta.dir, '../node_modules');
+const pinnedRealVitestModulesForDependencyGraph = resolve(import.meta.dir, '../node_modules');
 
 function quality(name: string, imports = '') {
   return `import { writeFileSync } from 'node:fs';
@@ -67,19 +66,19 @@ const files = {
 };
 
 async function runAffected(f: Fixture, env = baseEnv(f), args: string[] = []) {
-  await rm(f.signals, { recursive: true });
-  await mkdir(f.signals);
+  await rm(f.signalsOutsideRepo, { recursive: true });
+  await mkdir(f.signalsOutsideRepo);
   const result = spawnSync('npm', ['run', 'check:affected', ...args], {
     cwd: f.repo,
     encoding: 'utf8',
     timeout: 60000,
-    env: { ...env, RAN_DIR: f.signals },
+    env: { ...env, RAN_DIR: f.signalsOutsideRepo },
   });
   expect(result.error).toBeUndefined();
   return {
     code: result.status,
     output: result.stdout + result.stderr,
-    ran: (await readdir(f.signals)).toSorted(),
+    ran: (await readdir(f.signalsOutsideRepo)).toSorted(),
   };
 }
 
@@ -89,7 +88,7 @@ async function affected(f: Fixture) {
 }
 
 async function configured(f: Fixture) {
-  await symlink(installed, join(f.repo, 'node_modules'));
+  await symlink(pinnedRealVitestModulesForDependencyGraph, join(f.repo, 'node_modules'));
   const applied = spawnSync(
     process.execPath,
     [setup, 'apply', '--repo', f.repo, '--feedback-command', 'npm run check:affected'],
@@ -109,24 +108,31 @@ test('Vitestは--baseで指定した比較元からの変更で、届くquality�
   await configuredFixture(files, async (f) => {
     await writeFile(join(f.repo, 'src/shared.ts'), 'export const value = 2;\n');
     commitFixture(f.repo, 'sharedを変える');
-    // 比較元のmainは今のコミットを指すため、指定がなければ変更がない。
-    const unchanged = expectFailure(await runAffected(f));
-    expect(unchanged.output).toContain('変更なし: テストを実行しません');
+    const comparedToMainAtCurrentCommit = expectFailure(await runAffected(f));
+    expect(comparedToMainAtCurrentCommit.output).toContain('変更なし: テストを実行しません');
 
-    const result = expectSuccess(await runAffected(f, baseEnv(f), ['--', '--base', 'HEAD~1']));
-    expect(result.output).toContain('比較元: HEAD~1（実行時の指定）');
-    // npmは、--の後の引数だけをscriptへ渡す。記号を含む参照は、シェルへ貼れるよう引用する。
-    expect(result.output).toContain("再実行: npm run check:affected -- --base 'HEAD~1'");
-    expect(result.ran, result.output).toEqual(['explicit', 'imported']);
+    const baseAfterDoubleDash = expectSuccess(
+      await runAffected(f, baseEnv(f), ['--', '--base', 'HEAD~1']),
+    );
+    expect(baseAfterDoubleDash.output).toContain('比較元: HEAD~1（実行時の指定）');
+    expect(
+      baseAfterDoubleDash.output,
+      'npmは--の後の引数だけをscriptへ渡す。記号を含む参照は、シェルへ貼れるよう引用する',
+    ).toContain("再実行: npm run check:affected -- --base 'HEAD~1'");
+    expect(baseAfterDoubleDash.ran, baseAfterDoubleDash.output).toEqual(['explicit', 'imported']);
 
-    // npmは、--を付けない--baseを自分の設定として読み、参照だけを渡す。
-    const consumed = expectFailure(await runAffected(f, baseEnv(f), ['--base', 'HEAD~1']));
-    expect(consumed.output).toContain(
+    const baseWithoutDoubleDash = expectFailure(
+      await runAffected(f, baseEnv(f), ['--base', 'HEAD~1']),
+    );
+    expect(baseWithoutDoubleDash.output).toContain(
       'npmが--baseを自分の設定として読み、参照だけを渡しました（HEAD~1）。',
     );
-    expect(consumed.ran, consumed.output).toEqual([]);
+    expect(baseWithoutDoubleDash.ran, baseWithoutDoubleDash.output).toEqual([]);
+  });
+}, 120000);
 
-    // 設定や外側のscriptから引き継いだnpm_config_baseだけでは止めない。引数のない実行は変更前と同じである。
+test('Vitestは、設定や外側のscriptから引き継いだnpm_config_baseだけでは止めず、引数のない実行と同じqualityを選ぶ', async () => {
+  await configuredFixture(files, async (f) => {
     await writeFile(join(f.repo, 'src/shared.ts'), 'export const value = 3;\n');
     const inherited = expectSuccess(
       await runAffected(f, { ...baseEnv(f), npm_config_base: 'true' }),
@@ -147,10 +153,9 @@ test('node-env', () => {
 `;
   await configuredFixture({ ...files, 'test/node-env.test.ts': nodeEnv }, async (f) => {
     await writeFile(join(f.repo, 'src/shared.ts'), 'export const value = 2;\n');
-    // bun testがNODE_ENV=testを設定するので、利用者の端末と同じ未設定に戻す。
-    const env = baseEnv(f);
-    delete env.NODE_ENV;
-    const { code, output, ran } = await runAffected(f, env);
+    const userTerminalEnvWithoutNodeEnvSetByBunTest = baseEnv(f);
+    delete userTerminalEnvWithoutNodeEnvSetByBunTest.NODE_ENV;
+    const { code, output, ran } = await runAffected(f, userTerminalEnvWithoutNodeEnvSetByBunTest);
     expect(code, output).toBe(0);
     expect(ran, output).toEqual(['explicit', 'imported', 'node-env']);
     expect(output).not.toContain('quality全件の理由:');
@@ -158,13 +163,16 @@ test('node-env', () => {
 }, 120000);
 
 test('Vitestの設定ファイルが除外したテストファイルを、testArgsの--excludeがあっても到達先の照会に含めない', async () => {
-  // assuranceを外すと、変更したソースをimportするassurance.test.tsもqualityとして選ばれる。
+  const selectAssuranceTestAsQualityImportingChangedSource = { assurance: [] };
+  const excludedTestImportingChangedSource = quality('excluded', "import '../src/shared.ts';");
   const excludedFiles = {
-    ...withConfig({ assurance: [], testArgs: ['--exclude', 'unused/**'] }),
+    ...withConfig({
+      ...selectAssuranceTestAsQualityImportingChangedSource,
+      testArgs: ['--exclude', 'unused/**'],
+    }),
     'vitest.config.ts':
       "import { configDefaults, defineConfig } from 'vitest/config';\nexport default defineConfig({ test: { exclude: [...configDefaults.exclude, 'excluded/**'] } });\n",
-    // 除外したテストが変更したソースをimportしていても、照会の到達先に現れない。
-    'excluded/other.test.ts': quality('excluded', "import '../src/shared.ts';"),
+    'excluded/other.test.ts': excludedTestImportingChangedSource,
   };
   await configuredFixture(excludedFiles, async (f) => {
     await writeFile(join(f.repo, 'src/shared.ts'), 'export const value = 2;\n');
@@ -174,24 +182,24 @@ test('Vitestの設定ファイルが除外したテストファイルを、testA
   });
 }, 120000);
 
-// assuranceは--excludeのglobで実行から除く。repoのパスの記号を打ち消さないと、globが当たらずassuranceが実行される。
-// assuranceのパスの記号を打ち消さないと、[c]が文字の集合になり、qualityのc.test.tsまで除く。
-// ?を含むパスは、Bunがモジュールを読めないため確かめない。
-test('repoとassuranceのパスにglobの記号があっても、そのassuranceだけを実行から除く', async () => {
+test('repoとassuranceのパスにglobの記号があっても、--excludeのglobはそのassuranceに当たり、名前が文字の集合として当たるqualityを除かない', async () => {
   const bracketNamed = 'test/[c].test.ts';
+  const qualityMatchedByUnescapedBracketName = 'test/c.test.ts';
+  const relatedThroughSelectedQualityUnlessExcluded = "import './explicit.test.ts';";
   const withSymbols = {
     ...files,
-    // 実行するqualityをimportしているので、除外しなければ関連するテストとして実行される。
-    [bracketNamed]: quality('bracket-named', "import './explicit.test.ts';"),
-    'test/c.test.ts': quality('c', sharedImport),
+    [bracketNamed]: quality('bracket-named', relatedThroughSelectedQualityUnlessExcluded),
+    [qualityMatchedByUnescapedBracketName]: quality('c', sharedImport),
     '.rein.json': JSON.stringify({
       ...config,
       assurance: [...config.assurance, bracketNamed],
     }),
   };
   await fixture(withSymbols, async (initial) => {
-    // ( の前の ! + @ はパターンになる。( の前にない ! + @ は、打ち消すと当たらなくなる。
-    const repo = join(initial.repo, '..', 'pr(o)j [c] {x} a+(b) @(c) !(d) e!f+g@h *|');
+    const patternsOnlyBeforeParenthesis = 'a+(b) @(c) !(d)';
+    const unmatchedIfEscapedWithoutParenthesis = 'e!f+g@h';
+    const globSymbolsExceptQuestionMarkThatBunCannotLoad = `pr(o)j [c] {x} ${patternsOnlyBeforeParenthesis} ${unmatchedIfEscapedWithoutParenthesis} *|`;
+    const repo = join(initial.repo, '..', globSymbolsExceptQuestionMarkThatBunCannotLoad);
     await rename(initial.repo, repo);
     const f = { ...initial, repo };
     await configured(f);
@@ -356,10 +364,10 @@ test('Vitestは明示依存で届くpnpm-lock.yamlの変更でも全qualityへ�
     dependencies: [...dependencies, { inputs: ['pnpm-lock.yaml'], tests: ['test/data.test.ts'] }],
   };
   await configuredFixture(withConfig(lockfileMapped), async (f) => {
-    // 導入時の判定をnpmに保つため、lockfileは導入後に置く。
-    await writeFile(join(f.repo, 'pnpm-lock.yaml'), "lockfileVersion: '9.0'\n");
+    const lockfileAddedAfterSetupToKeepNpmDetected = join(f.repo, 'pnpm-lock.yaml');
+    await writeFile(lockfileAddedAfterSetupToKeepNpmDetected, "lockfileVersion: '9.0'\n");
     commitFixture(f.repo, 'lockfile');
-    await writeFile(join(f.repo, 'pnpm-lock.yaml'), "lockfileVersion: '9.0'\n\n");
+    await writeFile(lockfileAddedAfterSetupToKeepNpmDetected, "lockfileVersion: '9.0'\n\n");
     const { output, ran } = await affected(f);
     expect(ran, output).toEqual(['data', 'explicit', 'imported', 'unrelated']);
     expect(output).toContain('quality全件の理由: 全件の入力: pnpm-lock.yaml');
@@ -443,59 +451,65 @@ test('Vitestはassuranceのテストにしか届かない変更を全qualityへ�
     'test/both.test.ts': quality('both', "import '../src/both.ts';"),
   };
   await configuredFixture(guarded, async (f) => {
-    // ignoredChangesで宣言した変更は、assuranceのテストがimportしていても、宣言した変更として表示する。
     await writeFile(join(f.repo, 'fixtures/sample.ts'), 'export const sample = 2;\n');
-    const declared = await affected(f);
-    expect(declared.ran, declared.output).toEqual([]);
-    expect(declared.output).toContain(ignoredOnly);
+    const ignoredChangeImportedByAssurance = await affected(f);
+    expect(ignoredChangeImportedByAssurance.ran, ignoredChangeImportedByAssurance.output).toEqual(
+      [],
+    );
+    expect(ignoredChangeImportedByAssurance.output).toContain(ignoredOnly);
     await writeFile(join(f.repo, 'fixtures/sample.ts'), 'export const sample = 1;\n');
 
-    // assuranceのテストだけがimportするファイル。
     await writeFile(join(f.repo, 'src/guard-helper.ts'), 'export const helper = 2;\n');
-    const only = await affected(f);
-    expect(only.ran, only.output).toEqual([]);
-    expect(only.output).toContain(reachOnly);
-    expect(only.output.split('\n')).toContain(reachNotice);
-    expect(only.output).not.toContain('quality全件の理由:');
+    const importedOnlyByAssurance = await affected(f);
+    expect(importedOnlyByAssurance.ran, importedOnlyByAssurance.output).toEqual([]);
+    expect(importedOnlyByAssurance.output).toContain(reachOnly);
+    expect(importedOnlyByAssurance.output.split('\n')).toContain(reachNotice);
+    expect(importedOnlyByAssurance.output).not.toContain('quality全件の理由:');
 
-    // assuranceのテストファイルとそのhelperを一緒に直しても、テストを実行しない。
     const guardTest = guarded['test/guard.test.ts'];
     await writeFile(join(f.repo, 'test/guard.test.ts'), `${guardTest}\n`);
-    const together = await affected(f);
-    expect(together.ran, together.output).toEqual([]);
-    expect(together.output).toContain(
+    const assuranceTestAndItsHelperTogether = await affected(f);
+    expect(assuranceTestAndItsHelperTogether.ran, assuranceTestAndItsHelperTogether.output).toEqual(
+      [],
+    );
+    expect(assuranceTestAndItsHelperTogether.output).toContain(
       '変更なし: assuranceのテストファイルの変更とassuranceのテストにしか届かない変更だけのため、テストを実行していません',
     );
-    expect(together.output.split('\n')).toContain(reachNotice);
+    expect(assuranceTestAndItsHelperTogether.output.split('\n')).toContain(reachNotice);
     await writeFile(join(f.repo, 'test/guard.test.ts'), guardTest);
 
-    // assuranceとqualityの両方がimportするファイルは、届くqualityを実行する。
     await writeFile(join(f.repo, 'src/both.ts'), 'export const both = 2;\n');
-    const reached = await affected(f);
-    expect(reached.ran, reached.output).toEqual(['both']);
-    expect(reached.output).not.toContain('quality全件の理由:');
-    // qualityを実行する場合も、確かめていない変更を表示する。
-    expect(reached.output.split('\n')).toContain(reachNotice);
+    const importedByAssuranceAndQuality = await affected(f);
+    expect(importedByAssuranceAndQuality.ran, importedByAssuranceAndQuality.output).toEqual([
+      'both',
+    ]);
+    expect(importedByAssuranceAndQuality.output).not.toContain('quality全件の理由:');
+    expect(
+      importedByAssuranceAndQuality.output.split('\n'),
+      'qualityを実行する場合も、確かめていない変更を表示する',
+    ).toContain(reachNotice);
     await writeFile(join(f.repo, 'src/both.ts'), 'export const both = 1;\n');
 
-    // 明示依存の入力は、assuranceにしか届かなくても全qualityを実行する。
     await writeFile(join(f.repo, 'src/mapped.ts'), 'export const mapped = 2;\n');
-    const mapped = await affected(f);
-    expect(mapped.output.split('\n')).toContain('quality全件の理由: 依存先不明: src/mapped.ts');
+    const explicitInputReachingOnlyAssurance = await affected(f);
+    expect(explicitInputReachingOnlyAssurance.output.split('\n')).toContain(
+      'quality全件の理由: 依存先不明: src/mapped.ts',
+    );
     await writeFile(join(f.repo, 'src/mapped.ts'), 'export const mapped = 1;\n');
 
-    // どのテストにも届かない変更が同時にあれば、そのパスだけを理由に全qualityを実行する。
     await writeFile(join(f.repo, 'src/orphan.ts'), 'export const orphan = 2;\n');
-    const unreached = await affected(f);
-    expect(unreached.ran, unreached.output).toEqual([
+    const withUnreachedChangeAtSameTime = await affected(f);
+    expect(withUnreachedChangeAtSameTime.ran, withUnreachedChangeAtSameTime.output).toEqual([
       'both',
       'data',
       'explicit',
       'imported',
       'unrelated',
     ]);
-    expect(unreached.output.split('\n')).toContain('quality全件の理由: 依存先不明: src/orphan.ts');
-    expect(unreached.output.split('\n')).toContain(reachNotice);
+    expect(withUnreachedChangeAtSameTime.output.split('\n')).toContain(
+      'quality全件の理由: 依存先不明: src/orphan.ts',
+    );
+    expect(withUnreachedChangeAtSameTime.output.split('\n')).toContain(reachNotice);
   });
 }, 120000);
 
@@ -503,8 +517,7 @@ for (const { state, broken } of [
   { state: '存在しないファイルをimportしている', broken: "import '../src/not-yet-created.ts';" },
   { state: '構文エラーがある', broken: 'const unterminated = {;' },
 ]) {
-  // Vitestは、読み込みに失敗するテストを、どの変更にも影響されるテストとして返す。その到達は、届く先の根拠にしない。
-  test(`Vitestはassuranceのテストに${state}とき、どのテストにも届かない変更を全qualityへ広げる`, async () => {
+  test(`Vitestが、${state}ために読み込めないassuranceのテストを、どの変更にも影響されるテストとして返しても、その到達を届く先の根拠にせず、どのテストにも届かない変更を全qualityへ広げる`, async () => {
     const brokenAssurance = {
       ...withConfig({
         assurance: [...config.assurance, 'test/guard.test.ts', 'test/healthy.test.ts'],
@@ -521,19 +534,18 @@ for (const { state, broken } of [
       expect(output.split('\n')).toContain('quality全件の理由: 依存先不明: src/orphan.ts');
       await writeFile(join(f.repo, 'src/orphan.ts'), files['src/orphan.ts']);
 
-      // 読み込めないassuranceだけがimportするファイルは、届く先を確かめられないため全qualityへ広げる。
       await writeFile(join(f.repo, 'src/guard-helper.ts'), 'export const helper = 2;\n');
-      const unverified = await affected(f);
-      expect(unverified.output.split('\n')).toContain(
-        'quality全件の理由: 依存先不明: src/guard-helper.ts',
-      );
+      const importedOnlyByUnloadableAssurance = await affected(f);
+      expect(
+        importedOnlyByUnloadableAssurance.output.split('\n'),
+        '読み込めないassuranceだけがimportするファイルは、届く先を確かめられない',
+      ).toContain('quality全件の理由: 依存先不明: src/guard-helper.ts');
       await writeFile(join(f.repo, 'src/guard-helper.ts'), 'export const helper = 1;\n');
 
-      // 読み込めるassuranceに届く変更は、全qualityへ広げない。
       await writeFile(join(f.repo, 'src/healthy-helper.ts'), 'export const healthy = 2;\n');
-      const healthy = await affected(f);
-      expect(healthy.ran, healthy.output).toEqual([]);
-      expect(healthy.output).toContain(
+      const reachingLoadableAssurance = await affected(f);
+      expect(reachingLoadableAssurance.ran, reachingLoadableAssurance.output).toEqual([]);
+      expect(reachingLoadableAssurance.output).toContain(
         '変更なし: assuranceのテストにしか届かない変更だけのため、テストを実行していません',
       );
     });
@@ -563,7 +575,10 @@ test('Vitestはqualityがimportするassuranceのテストファイルの変更�
   });
 }, 120000);
 
-const recordedFiles = {
+const importOfRuntimeBuiltPathUntraceableByImportGraph =
+  "await import(['..', 'src', 'dyn.ts'].join('/'));";
+
+const filesEnablingRecordDependencies = {
   ...withConfig({
     assurance: [...config.assurance, 'test/guard.test.ts'],
   }),
@@ -575,45 +590,56 @@ const recordedFiles = {
   'src/dyn.ts': 'export const dyn = 1;\n',
   'test/guard.test.ts': quality('guard', "import '../src/guard-helper.ts';"),
   'test/mid.test.ts': quality('mid', "import '../src/mid.ts';"),
-  // importのつながりでは追えない、実行時に組み立てたパスのimport。
-  'test/dyn.test.ts': quality('dyn', "await import(['..', 'src', 'dyn.ts'].join('/'));"),
+  'test/dyn.test.ts': quality('dyn', importOfRuntimeBuiltPathUntraceableByImportGraph),
   'test/static.test.ts': quality('static', "import '../src/dyn.ts';"),
 };
 
-// Vitestは記録を<cacheDir>/vitest/<hash>/dependencies.jsonへ書く。
+const recordsVitestWritesUnderCacheDirPerHash = '.vitest-cache/vitest/*/dependencies.json';
+
 async function vitestRecords(f: Fixture) {
   const [path] = await Array.fromAsync(
-    new Bun.Glob('.vitest-cache/vitest/*/dependencies.json').scan({ cwd: f.repo, dot: true }),
+    new Bun.Glob(recordsVitestWritesUnderCacheDirPerHash).scan({ cwd: f.repo, dot: true }),
   );
   return path === undefined ? undefined : await Bun.file(join(f.repo, path)).text();
 }
 
-// experimental.recordDependenciesを有効にしたrepoで、全テストを実行して依存を記録させる。
-async function recorded(run: (f: Fixture) => Promise<void>, seeded = recordedFiles) {
+async function afterFullRunRecordsDependencies(
+  run: (f: Fixture) => Promise<void>,
+  seeded = filesEnablingRecordDependencies,
+) {
   await configuredFixture(seeded, async (f) => {
-    const full = spawnSync('node', [join(installed, 'vitest/vitest.mjs'), 'run'], {
-      cwd: f.repo,
-      encoding: 'utf8',
-      timeout: 60000,
-      env: { ...baseEnv(f), RAN_DIR: f.signals },
-    });
+    const full = spawnSync(
+      'node',
+      [join(pinnedRealVitestModulesForDependencyGraph, 'vitest/vitest.mjs'), 'run'],
+      {
+        cwd: f.repo,
+        encoding: 'utf8',
+        timeout: 60000,
+        env: { ...baseEnv(f), RAN_DIR: f.signalsOutsideRepo },
+      },
+    );
     expect(full.status, full.stdout + full.stderr).toBe(0);
     expect(await vitestRecords(f), full.stdout + full.stderr).toContain('test/mid.test.ts');
     await run(f);
   });
 }
 
+async function pullMidImportingWithoutRunningTests(f: Fixture, module: 'guard-helper' | 'shared') {
+  await writeFile(join(f.repo, 'src/mid.ts'), `import './${module}.ts';\nexport const mid = 1;\n`);
+  commitFixture(f.repo, `midが${module}をimportする`);
+}
+
+async function pullNewQualityNeverRunLocally(f: Fixture) {
+  await writeFile(join(f.repo, 'test/new.test.ts'), quality('new'));
+  commitFixture(f.repo, '記録のないqualityが増える');
+}
+
 const reachOnlyByAssurance =
   '変更なし: assuranceのテストにしか届かない変更だけのため、テストを実行していません';
 
 test('Vitestの依存記録が古く、記録ではassuranceにしか届かない変更でも、importで届くqualityを実行する', async () => {
-  await recorded(async (f) => {
-    // テストを実行せずに取り込んだ変更で、qualityがimportするファイルが増える。git pullの後の状態である。
-    await writeFile(
-      join(f.repo, 'src/mid.ts'),
-      "import './guard-helper.ts';\nexport const mid = 1;\n",
-    );
-    commitFixture(f.repo, 'midがguard-helperをimportする');
+  await afterFullRunRecordsDependencies(async (f) => {
+    await pullMidImportingWithoutRunningTests(f, 'guard-helper');
     await writeFile(join(f.repo, 'src/guard-helper.ts'), 'export const helper = 2;\n');
     const result = await affected(f);
     expect(result.ran, result.output).toEqual(['mid']);
@@ -622,20 +648,15 @@ test('Vitestの依存記録が古く、記録ではassuranceにしか届かな�
 });
 
 test('VitestのsinceLastRunが依存記録を有効にするrepoでも、記録が古ければimportで届くqualityを実行する', async () => {
-  await recorded(
+  await afterFullRunRecordsDependencies(
     async (f) => {
-      await writeFile(
-        join(f.repo, 'src/mid.ts'),
-        "import './guard-helper.ts';\nexport const mid = 1;\n",
-      );
-      commitFixture(f.repo, 'midがguard-helperをimportする');
+      await pullMidImportingWithoutRunningTests(f, 'guard-helper');
       await writeFile(join(f.repo, 'src/guard-helper.ts'), 'export const helper = 2;\n');
       const result = await affected(f);
       expect(result.ran, result.output).toEqual(['mid']);
     },
     {
-      ...recordedFiles,
-      // sinceLastRunは、設定の解決でexperimental.recordDependenciesを有効にする。
+      ...filesEnablingRecordDependencies,
       'vitest.config.ts':
         "import { defineConfig } from 'vitest/config';\nexport default defineConfig({ cacheDir: '.vitest-cache', test: { sinceLastRun: true } });\n",
     },
@@ -643,9 +664,8 @@ test('VitestのsinceLastRunが依存記録を有効にするrepoでも、記録�
 });
 
 test('Vitestの依存記録が古く、記録では別のqualityにしか届かない変更でも、importで届くqualityを実行する', async () => {
-  await recorded(async (f) => {
-    await writeFile(join(f.repo, 'src/mid.ts'), "import './shared.ts';\nexport const mid = 1;\n");
-    commitFixture(f.repo, 'midがsharedをimportする');
+  await afterFullRunRecordsDependencies(async (f) => {
+    await pullMidImportingWithoutRunningTests(f, 'shared');
     await writeFile(join(f.repo, 'src/shared.ts'), 'export const value = 2;\n');
     const result = await affected(f);
     expect(result.ran, result.output).toEqual(['explicit', 'imported', 'mid']);
@@ -653,7 +673,7 @@ test('Vitestの依存記録が古く、記録では別のqualityにしか届か�
 });
 
 test('Vitestの依存記録だけが知る、実行時に組み立てたパスのimportで届くqualityを実行する', async () => {
-  await recorded(async (f) => {
+  await afterFullRunRecordsDependencies(async (f) => {
     await writeFile(join(f.repo, 'src/dyn.ts'), 'export const dyn = 2;\n');
     const result = await affected(f);
     expect(result.ran, result.output).toEqual(['dyn', 'static']);
@@ -662,7 +682,7 @@ test('Vitestの依存記録だけが知る、実行時に組み立てたパス�
 });
 
 test('Vitestの依存記録がそろっていれば、assuranceのテストにしか届かない変更を全qualityへ広げない', async () => {
-  await recorded(async (f) => {
+  await afterFullRunRecordsDependencies(async (f) => {
     await writeFile(join(f.repo, 'src/guard-helper.ts'), 'export const helper = 2;\n');
     const result = await affected(f);
     expect(result.ran, result.output).toEqual([]);
@@ -671,10 +691,8 @@ test('Vitestの依存記録がそろっていれば、assuranceのテストに�
 });
 
 test('Vitestの依存記録にないqualityがあっても、届く先のない変更を全qualityへ広げる', async () => {
-  await recorded(async (f) => {
-    // 取り込んだ変更で増えたテスト。手元では実行していないため、記録がない。
-    await writeFile(join(f.repo, 'test/new.test.ts'), quality('new'));
-    commitFixture(f.repo, '記録のないqualityが増える');
+  await afterFullRunRecordsDependencies(async (f) => {
+    await pullNewQualityNeverRunLocally(f);
     await writeFile(join(f.repo, 'src/orphan.ts'), 'export const orphan = 2;\n');
     const result = await affected(f);
     expect(result.output).toContain('quality全件の理由: 依存先不明: src/orphan.ts');
@@ -692,9 +710,8 @@ test('Vitestの依存記録にないqualityがあっても、届く先のない�
 });
 
 test('Vitestの依存記録にないqualityがあれば、どのテストにも届かない未追跡のファイルを未追跡の理由として表示し、扱い方は案内しない', async () => {
-  await recorded(async (f) => {
-    await writeFile(join(f.repo, 'test/new.test.ts'), quality('new'));
-    commitFixture(f.repo, '記録のないqualityが増える');
+  await afterFullRunRecordsDependencies(async (f) => {
+    await pullNewQualityNeverRunLocally(f);
     await writeFile(join(f.repo, 'debug.har'), '{}\n');
     const result = await affected(f);
     expect(result.output.split('\n')).toContain('quality全件の理由: 未追跡: debug.har');
@@ -704,9 +721,8 @@ test('Vitestの依存記録にないqualityがあれば、どのテストにも�
 });
 
 test('Vitestの依存記録にないqualityがあっても、壊し方の記録ファイルだけの変更なら、テストを実行せず終了0で終える', async () => {
-  await recorded(async (f) => {
-    await writeFile(join(f.repo, 'test/new.test.ts'), quality('new'));
-    commitFixture(f.repo, '記録のないqualityが増える');
+  await afterFullRunRecordsDependencies(async (f) => {
+    await pullNewQualityNeverRunLocally(f);
     await writeFile(
       join(f.repo, 'mutator.accepted.json'),
       JSON.stringify({ k1x2y3: { reason: '理由' } }),
@@ -720,26 +736,24 @@ test('Vitestの依存記録にないqualityがあっても、壊し方の記録�
 });
 
 test('Vitestの依存記録がまだなければ全qualityを実行して記録し、assuranceに記録がなくても次からはimportで見分ける', async () => {
-  await configuredFixture(recordedFiles, async (f) => {
+  await configuredFixture(filesEnablingRecordDependencies, async (f) => {
     await writeFile(join(f.repo, 'src/guard-helper.ts'), 'export const helper = 2;\n');
-    // 記録のないテストは、Vitestの決まりのとおり変更によらず選ぶ。
-    const first = await affected(f);
-    expect(first.ran, first.output).toEqual([
-      'data',
-      'dyn',
-      'explicit',
-      'imported',
-      'mid',
-      'static',
-      'unrelated',
-    ]);
-    // check:affectedはassuranceを実行しないため、assuranceの記録はない。
-    expect(await vitestRecords(f)).not.toContain('test/guard.test.ts');
+    const selectedRegardlessOfChangeWithoutRecords = await affected(f);
+    expect(
+      selectedRegardlessOfChangeWithoutRecords.ran,
+      selectedRegardlessOfChangeWithoutRecords.output,
+    ).toEqual(['data', 'dyn', 'explicit', 'imported', 'mid', 'static', 'unrelated']);
+    expect(
+      await vitestRecords(f),
+      'check:affectedはassuranceを実行しないため、assuranceの記録はない',
+    ).not.toContain('test/guard.test.ts');
 
-    // qualityに記録があれば、assuranceに記録がなくても、importでassuranceにしか届かない変更を全qualityへ広げない。
-    const second = await affected(f);
-    expect(second.ran, second.output).toEqual([]);
-    expect(second.output).toContain(reachOnlyByAssurance);
+    const withQualityRecordsButNoAssuranceRecord = await affected(f);
+    expect(
+      withQualityRecordsButNoAssuranceRecord.ran,
+      withQualityRecordsButNoAssuranceRecord.output,
+    ).toEqual([]);
+    expect(withQualityRecordsButNoAssuranceRecord.output).toContain(reachOnlyByAssurance);
   });
 });
 

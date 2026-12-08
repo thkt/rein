@@ -6,7 +6,7 @@ import { mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { files, fixture, header, installed, installedFixture, run } from './support/rein-batch.ts';
 import type { Fixture } from './support/rein-batch.ts';
-import { git, recordFile } from './support/runner-affected.ts';
+import { git, internalRecordFile } from './support/runner-affected.ts';
 import { expectSuccess } from './support/command-exit.ts';
 import { useGeneratedSkill } from './support/rein-skill.ts';
 
@@ -43,13 +43,13 @@ function expectOnlyA(result: ReturnType<typeof run>) {
 test('元のworktreeで記録を作った後、同じcommitから作った2つ目のworktreeの最初の実行は、変更が届くqualityだけを選び、自分の記録のファイルへ書く', async () => {
   await installedFixture(worktreeFiles, async (f) => {
     await recordEveryQuality(f, 'quality選択: 3件');
-    const original = await readFile(recordFile(f.repo), 'utf8');
+    const original = await readFile(internalRecordFile(f.repo), 'utf8');
 
     const second = addWorktree(f);
     await writeFile(join(second.repo, 'src/input.ts'), 'export const value = 2;\n');
     expectOnlyA(affected(second));
-    expect(existsSync(recordFile(second.repo))).toBe(true);
-    expect(await readFile(recordFile(f.repo), 'utf8')).toBe(original);
+    expect(existsSync(internalRecordFile(second.repo))).toBe(true);
+    expect(await readFile(internalRecordFile(f.repo), 'utf8')).toBe(original);
   });
 }, 60000);
 
@@ -60,7 +60,7 @@ test('2つ目のworktreeがほかのworktreeから採った記録は自分の記
     await writeFile(join(second.repo, 'src/input.ts'), 'export const value = 2;\n');
     expectOnlyA(affected(second));
 
-    await rm(recordFile(f.repo));
+    await rm(internalRecordFile(f.repo));
     await writeFile(join(second.repo, 'src/input.ts'), 'export const value = 3;\n');
     const result = affected(second);
     expectOnlyA(result);
@@ -151,7 +151,7 @@ test('submoduleのmain checkoutで記録を作った後、submoduleに足したw
 test('submoduleに足したworktreeで記録を作った後、記録を持たないsubmoduleのmain checkoutの実行は、変更が届くqualityだけを選ぶ', async () => {
   await submoduleFixture(async (sub, second) => {
     await recordEveryQuality(second, 'quality選択: 3件');
-    expect(existsSync(recordFile(sub.repo))).toBe(false);
+    expect(existsSync(internalRecordFile(sub.repo))).toBe(false);
     await writeFile(join(sub.repo, 'src/input.ts'), 'export const value = 2;\n');
     expectOnlyA(affected(sub));
   });
@@ -179,7 +179,7 @@ for (const { label, differs } of [
       installed(f);
       await writeFile(join(top.repo, 'shared/data.txt'), differs ? 'changed\n' : 'shared\n');
       await recordEveryQuality(f, 'quality選択: 4件');
-      const records = await readFile(recordFile(f.repo), 'utf8');
+      const records = await readFile(internalRecordFile(f.repo), 'utf8');
       expect(records).toContain(JSON.stringify(join(top.repo, 'shared/data.txt')));
 
       const secondTop = addWorktree(top);

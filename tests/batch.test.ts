@@ -13,12 +13,12 @@ import {
   header,
   installed,
   installedFixture,
-  observations,
-  recordFile,
+  tracedExecutionsInWrittenOrder,
+  internalRecordFile,
   run,
-  seed,
+  recordEveryQualityLeavingInputChanged,
   seededFixture,
-  traceFile,
+  feedbackTraceFile,
   type Fixture,
 } from './support/rein-batch.ts';
 import { expectFailure, expectSuccess } from './support/command-exit.ts';
@@ -27,8 +27,7 @@ useGeneratedSkill();
 
 const names = ['a', 'b', 'c', 'd', 'e'];
 
-// 各テストは、前のファイルの状態が残っていないことを確かめ、実行されたことを名前の1行で記録します。
-function importingInput(name: string) {
+function selfTracingIsolationProbeImportingInput(name: string) {
   return `${header}import { appendFileSync } from 'node:fs';
 import { state } from './state.ts';
 import { value } from '../src/input.ts';
@@ -42,7 +41,7 @@ test('${name}', () => {
 });\n`;
 }
 
-function importingNothing(name: string) {
+function selfTracingIsolationProbeImportingNothing(name: string) {
   return `${header}import { appendFileSync } from 'node:fs';
 import { state } from './state.ts';
 test('${name}', () => {
@@ -55,17 +54,16 @@ test('${name}', () => {
 }
 
 const tests = {
-  'test/a.test.ts': importingInput('a'),
-  'test/b.test.ts': importingInput('b'),
-  'test/c.test.ts': importingNothing('c'),
-  'test/d.test.ts': importingNothing('d'),
-  'test/e.test.ts': importingNothing('e'),
+  'test/a.test.ts': selfTracingIsolationProbeImportingInput('a'),
+  'test/b.test.ts': selfTracingIsolationProbeImportingInput('b'),
+  'test/c.test.ts': selfTracingIsolationProbeImportingNothing('c'),
+  'test/d.test.ts': selfTracingIsolationProbeImportingNothing('d'),
+  'test/e.test.ts': selfTracingIsolationProbeImportingNothing('e'),
 };
 
-/** 実行されたテストの名前を返し、記録を空にする。 */
-async function executed(f: Fixture) {
-  const ran = (await observations(f)).toSorted();
-  await writeFile(traceFile(f), '');
+async function drainExecutedNames(f: Fixture) {
+  const ran = (await tracedExecutionsInWrittenOrder(f)).toSorted();
+  await writeFile(feedbackTraceFile(f), '');
   return ran;
 }
 
@@ -90,19 +88,22 @@ for (const { workers, limit } of [
         }),
       },
       async (f) => {
-        const affected = () => run(f, ['run', 'check:affected'], { FEEDBACK_TRACE: traceFile(f) });
-        await writeFile(traceFile(f), '');
+        const affected = () =>
+          run(f, ['run', 'check:affected'], { FEEDBACK_TRACE: feedbackTraceFile(f) });
+        await writeFile(feedbackTraceFile(f), '');
         await writeFile(join(f.repo, 'src/input.ts'), 'export const value = 2;\n');
         const initial = expectSuccess(affected());
-        // 並列数の上限は、Bunへ渡すコマンドで確かめます。その数で動かすのはBunの責任です。
-        expect(initial.output).toContain(` --parallel=${limit} `);
-        expect(await executed(f), initial.output).toEqual(names);
+        expect(
+          initial.output,
+          'その数で動かすのはBunの責任なので、並列数の上限はBunへ渡すコマンドで確かめる',
+        ).toContain(` --parallel=${limit} `);
+        expect(await drainExecutedNames(f), initial.output).toEqual(names);
 
         await writeFile(join(f.repo, 'src/input.ts'), 'export const value = 3;\n');
         await writeFile(join(f.repo, 'data/input.json'), '{"value":2}\n');
         const selected = expectSuccess(affected());
         expect(selected.output).toContain(` --parallel=${limit} `);
-        expect(await executed(f), selected.output).toEqual(['a', 'b', 'c', 'd']);
+        expect(await drainExecutedNames(f), selected.output).toEqual(['a', 'b', 'c', 'd']);
         expect(selected.output).toContain('quality候補: 5');
         expect(selected.output).toContain('quality選択: 4');
         expect(selected.output).not.toContain('quality全件の理由:');
@@ -125,7 +126,6 @@ test('bunArgsのnullは配置前に拒否する', async () => {
 const notPositiveInteger = 'bunWorkersは正の安全な整数で指定してください';
 const fixedIsolation = 'テストファイルごとの分離は固定です。並列数はbunWorkersで指定してください';
 
-// nullは既定値の4へ置き換わらない。分離と並列の引数は、bunArgsとtestArgsの両方で拒否する。
 for (const { name, value, diagnostic } of [
   { name: 'bunWorkersが0', value: { ...config, bunWorkers: 0 }, diagnostic: notPositiveInteger },
   {
@@ -139,7 +139,7 @@ for (const { name, value, diagnostic } of [
     diagnostic: notPositiveInteger,
   },
   {
-    name: 'bunWorkersがnull',
+    name: 'bunWorkersがnull（既定値の4へ置き換えない）',
     value: { ...config, bunWorkers: null },
     diagnostic: notPositiveInteger,
   },
@@ -303,7 +303,7 @@ test('Bunはどのテストにも届かない未追跡のファイルを未追�
 
 test('Bunは未追跡のファイルのパスをgitの引数に渡さずに、未追跡の理由を求める', async () => {
   await seededFixture(files, async (f) => {
-    const bin = join(f.signals, 'bin');
+    const bin = join(f.signalsOutsideRepo, 'bin');
     await mkdir(bin);
     const shim = join(bin, 'git');
     await writeFile(
@@ -311,7 +311,7 @@ test('Bunは未追跡のファイルのパスをgitの引数に渡さずに、�
       `#!/bin/sh\nprintf '%s\\n' "$*" >> "$GIT_ARGS_LOG"\nexec ${JSON.stringify(Bun.which('git'))} "$@"\n`,
     );
     await chmod(shim, 0o755);
-    const log = join(f.signals, 'git-args.log');
+    const log = join(f.signalsOutsideRepo, 'git-args.log');
     const untracked = ['note-1.har', 'note-2.har', 'note-3.har'];
     await Promise.all(untracked.map((name) => writeFile(join(f.repo, name), '{}\n')));
     const affected = run(f, ['run', 'check:affected'], {
@@ -361,7 +361,7 @@ test('b', () => expect(value).toBeGreaterThan(0));\n`,
       const external = join(f.repo, '..', 'external.ts');
       await writeFile(external, 'export const value = 1;\n');
       installed(f);
-      await seed(f);
+      await recordEveryQualityLeavingInputChanged(f);
       await writeFile(external, 'export const value = 2;\n');
       await writeFile(join(f.repo, 'debug.har'), '{}\n');
       const affected = expectSuccess(run(f, ['run', 'check:affected']));
@@ -399,14 +399,13 @@ test('quality候補が0件なら成功とせず非ゼロ終了する', async () 
   });
 });
 
-// 読めない比較元は収集の前に止まる（changed.test.ts）。分岐点のない比較元は、収集と並行して失敗する。
 test('収集と分岐点の取得の両方が失敗したら、完了の順によらず収集の診断を返す', async () => {
   await installedFixture(files, async (f) => {
-    // 履歴を共有しないbranchは、commitとして読めてもHEADとの分岐点がない。
-    git(f.repo, 'checkout', '-q', '--orphan', 'unrelated');
+    const baseThatReadsAsCommitButHasNoMergeBase = 'unrelated';
+    git(f.repo, 'checkout', '-q', '--orphan', baseThatReadsAsCommitButHasNoMergeBase);
     commitFixture(f.repo, 'unrelated');
     git(f.repo, 'checkout', '-q', 'main');
-    await writeConfig(f, { ...config, base: 'unrelated' });
+    await writeConfig(f, { ...config, base: baseThatReadsAsCommitButHasNoMergeBase });
     await writeFile(join(f.repo, 'scripts/collect.ts'), 'console.log("[]");\n');
     const result = expectFailure(run(f, ['run', 'check:affected']));
     expect(result.output).toContain('rein未完了: 通常収集とtestGlobsの集合が一致しません');
@@ -415,7 +414,6 @@ test('収集と分岐点の取得の両方が失敗したら、完了の順に�
   });
 });
 
-// data/input.jsonは、明示依存でqualityの全件（aとb）へ対応する。
 const mappedToEveryQuality = {
   ...files,
   'data/input.json': '{}\n',
@@ -464,13 +462,11 @@ for (const { label, body } of [
   test(`依存記録が${label}なら、明示依存が全qualityへ届いても全件の理由に示し、次回は部分選択へ戻る`, async () => {
     await seededFixture(mappedToEveryQuality, async (f) => {
       await writeFile(join(f.repo, 'src/input.ts'), files['src/input.ts']);
-      await writeFile(recordFile(f.repo), body);
+      await writeFile(internalRecordFile(f.repo), body);
       await writeFile(join(f.repo, 'data/input.json'), '{"changed":true}\n');
       const result = expectSuccess(run(f, ['run', 'check:affected']));
-      // 記録についての理由は、原因ごとに1つだけ示す。
-      expect(result.stdout.split('\n'), result.output).toContain(
-        `quality全件の理由: ${recordFile(f.repo)} の形が不正なため、記録なしとして扱います`,
-      );
+      const lineGivingTheRecordCauseOnlyOnce = `quality全件の理由: ${internalRecordFile(f.repo)} の形が不正なため、記録なしとして扱います`;
+      expect(result.stdout.split('\n'), result.output).toContain(lineGivingTheRecordCauseOnlyOnce);
 
       await writeFile(join(f.repo, 'data/input.json'), '{}\n');
       await writeFile(join(f.repo, 'src/input.ts'), 'export const value = 3;\n');

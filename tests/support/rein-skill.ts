@@ -8,7 +8,6 @@ import { dirname, join, resolve } from 'node:path';
 import { generate } from '../../scripts/build.ts';
 import { isRecord } from './json.ts';
 
-/** プラグインのplugin.jsonから、versionとrepositoryを読む。 */
 export function pluginManifest() {
   const plugin: unknown = JSON.parse(
     readFileSync(
@@ -43,10 +42,9 @@ export const skillSetup = join(root, 'scripts/setup.mjs');
 export function useGeneratedSkill() {
   beforeAll(async () => {
     mkdirSync(root);
-    // checkoutの中に置くと、スキルがこのrepoのgitとnode_modulesに頼っていても、テストが通ってしまう。
     assert(
       spawnSync('git', ['rev-parse', '--git-dir'], { cwd: root }).status !== 0,
-      `スキルの置き場がGit checkoutの中にあります: ${root}`,
+      `スキルの置き場がGit checkoutの中にあります。この中では、スキルがこのrepoのgitとnode_modulesに頼っていてもテストが通ります: ${root}`,
     );
     cpSync(
       resolve(import.meta.dir, '../../plugins/setup-rein/skills/setup-rein/references'),

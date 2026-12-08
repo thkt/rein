@@ -4,24 +4,23 @@ import { readFile, unlink, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import {
   type Fixture,
-  affectedArgs,
+  bunArgsOfGeneratedAffected,
   config,
   files,
   header,
   installedFixture,
-  recordFile,
+  internalRecordFile,
   run,
   seededFixture,
 } from './support/rein-batch.ts';
 import { assertObject } from '../src/values.ts';
-import { failedLine, passedLine } from './support/runner-affected.ts';
+import { bunFailedLine, bunPassedLine } from './support/runner-affected.ts';
 import { expectFailure, expectSuccess } from './support/command-exit.ts';
 import { useGeneratedSkill } from './support/rein-skill.ts';
 
 useGeneratedSkill();
 
-// 実Bunが終了した直後のレポート境界に不正を注入し、欠損の種類を個別に確認する。
-const reportFault = `const cp = require('node:child_process');
+const faultInjectedIntoReportOnceRealBunCloses = `const cp = require('node:child_process');
 const fs = require('node:fs');
 const original = cp.spawn;
 cp.spawn = function(command, args, options) {
@@ -95,26 +94,33 @@ for (const { mode, report, diagnostic } of [
   { mode: 'failure', report: '失敗を記録したJUnit', diagnostic: 'JUnitに失敗が記録されています' },
 ]) {
   test(`Bunが終了0でも、${report}を成功として記録しない`, async () => {
-    await seededFixture({ ...files, 'scripts/report-fault.cjs': reportFault }, async (f) => {
-      await writeFile(join(f.repo, 'src/input.ts'), 'export const value = 3;\n');
-      await writeFile(join(f.repo, 'new-input.txt'), 'unknown input\n');
-      // check:affectedと同じ入口を、レポートを書き換えるpreloadを付けて起動する。
-      const pkg: unknown = JSON.parse(await readFile(join(f.repo, 'package.json'), 'utf8'));
-      expect(pkg).toMatchObject({
-        scripts: { 'check:affected': ['bun', ...affectedArgs].join(' ') },
-      });
-      const marker = join(f.signals, 'fault.log');
-      const result = run(f, ['--preload', './scripts/report-fault.cjs', ...affectedArgs], {
-        REPORT_FAULT: mode,
-        REPORT_FAULT_MARKER: marker,
-      });
-      expect(await readFile(marker, 'utf8'), result.output).toContain(mode);
-      expect(result.code, result.output).not.toBe(0);
-      expect(result.output).toContain(`rein未完了: ${diagnostic}`);
-      await unlink(join(f.repo, 'new-input.txt'));
-      const repaired = await retryWithNewQuality(f);
-      expectOutputToContain(repaired, 'quality選択: 3', '依存記録がありません');
-    });
+    await seededFixture(
+      { ...files, 'scripts/report-fault.cjs': faultInjectedIntoReportOnceRealBunCloses },
+      async (f) => {
+        await writeFile(join(f.repo, 'src/input.ts'), 'export const value = 3;\n');
+        await writeFile(join(f.repo, 'new-input.txt'), 'unknown input\n');
+        const pkg: unknown = JSON.parse(await readFile(join(f.repo, 'package.json'), 'utf8'));
+        expect(pkg).toMatchObject({
+          scripts: { 'check:affected': ['bun', ...bunArgsOfGeneratedAffected].join(' ') },
+        });
+        const marker = join(f.signalsOutsideRepo, 'fault.log');
+        const affectedEntryWithReportRewritingPreload = [
+          '--preload',
+          './scripts/report-fault.cjs',
+          ...bunArgsOfGeneratedAffected,
+        ];
+        const result = run(f, affectedEntryWithReportRewritingPreload, {
+          REPORT_FAULT: mode,
+          REPORT_FAULT_MARKER: marker,
+        });
+        expect(await readFile(marker, 'utf8'), result.output).toContain(mode);
+        expect(result.code, result.output).not.toBe(0);
+        expect(result.output).toContain(`rein未完了: ${diagnostic}`);
+        await unlink(join(f.repo, 'new-input.txt'));
+        const repaired = await retryWithNewQuality(f);
+        expectOutputToContain(repaired, 'quality選択: 3', '依存記録がありません');
+      },
+    );
   });
 }
 
@@ -129,8 +135,8 @@ test('読み込まれた0件ファイルは他ファイルの成功で埋め合�
     );
     await writeFile(join(f.repo, 'test/b.test.ts'), files['test/b.test.ts']);
     const repaired = await retryWithNewQuality(f);
-    expect(repaired.output).toContain(passedLine('b'));
-    expect(repaired.output).toContain(passedLine('a'));
+    expect(repaired.output).toContain(bunPassedLine('b'));
+    expect(repaired.output).toContain(bunPassedLine('a'));
     expectOutputToContain(repaired, 'quality選択: 3', '依存記録がありません');
   });
 });
@@ -147,9 +153,9 @@ test('一部が完了してから失敗したら、落ちたqualityは前の記�
       await writeFile(join(f.repo, 'src/input.ts'), 'export const value = 3;\n');
       await writeFile(join(f.repo, 'new-input.txt'), 'unknown input\n');
       const failed = expectFailure(run(f, ['run', 'check:affected'], { BATCH_FAIL: '1' }));
-      expect(failed.output).toContain(passedLine('a'));
-      expect(failed.output).toContain(failedLine('b'));
-      const records: unknown = JSON.parse(await readFile(recordFile(f.repo), 'utf8'));
+      expect(failed.output).toContain(bunPassedLine('a'));
+      expect(failed.output).toContain(bunFailedLine('b'));
+      const records: unknown = JSON.parse(await readFile(internalRecordFile(f.repo), 'utf8'));
       assertObject(records);
       assertObject(records.tests);
       expect(Object.keys(records.tests).toSorted()).toEqual([
@@ -159,9 +165,9 @@ test('一部が完了してから失敗したら、落ちたqualityは前の記�
       ]);
       await unlink(join(f.repo, 'new-input.txt'));
       const repaired = expectSuccess(run(f, ['run', 'check:affected']));
-      expect(repaired.output).toContain(passedLine('a'));
-      expect(repaired.output).toContain(passedLine('b'));
-      expect(repaired.output).not.toContain(passedLine('c'));
+      expect(repaired.output).toContain(bunPassedLine('a'));
+      expect(repaired.output).toContain(bunPassedLine('b'));
+      expect(repaired.output).not.toContain(bunPassedLine('c'));
       expect(repaired.output).not.toContain('quality全件の理由:');
     },
   );
@@ -183,12 +189,13 @@ test('describeの入れ子とトップレベルのテストが混在しても、
   await seededFixture({ ...files, 'test/b.test.ts': grouped }, async (f) => {
     await writeFile(join(f.repo, 'test/b.test.ts'), `${grouped}// changed\n`);
     const related = expectSuccess(run(f, ['run', 'check:affected']));
-    expect(related.output).toContain(passedLine('outer > inner > b'));
-    // seedの変更が残るためaも選ばれる。全件の理由が出なければ、seedで記録を採用できている。
-    expect(related.output).toContain('quality選択: 2');
-    expect(related.output).not.toContain('quality全件の理由:');
+    expect(related.output).toContain(bunPassedLine('outer > inner > b'));
+    expect(related.output, 'seedの変更が残るため、aも選ばれる').toContain('quality選択: 2');
+    expect(related.output, '全件の理由が出なければ、seedで記録を採用できている').not.toContain(
+      'quality全件の理由:',
+    );
     const failed = expectFailure(run(f, ['run', 'check:affected'], { GROUPED_FAIL: '1' }));
-    expect(failed.output).toContain(failedLine('outer > a'));
+    expect(failed.output).toContain(bunFailedLine('outer > a'));
   });
 });
 

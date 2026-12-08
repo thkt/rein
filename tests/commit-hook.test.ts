@@ -58,7 +58,7 @@ function feedbackPackage(directory: string, config: Record<string, unknown> = {}
 }
 
 function markFile(f: Fixture) {
-  return join(f.signals, 'check-feedback-ran');
+  return join(f.signalsOutsideRepo, 'check-feedback-ran');
 }
 
 function runHook(
@@ -401,7 +401,7 @@ test('Gitの外の作業ディレクトリでは、何も出さずに通す', as
   await fixture(feedbackPackage(''), async (f) => {
     await change(f);
     expect(runHook(f, 'git commit -m x').ran).toEqual([f.repo]);
-    expect(runHook(f, 'git commit -m x', { cwd: f.signals })).toEqual(noChecks);
+    expect(runHook(f, 'git commit -m x', { cwd: f.signalsOutsideRepo })).toEqual(noChecks);
   });
 });
 
@@ -735,7 +735,7 @@ test('commitが変えていないディレクトリでも、commitしていな�
 
 test('commitの無いrepoで前の層を動かした後の最初のcommitを、後ろの層が検査する', async () => {
   await fixture(feedbackPackage(''), async (f) => {
-    const fresh = join(f.signals, 'fresh');
+    const fresh = join(f.signalsOutsideRepo, 'fresh');
     for (const [name, body] of Object.entries(feedbackPackage(''))) {
       mkdirSync(fresh, { recursive: true });
       writeFileSync(join(fresh, name), body);
@@ -883,7 +883,7 @@ test('.rein.jsonが無いrepoでは、前の層と後ろの層はTMPDIRの下に
     expect(beforeBash(f)).toEqual(noChecks);
     commitChange(f);
     expect(afterBash(f)).toEqual(noChecks);
-    expect(readdirSync(f.reports)).toEqual([]);
+    expect(readdirSync(f.runnerTmpdirOutsideRepo)).toEqual([]);
   });
 });
 
@@ -916,7 +916,7 @@ test('ディレクトリを指すsymlinkを追跡するrepoでも、前の層と
 });
 
 function unusableTmp(f: Fixture) {
-  const blocker = join(f.signals, 'blocker');
+  const blocker = join(f.signalsOutsideRepo, 'blocker');
   writeFileSync(blocker, 'not a directory\n');
   return join(blocker, 'tmp');
 }

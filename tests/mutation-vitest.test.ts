@@ -84,7 +84,7 @@ function mutation(f: Fixture, args: string[], env: NodeJS.ProcessEnv = {}) {
     cwd: f.repo,
     encoding: 'utf8',
     timeout: 120000,
-    env: { ...baseEnv(f), PREPARE_LOG: join(f.signals, 'prepare.log'), ...env },
+    env: { ...baseEnv(f), PREPARE_LOG: join(f.signalsOutsideRepo, 'prepare.log'), ...env },
   });
   expect(result.error).toBeUndefined();
   return {

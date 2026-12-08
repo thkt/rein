@@ -13,11 +13,11 @@ import {
   header,
   installed,
   installedFixture,
-  recordFile,
+  internalRecordFile,
   run,
 } from './support/rein-batch.ts';
 
-import { commitFixture, git, passedLine } from './support/runner-affected.ts';
+import { commitFixture, git, bunPassedLine } from './support/runner-affected.ts';
 import { expectFailure, expectSuccess } from './support/command-exit.ts';
 import { useGeneratedSkill } from './support/rein-skill.ts';
 
@@ -30,6 +30,9 @@ const selectionConfig = {
   dependencies: [{ inputs: ['data/value.json'], tests: ['test/file.test.ts'] }],
 };
 
+const testWhoseDeclaredInputIsAlsoRecordedAsReadFile = `${header}import { readFileSync } from 'node:fs';
+test('file', () => { console.log('FILE_RAN'); expect(readFileSync(['data', 'value.json'].join('/'), 'utf8')).toContain('value'); });\n`;
+
 const selection = {
   ...files,
   '.rein.json': JSON.stringify(selectionConfig),
@@ -38,9 +41,7 @@ const selection = {
   'test/a.test.ts': `${header}import { value } from '../src/imported.ts';
 test('imported', () => { console.log('IMPORT_RAN'); expect(value).toBeGreaterThan(0); });\n`,
   'test/b.test.ts': `${header}test('unrelated', () => console.log('UNRELATED_RAN'));\n`,
-  // data/value.jsonは明示依存にも、readFileSyncで読んだファイルの記録にも含まれます。
-  'test/file.test.ts': `${header}import { readFileSync } from 'node:fs';
-test('file', () => { console.log('FILE_RAN'); expect(readFileSync(['data', 'value.json'].join('/'), 'utf8')).toContain('value'); });\n`,
+  'test/file.test.ts': testWhoseDeclaredInputIsAlsoRecordedAsReadFile,
 };
 
 function expectNoUnrelated(output: string) {
@@ -86,28 +87,27 @@ test('記録のないqualityと変更されたquality自身を選び、無関係
       `${header}test('c', () => expect(1).toBe(1));\n`,
     );
     const result = expectSuccess(run(f, ['run', 'check:affected']));
-    expectPartialQuality(result, 2, [passedLine('b'), passedLine('c')], [passedLine('a')]);
+    expectPartialQuality(result, 2, [bunPassedLine('b'), bunPassedLine('c')], [bunPassedLine('a')]);
   });
 });
 
-// 既定の比較元の選び方は、standalone.test.tsのinspectの表が確かめる。
-// refsは、src/imported.tsを変えたcommitをworkブランチに作った後に実行するgitの操作である。
-// HEAD~1は、その変更を含まないcommitを指す。
-for (const { name, base, refs } of [
+const commitBeforeWorkChange = 'HEAD~1';
+
+for (const { name, base, gitStepsAfterWorkCommit } of [
   {
     name: 'origin/main',
     base: undefined,
-    refs: [
-      ['update-ref', 'refs/remotes/origin/main', 'HEAD~1'],
+    gitStepsAfterWorkCommit: [
+      ['update-ref', 'refs/remotes/origin/main', commitBeforeWorkChange],
       ['branch', '-f', 'main', 'HEAD'],
       ['branch', '-f', 'master', 'HEAD'],
     ],
   },
-  { name: 'main', base: undefined, refs: [] },
+  { name: 'main', base: undefined, gitStepsAfterWorkCommit: [] },
   {
     name: '明示したbase',
     base: 'main',
-    refs: [['update-ref', 'refs/remotes/origin/main', 'HEAD']],
+    gitStepsAfterWorkCommit: [['update-ref', 'refs/remotes/origin/main', 'HEAD']],
   },
 ]) {
   test(`${name}を比較元にコミット済み変更の関連テストを選ぶ`, async () => {
@@ -117,12 +117,11 @@ for (const { name, base, refs } of [
         git(f.repo, 'checkout', '-b', 'work');
         await writeFile(join(f.repo, 'src/imported.ts'), 'export const value = 2;\n');
         commitFixture(f.repo, 'input changed');
-        for (const args of refs) {
+        for (const args of gitStepsAfterWorkCommit) {
           git(f.repo, ...args);
         }
-        // 記録がないため、最初の全件実行で記録を作ります。
-        const refreshed = expectSuccess(run(f, ['run', 'check:affected']));
-        expect(refreshed.output).toContain('quality選択: 3');
+        const firstRunRecordingEveryQuality = expectSuccess(run(f, ['run', 'check:affected']));
+        expect(firstRunRecordingEveryQuality.output).toContain('quality選択: 3');
         const result = expectSuccess(run(f, ['run', 'check:affected']));
         expect(result.output).toContain('IMPORT_RAN');
         expect(result.output).not.toContain('FILE_RAN');
@@ -134,16 +133,15 @@ for (const { name, base, refs } of [
 }
 
 test('比較元が作業の変更を取り込むと、変更なしとして止まる', async () => {
-  // baseを省略し、origin/HEADの指す先を比較元にする。
-  const followingRemote = {
+  const followingOriginHeadWithoutBase = {
     ...selection,
     '.rein.json': JSON.stringify({ ...selectionConfig, base: undefined }),
   };
-  await installedFixture(followingRemote, async (f) => {
+  await installedFixture(followingOriginHeadWithoutBase, async (f) => {
     git(f.repo, 'checkout', '-b', 'work');
     await writeFile(join(f.repo, 'src/imported.ts'), 'export const value = 2;\n');
     commitFixture(f.repo, 'input changed');
-    git(f.repo, 'update-ref', 'refs/remotes/origin/trunk', 'HEAD~1');
+    git(f.repo, 'update-ref', 'refs/remotes/origin/trunk', commitBeforeWorkChange);
     git(f.repo, 'symbolic-ref', 'refs/remotes/origin/HEAD', 'refs/remotes/origin/trunk');
     const before = expectSuccess(run(f, ['run', 'check:affected']));
     expect(before.output).toContain('IMPORT_RAN');
@@ -156,20 +154,18 @@ test('比較元が作業の変更を取り込むと、変更なしとして止�
   });
 }, 60000);
 
-// 決められない理由ごとの文は、standalone.test.tsのinspectの表が確かめる。
-// stepsは、workブランチを作った後に実行するgitの操作である。
-for (const { name, base, steps, diagnostic } of [
+for (const { name, base, gitStepsOnWorkBranch, diagnostic } of [
   {
     name: 'originのないrepoで比較元を決められなければ、baseの指定を示す',
     base: undefined,
-    steps: [['branch', '-D', 'main']],
+    gitStepsOnWorkBranch: [['branch', '-D', 'main']],
     diagnostic:
       '比較元を決められません（origin/HEADがなく、mainもmasterもありません）。差分を取る比較元を、.rein.jsonのbase（例: "main"）で決めてください',
   },
   {
     name: 'originのあるrepoで比較元を決められなければ、baseの指定とorigin/HEADの設定を示す',
     base: undefined,
-    steps: [
+    gitStepsOnWorkBranch: [
       ['branch', '-D', 'main'],
       ['remote', 'add', 'origin', 'https://example.invalid/repo.git'],
     ],
@@ -179,14 +175,13 @@ for (const { name, base, steps, diagnostic } of [
   {
     name: 'baseに指定した参照がなければ、読めない参照を示す',
     base: 'origin/main',
-    steps: [],
+    gitStepsOnWorkBranch: [],
     diagnostic: '.rein.jsonのbaseをGitのcommitとして読めません: origin/main',
   },
   {
-    // リモートで既定のブランチを改名した後にfetch --pruneすると、origin/HEADの指す先が消える。
-    name: 'origin/HEADの指す先がなければ、origin/HEADの設定を示す',
+    name: 'リモートで既定のブランチを改名した後のfetch --pruneでorigin/HEADの指す先が消えていれば、origin/HEADの設定を示す',
     base: undefined,
-    steps: [
+    gitStepsOnWorkBranch: [
       ['remote', 'add', 'origin', 'https://example.invalid/repo.git'],
       ['symbolic-ref', 'refs/remotes/origin/HEAD', 'refs/remotes/origin/gone'],
     ],
@@ -199,7 +194,7 @@ for (const { name, base, steps, diagnostic } of [
       { ...selection, '.rein.json': JSON.stringify({ ...config, base }) },
       async (f) => {
         git(f.repo, 'checkout', '-b', 'work');
-        for (const args of steps) {
+        for (const args of gitStepsOnWorkBranch) {
           git(f.repo, ...args);
         }
         await writeFile(join(f.repo, 'src/imported.ts'), 'export const value = 2;\n');
@@ -211,10 +206,9 @@ for (const { name, base, steps, diagnostic } of [
   }, 60000);
 }
 
-test('分岐点を求められても変更を読めなければ、gitの失敗をそのまま示し、分岐点の診断にしない', async () => {
+test('indexが壊れていて、分岐点を求められても変更を読めなければ、gitの失敗をそのまま示し、分岐点の診断にしない', async () => {
   await installedFixture(selection, async (f) => {
     await writeFile(join(f.repo, 'src/imported.ts'), 'export const value = 2;\n');
-    // 壊れたindexでは、分岐点は求められるが、変更の一覧を読めない。
     await writeFile(join(f.repo, '.git/index'), 'broken');
     const result = expectFailure(run(f, ['run', 'check:affected']));
     expect(result.output).toContain('rein未完了: git ');
@@ -223,20 +217,22 @@ test('分岐点を求められても変更を読めなければ、gitの失敗�
   });
 }, 60000);
 
+const rerunGuidanceKeepingBaseOption = '再実行: bun run check:affected --base HEAD';
+
 test('導入したブランチでも、--baseで比較元を指定すれば、変更に関わるqualityだけを実行する', async () => {
   await fixture(selection, async (f) => {
-    // 導入の変更は、比較元のmainにまだ入っていない。
     git(f.repo, 'checkout', '-b', 'introduce');
     installed(f);
     await writeFile(join(f.repo, 'src/imported.ts'), 'export const value = 2;\n');
-    const introduced = expectSuccess(run(f, ['run', 'check:affected']));
-    expect(introduced.output).toContain('quality全件の理由: 全件の入力: package.json');
-    expect(introduced.output).not.toContain('比較元:');
+    const whileMainLacksTheIntroduction = expectSuccess(run(f, ['run', 'check:affected']));
+    expect(whileMainLacksTheIntroduction.output).toContain(
+      'quality全件の理由: 全件の入力: package.json',
+    );
+    expect(whileMainLacksTheIntroduction.output).not.toContain('比較元:');
 
     const overridden = expectSuccess(run(f, ['run', 'check:affected', '--base', 'HEAD']));
     expect(overridden.output).toContain('比較元: HEAD（実行時の指定）');
-    // 案内のとおりに再実行すると、同じ比較元を使う。
-    expect(overridden.output).toContain('再実行: bun run check:affected --base HEAD');
+    expect(overridden.output).toContain(rerunGuidanceKeepingBaseOption);
     expect(overridden.output).toContain('IMPORT_RAN');
     expect(overridden.output).toContain('quality選択: 1');
     expectNoUnrelated(overridden.output);
@@ -248,37 +244,40 @@ test('導入したブランチでも、REIN_BASEで比較元を指定すれば�
     git(f.repo, 'checkout', '-b', 'introduce');
     installed(f);
     await writeFile(join(f.repo, 'src/imported.ts'), 'export const value = 2;\n');
-    // 最初の実行は、依存記録がないので全qualityを実行する。
-    expectSuccess(run(f, ['run', 'check:affected']));
+    const firstRunOfEveryQualityForLackOfDependencyRecords = run(f, ['run', 'check:affected']);
+    expectSuccess(firstRunOfEveryQualityForLackOfDependencyRecords);
 
     const specified = expectSuccess(run(f, ['run', 'check:affected'], { REIN_BASE: 'HEAD' }));
     expect(specified.output).toContain('比較元: HEAD（REIN_BASEの指定）');
-    // 案内のとおりに再実行すると、同じ比較元を使う。
-    expect(specified.output).toContain('再実行: REIN_BASE=HEAD bun run check:affected');
+    const rerunGuidanceKeepingReinBase = '再実行: REIN_BASE=HEAD bun run check:affected';
+    expect(specified.output).toContain(rerunGuidanceKeepingReinBase);
     expect(specified.output).toContain('IMPORT_RAN');
     expect(specified.output).toContain('quality選択: 1');
     expectNoUnrelated(specified.output);
 
-    // --baseは、REIN_BASEより優先する。
-    const overridden = run(f, ['run', 'check:affected', '--base', 'HEAD'], {
+    const baseOptionOverridingReinBase = run(f, ['run', 'check:affected', '--base', 'HEAD'], {
       REIN_BASE: 'no-such-ref',
     });
-    expect(overridden.code, overridden.output).toBe(0);
-    expect(overridden.output).toContain('比較元: HEAD（実行時の指定）');
-    expect(overridden.output).toContain('再実行: bun run check:affected --base HEAD');
-    expect(overridden.output).toContain('quality選択: 1');
+    expect(baseOptionOverridingReinBase.code, baseOptionOverridingReinBase.output).toBe(0);
+    expect(baseOptionOverridingReinBase.output).toContain('比較元: HEAD（実行時の指定）');
+    expect(baseOptionOverridingReinBase.output).toContain(rerunGuidanceKeepingBaseOption);
+    expect(baseOptionOverridingReinBase.output).toContain('quality選択: 1');
   });
 }, 60000);
 
-for (const { value, diagnostic } of [
+for (const { value, diagnostic, because } of [
   {
     value: 'no-such-ref',
     diagnostic: 'REIN_BASEに指定した参照をGitのcommitとして読めません: no-such-ref',
   },
-  // 未設定の変数を展開した指定は、空になる。既定の比較元へ黙って戻さない。
-  { value: '', diagnostic: 'REIN_BASEには参照を指定してください' },
+  {
+    value: '',
+    diagnostic: 'REIN_BASEには参照を指定してください',
+    because: '未設定の変数を展開した指定は空になる。既定の比較元へ黙って戻さない',
+  },
 ]) {
-  test(`REIN_BASEが「${value}」なら、check:affectedは診断を表示してテスト前に止まる`, async () => {
+  const reason = because === undefined ? '' : `。${because}`;
+  test(`REIN_BASEが「${value}」なら、check:affectedは診断を表示してテスト前に止まる${reason}`, async () => {
     await installedFixture(selection, async (f) => {
       await writeFile(join(f.repo, 'src/imported.ts'), 'export const value = 2;\n');
       const result = expectFailure(run(f, ['run', 'check:affected'], { REIN_BASE: value }));
@@ -288,30 +287,30 @@ for (const { value, diagnostic } of [
   }, 60000);
 }
 
-for (const { args, diagnostic } of [
+for (const { args, diagnostic, because } of [
   {
     args: ['--base', 'no-such-ref'],
     diagnostic: '--baseに指定した参照をGitのcommitとして読めません: no-such-ref',
   },
-  // 除外の指定は、gitの検証を通っても比較元にできない。
   {
     args: ['--base', '^HEAD'],
     diagnostic: '--baseに指定した参照をGitのcommitとして読めません: ^HEAD',
+    because: '除外の指定は、gitの検証を通っても比較元にできない',
   },
-  // -で始まる名前を、gitのオプションとして読ませない。
   {
     args: ['--base', '--all'],
     diagnostic: '--baseに指定した参照をGitのcommitとして読めません: --all',
+    because: '-で始まる名前を、gitのオプションとして読ませない',
   },
   { args: ['--base'], diagnostic: '--baseには参照を指定してください: --base' },
   { args: ['--base='], diagnostic: '--baseには参照を指定してください: --base=' },
 ]) {
-  test(`check:affectedの引数が「${args.join(' ')}」なら、診断を表示してテスト前に止まる`, async () => {
+  const reason = because === undefined ? '' : `。${because}`;
+  test(`check:affectedの引数が「${args.join(' ')}」なら、診断を表示してテスト前に止まる${reason}`, async () => {
     await installedFixture(selection, async (f) => {
       await writeFile(join(f.repo, 'src/imported.ts'), 'export const value = 2;\n');
       const result = expectFailure(run(f, ['run', 'check:affected', ...args]));
       expect(result.output).toContain(diagnostic);
-      // 収集の前に止まる。
       expect(result.output).not.toMatch(/収集: |IMPORT_RAN|FILE_RAN|UNRELATED_RAN/);
     });
   }, 60000);
@@ -321,9 +320,9 @@ test('check:affectedは--base以外の引数を読まず、--base=<参照>の形
   await installedFixture(selection, async (f) => {
     await recordEveryQuality(f, 'quality全件の理由: 未追跡: seed.txt', {});
     await writeFile(join(f.repo, 'src/imported.ts'), 'export const value = 2;\n');
-    // hookが足すファイルのパスなどは、変更前と同じく読まない。
+    const argsSuchAsFilePathAppendedByHook = ['src/imported.ts', '--verbose'];
     const ignored = expectSuccess(
-      run(f, ['run', 'check:affected', 'src/imported.ts', '--verbose']),
+      run(f, ['run', 'check:affected', ...argsSuchAsFilePathAppendedByHook]),
     );
     expect(ignored.output).toContain('quality選択: 1');
     expect(ignored.output).not.toContain('比較元:');
@@ -334,17 +333,22 @@ test('check:affectedは--base以外の引数を読まず、--base=<参照>の形
     expect(assigned.output).toContain('比較元: HEAD（実行時の指定）');
     expect(assigned.output).toContain('quality選択: 1');
 
-    // scriptに書いた--baseより、後に足した--baseを使う。
-    const last = expectSuccess(
+    const appendedBaseOverridingBaseWrittenInScript = expectSuccess(
       run(f, ['run', 'check:affected', '--base', 'no-such-ref', '--base', 'HEAD']),
     );
-    expect(last.output).toContain('比較元: HEAD（実行時の指定）');
+    expect(appendedBaseOverridingBaseWrittenInScript.output).toContain(
+      '比較元: HEAD（実行時の指定）',
+    );
 
-    // Bunのrepoでは、引き継いだnpm_config_baseと、読まない引数があっても止めない。
-    const inherited = run(f, ['run', 'check:affected', 'src/imported.ts'], {
-      npm_config_base: 'true',
-    });
-    expect(inherited.code, inherited.output).toBe(0);
+    const inBunRepoWithInheritedNpmConfigBaseAndUnreadArg = run(
+      f,
+      ['run', 'check:affected', 'src/imported.ts'],
+      { npm_config_base: 'true' },
+    );
+    expect(
+      inBunRepoWithInheritedNpmConfigBaseAndUnreadArg.code,
+      inBunRepoWithInheritedNpmConfigBaseAndUnreadArg.output,
+    ).toBe(0);
   });
 }, 60000);
 
@@ -358,12 +362,14 @@ test('--baseは、commitの文で指す参照（:/<文>）もcommitとして読�
 
 test('--baseの参照とHEADに分岐点がなければ、参照を示して止まる', async () => {
   await installedFixture(selection, async (f) => {
-    // 履歴を共有しないbranch。浅いcloneでも同じ状態になる。
-    git(f.repo, 'checkout', '-q', '--orphan', 'unrelated');
+    const branchSharingNoHistoryAsInShallowClone = 'unrelated';
+    git(f.repo, 'checkout', '-q', '--orphan', branchSharingNoHistoryAsInShallowClone);
     commitFixture(f.repo, 'unrelated');
     git(f.repo, 'checkout', '-q', 'main');
     await writeFile(join(f.repo, 'src/imported.ts'), 'export const value = 2;\n');
-    const result = expectFailure(run(f, ['run', 'check:affected', '--base', 'unrelated']));
+    const result = expectFailure(
+      run(f, ['run', 'check:affected', '--base', branchSharingNoHistoryAsInShallowClone]),
+    );
     expect(result.output).toContain(
       '--baseに指定した参照とHEADの分岐点を求められません: unrelated',
     );
@@ -399,8 +405,8 @@ test('分岐点以降のcommit・未commit・未追跡を選び、mainだけが�
       expectPartialQuality(
         selected,
         3,
-        [passedLine('committed'), passedLine('a'), passedLine('b')],
-        [passedLine('main-only')],
+        [bunPassedLine('committed'), bunPassedLine('a'), bunPassedLine('b')],
+        [bunPassedLine('main-only')],
       );
     },
   );
@@ -420,8 +426,8 @@ test('作業用ディレクトリの変更も未知入力として全qualityを�
       'quality全件の理由: 未追跡: .claude/workspace/plan/state.json, .issue-drafts/451.md, docs/issues/draft.md',
     );
     expect(result.output).toContain('quality選択: 2');
-    expect(result.output).toContain(passedLine('a'));
-    expect(result.output).toContain(passedLine('b'));
+    expect(result.output).toContain(bunPassedLine('a'));
+    expect(result.output).toContain(bunPassedLine('b'));
   });
 });
 
@@ -443,7 +449,7 @@ test('REIN_FULL=1なら、依存記録が無くpackage.jsonを変えていても
     },
     async (f) => {
       await appendFile(join(f.repo, 'package.json'), '\n');
-      expect(existsSync(recordFile(f.repo))).toBe(false);
+      expect(existsSync(internalRecordFile(f.repo))).toBe(false);
       const result = expectSuccess(run(f, ['run', 'check:affected'], { REIN_FULL: '1' }));
       expect(fullReasonLine(result.output)).toBe(fullReason);
       expectOutputToContain(

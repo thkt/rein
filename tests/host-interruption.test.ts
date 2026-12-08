@@ -1,7 +1,10 @@
 import { expect, test } from 'bun:test';
 import { unlink, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import { bunRuntime, cancelWithoutLeftovers } from './support/rein-cancellation.ts';
+import {
+  affectedRuntimeArgvUnderBun,
+  cancelWithoutLeftovers,
+} from './support/rein-cancellation.ts';
 import { config, files, header, run, seededFixture } from './support/rein-batch.ts';
 import { expectSuccess } from './support/command-exit.ts';
 import { useGeneratedSkill } from './support/rein-skill.ts';
@@ -24,7 +27,11 @@ test('b', async () => {
     },
     async (f) => {
       await writeFile(join(f.repo, 'new-input.txt'), 'unknown input\n');
-      const cancelled = await cancelWithoutLeftovers(f, bunRuntime, 'group SIGKILL');
+      const cancelled = await cancelWithoutLeftovers(
+        f,
+        affectedRuntimeArgvUnderBun,
+        'group SIGKILL',
+      );
       expect(cancelled.aliveBefore).toEqual([true, true]);
       await unlink(join(f.repo, 'new-input.txt'));
       const repaired = expectSuccess(run(f, ['run', 'check:affected']));

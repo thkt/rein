@@ -6,28 +6,27 @@ import { join, resolve } from 'node:path';
 import { FailureAlreadyReported, commandRunner, pipeCloseWaitMs } from '../src/command.ts';
 import { runWithPipedStdout, runnerHeader } from './support/command-runner.ts';
 import { alive } from './support/rein-cancellation.ts';
-import { cleanRecorderEnv } from './support/runner-affected.ts';
+import { envWithoutOuterRecorder } from './support/runner-affected.ts';
 import { useGeneratedSkill } from './support/rein-skill.ts';
 
 useGeneratedSkill();
 
-// 監視プロセスは、正本のruntimeをBunで直接起動する。
-const run = commandRunner(resolve(import.meta.dir, '../src/runtime.ts'), 'command.test.ts');
+const sourceRuntimeRunDirectlyByBunAsMonitor = resolve(import.meta.dir, '../src/runtime.ts');
+const run = commandRunner(sourceRuntimeRunDirectlyByBunAsMonitor, 'command.test.ts');
 
-/**
- * 別のプロセスグループで、テストの時間の上限（30秒）より長く眠る孫を起動し、そのPIDをGRANDCHILD_PIDSのファイルへ追記するスクリプト。
- * 孫は、コマンドの標準出力・標準エラーのうち、holdsで挙げたものを開いたままにする。
- * コマンド自身のPIDはCOMMAND_PIDSのファイルへ追記する。
- */
-function spawnGrandchild(...holds: ('stdout' | 'stderr')[]) {
+const grandchildSleepSecondsBeyondTestTimeout = 60;
+
+function spawnDetachedSleepingGrandchildHolding(
+  ...pipesKeptOpenByGrandchild: ('stdout' | 'stderr')[]
+) {
   const stdio = JSON.stringify([
     'ignore',
-    holds.includes('stdout') ? 'inherit' : 'ignore',
-    holds.includes('stderr') ? 'inherit' : 'ignore',
+    pipesKeptOpenByGrandchild.includes('stdout') ? 'inherit' : 'ignore',
+    pipesKeptOpenByGrandchild.includes('stderr') ? 'inherit' : 'ignore',
   ]);
   return `const fs = require('node:fs');
 fs.appendFileSync(process.env.COMMAND_PIDS, process.pid + '\\n');
-const child = require('node:child_process').spawn('sleep', ['60'], { detached: true, stdio: ${stdio} });
+const child = require('node:child_process').spawn('sleep', ['${grandchildSleepSecondsBeyondTestTimeout}'], { detached: true, stdio: ${stdio} });
 child.unref();
 fs.appendFileSync(process.env.GRANDCHILD_PIDS, child.pid + '\\n');
 process.stderr.write('コマンドの標準エラー\\n');
@@ -53,8 +52,7 @@ fs.appendFileSync(process.env.GRANDCHILD_PIDS, child.pid + '\\n');
 `;
 }
 
-/** bodyの間に、このプロセスの標準エラーへ書かれた内容。監視プロセスの診断は、実行部がここへ転送する。 */
-async function stderrDuring(body: () => Promise<void>) {
+async function thisProcessStderrWrittenDuring(body: () => Promise<void>) {
   const written = spyOn(process.stderr, 'write');
   try {
     await body();
@@ -64,8 +62,7 @@ async function stderrDuring(body: () => Promise<void>) {
   }
 }
 
-/** 実行部と監視プロセスが、出力のpipeを待つのをやめたときの診断が示すpipe。診断1行につき1つ返す。 */
-function diagnosedPipes(...outputs: string[]) {
+function pipeNamedByEachAbandonedWaitDiagnosticLine(...outputs: string[]) {
   return outputs.flatMap((output) =>
     output
       .split('\n')
@@ -74,17 +71,11 @@ function diagnosedPipes(...outputs: string[]) {
   );
 }
 
-/**
- * まだ生きているプロセスだけを止める。終わったプロセスのPIDへはシグナルを送らない。
- * 後始末の失敗で、テスト本体の失敗を隠さない。
- */
-function killIfAlive(pid: number) {
+function killUnlessEndedOrPidReusedWithoutFailingCleanup(pid: number) {
   try {
     process.kill(pid, 0);
     process.kill(pid, 'SIGKILL');
-  } catch {
-    // ESRCHは、確かめる前か止める前に終わった。EPERMは、PIDがほかの利用者のプロセスに再利用された。どちらも止めない。
-  }
+  } catch {}
 }
 
 function readPids(file: string) {
@@ -97,13 +88,12 @@ const pendingCleanups: { dir: string; pidFiles: string[] }[] = [];
 
 afterEach(async () => {
   for (const { dir, pidFiles } of pendingCleanups.splice(0)) {
-    pidFiles.flatMap(readPids).forEach(killIfAlive);
+    pidFiles.flatMap(readPids).forEach(killUnlessEndedOrPidReusedWithoutFailingCleanup);
     await rm(dir, { recursive: true, force: true });
   }
 });
 
-/** 孫は実行部が止めないため、テストの後で、まだ生きている孫とコマンドを止める。 */
-async function withGrandchildren(
+async function withGrandchildrenAndCommandsKilledAfterTest(
   body: (
     env: NodeJS.ProcessEnv,
     pids: { grandchildren: () => number[]; commands: () => number[] },
@@ -114,7 +104,7 @@ async function withGrandchildren(
   const commandFile = join(dir, 'command.pids');
   pendingCleanups.push({ dir, pidFiles: [grandchildFile, commandFile] });
   await body(
-    cleanRecorderEnv({
+    envWithoutOuterRecorder({
       ...process.env,
       GRANDCHILD_PIDS: grandchildFile,
       COMMAND_PIDS: commandFile,
@@ -127,29 +117,32 @@ async function withGrandchildren(
 }
 
 test('終わったコマンドの標準エラーを孫が開いたままでも、孫を待たずにコマンドの失敗の終了コードで終える', async () => {
-  await withGrandchildren(async (env, pids) => {
+  await withGrandchildrenAndCommandsKilledAfterTest(async (env, pids) => {
     let failed: unknown;
-    const written = await stderrDuring(async () => {
+    const monitorDiagnosticsForwardedByRunner = await thisProcessStderrWrittenDuring(async () => {
       failed = await run(
-        [process.execPath, '-e', `${spawnGrandchild('stderr')}process.exitCode = 3;`],
+        [
+          process.execPath,
+          '-e',
+          `${spawnDetachedSleepingGrandchildHolding('stderr')}process.exitCode = 3;`,
+        ],
         { env, stdout: 'ignore' },
       ).catch((error: unknown) => error);
     });
     expect(failed).toBeInstanceOf(FailureAlreadyReported);
-    // 監視プロセスの診断が、コマンドの終了コードを示す。
-    expect(written).toContain('検査失敗または取消: 3\n');
+    expect(monitorDiagnosticsForwardedByRunner).toContain('検査失敗または取消: 3\n');
     expect(pids.grandchildren()).toHaveLength(1);
     expect(pids.grandchildren().every(alive)).toBe(true);
   });
 }, 30000);
 
 test('既定の標準出力の行き先が端末でないとき、終わったコマンドの標準出力を孫が開いたままでも、出力を読む側は孫を待たずにコマンドの出力と終わりを受け取り、標準出力のpipeを示す診断が1行出る', async () => {
-  await withGrandchildren(async (env, pids) => {
+  await withGrandchildrenAndCommandsKilledAfterTest(async (env, pids) => {
     const output = await runWithPipedStdout(
       [
         process.execPath,
         '-e',
-        `${spawnGrandchild('stdout')}process.stdout.write('コマンドの標準出力\\n');`,
+        `${spawnDetachedSleepingGrandchildHolding('stdout')}process.stdout.write('コマンドの標準出力\\n');`,
       ],
       env,
     );
@@ -157,12 +150,12 @@ test('既定の標準出力の行き先が端末でないとき、終わった�
     expect(pids.grandchildren().every(alive)).toBe(true);
     expect(output.code).toBe(0);
     expect(output.stdout.toString()).toBe(`${runnerHeader}コマンドの標準出力\n`);
-    expect(diagnosedPipes(output.stderr)).toEqual(['標準出力']);
+    expect(pipeNamedByEachAbandonedWaitDiagnosticLine(output.stderr)).toEqual(['標準出力']);
   });
 }, 30000);
 
 test('既定の標準出力の行き先が端末でないとき、終わったコマンドの標準出力へ孫が書き続けても、監視プロセスは孫の出力を際限なく読みためずに標準出力のpipeを閉じ、診断を1行出す', async () => {
-  await withGrandchildren(async (env) => {
+  await withGrandchildrenAndCommandsKilledAfterTest(async (env) => {
     const grandchildBytes = 64 * 1024 * 1024;
     const output = await runWithPipedStdout(
       [process.execPath, '-e', spawnStdoutWritingGrandchild(grandchildBytes)],
@@ -170,32 +163,35 @@ test('既定の標準出力の行き先が端末でないとき、終わった�
       { readStdoutAfterMs: 3 * pipeCloseWaitMs },
     );
     expect(output.code).toBe(0);
-    expect(diagnosedPipes(output.stderr)).toEqual(['標準出力']);
+    expect(pipeNamedByEachAbandonedWaitDiagnosticLine(output.stderr)).toEqual(['標準出力']);
     expect(output.stdout.length).toBeLessThan(grandchildBytes / 8);
   });
 }, 30000);
 
 test('captureで標準出力と標準エラーの両方を孫が開いたままでも、孫を待たずにコマンドの出力で終え、待つのをやめたpipeごとに1行の診断を出す', async () => {
-  await withGrandchildren(async (env, pids) => {
-    // 標準エラーのpipeは監視プロセスが待ち、受け取る標準出力のpipeは実行部が待つ。実行部の診断は、このプロセスの標準エラーへ出る。
-    const logged = spyOn(console, 'error');
+  await withGrandchildrenAndCommandsKilledAfterTest(async (env, pids) => {
+    const runnerConsoleError = spyOn(console, 'error');
     try {
       const output = await run(
         [
           process.execPath,
           '-e',
-          `${spawnGrandchild('stdout', 'stderr')}process.stdout.write('コマンドの標準出力\\n');`,
+          `${spawnDetachedSleepingGrandchildHolding('stdout', 'stderr')}process.stdout.write('コマンドの標準出力\\n');`,
         ],
         { env, stdout: 'capture' },
       );
       expect(output.stdout).toBe('コマンドの標準出力\n');
       expect(output.stderr).toContain('コマンドの標準エラー\n');
-      const runnerOutput = logged.mock.calls.map((args) => args.map(String).join(' ')).join('\n');
-      // 標準エラーは監視プロセスが、受け取る標準出力は実行部が、それぞれ1行だけ示す。
-      expect(diagnosedPipes(output.stderr)).toEqual(['標準エラー']);
-      expect(diagnosedPipes(runnerOutput)).toEqual(['標準出力']);
+      const runnerDiagnostics = runnerConsoleError.mock.calls
+        .map((args) => args.map(String).join(' '))
+        .join('\n');
+      const pipesAwaitedByMonitor = pipeNamedByEachAbandonedWaitDiagnosticLine(output.stderr);
+      const capturedPipesAwaitedByRunner =
+        pipeNamedByEachAbandonedWaitDiagnosticLine(runnerDiagnostics);
+      expect(pipesAwaitedByMonitor).toEqual(['標準エラー']);
+      expect(capturedPipesAwaitedByRunner).toEqual(['標準出力']);
     } finally {
-      logged.mockRestore();
+      runnerConsoleError.mockRestore();
     }
     expect(pids.grandchildren()).toHaveLength(1);
     expect(pids.grandchildren().every(alive)).toBe(true);
@@ -216,9 +212,9 @@ for (const signal of ['SIGHUP', 'SIGTERM']) {
 appendFileSync(process.env.SIGNAL_LOG, 'ready\\n');
 setInterval(() => {}, 1000);`;
     let outcome: unknown;
-    const stderr = await stderrDuring(async () => {
+    const stderr = await thisProcessStderrWrittenDuring(async () => {
       const cancelled = run([process.execPath, '-e', script], {
-        env: cleanRecorderEnv({ ...process.env, SIGNAL_LOG: log }),
+        env: envWithoutOuterRecorder({ ...process.env, SIGNAL_LOG: log }),
         stdout: 'ignore',
         allowFailure: true,
       }).catch((failure: unknown) => failure);
@@ -249,7 +245,7 @@ test('BUN_OPTIONSで指定したpreloadは、実行するコマンドでだけ�
     const command = join(dir, 'command.ts');
     await writeFile(command, '');
     await run([process.execPath, command], {
-      env: { ...cleanRecorderEnv(), BUN_OPTIONS: `--preload=${preload}` },
+      env: { ...envWithoutOuterRecorder(), BUN_OPTIONS: `--preload=${preload}` },
       stdout: 'ignore',
     });
     expect(readFileSync(preloadedPids, 'utf8').trim().split('\n')).toHaveLength(1);

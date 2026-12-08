@@ -3,15 +3,14 @@ import { expect } from 'bun:test';
 import { spawnSync } from 'node:child_process';
 import { chmod, mkdir, readFile, readdir, writeFile, symlink } from 'node:fs/promises';
 import { join } from 'node:path';
-import { baseEnv, commitFixture, fixture, header, recordFile } from './runner-affected.ts';
+import { baseEnv, commitFixture, fixture, header, internalRecordFile } from './runner-affected.ts';
 import type { Fixture } from './runner-affected.ts';
 import { mutatorVersion, skillSetup } from './rein-skill.ts';
 
-export { baseEnv, fixture, header, recordFile };
+export { baseEnv, fixture, header, internalRecordFile };
 export type { Fixture };
 export const setup = skillSetup;
-// 導入がこのconfigから生成するcheck:affectedのうち、bunへ渡す引数。
-export const affectedArgs = ['--no-env-file', 'scripts/rein/runtime.mjs', 'affected'];
+export const bunArgsOfGeneratedAffected = ['--no-env-file', 'scripts/rein/runtime.mjs', 'affected'];
 
 export const config = {
   runner: 'bun',
@@ -87,8 +86,7 @@ export const installedFixture: typeof fixture = (initialFiles, body) =>
     return body(f);
   });
 
-/** 全qualityを実行して依存記録を作る。記録を作るためのsrc/input.tsの変更は、戻さずに残す。 */
-export async function seed(f: Fixture) {
+export async function recordEveryQualityLeavingInputChanged(f: Fixture) {
   await writeFile(join(f.repo, 'src/input.ts'), 'export const value = 2;\n');
   const result = run(f, ['run', 'check:affected']);
   expect(result.code, result.output).toBe(0);
@@ -96,7 +94,7 @@ export async function seed(f: Fixture) {
 
 export const seededFixture: typeof fixture = (initialFiles, body) =>
   installedFixture(initialFiles, async (f) => {
-    await seed(f);
+    await recordEveryQualityLeavingInputChanged(f);
     return body(f);
   });
 
@@ -115,6 +113,8 @@ export const cliConfig = {
   dependencies: [{ inputs: ['data/*.json'], tests: ['test/a.test.ts'] }],
 };
 
+const noOpCheckRunBeforeAffected = { 'scripts/probe.ts': '\n' };
+
 export const cliFiles = {
   ...files,
   'package.json': JSON.stringify({
@@ -125,8 +125,7 @@ export const cliFiles = {
     devDependencies: { '@mizchi/mutator': mutatorVersion },
   }),
   '.rein.json': JSON.stringify(cliConfig),
-  // check:feedbackの前段に置く、何もしない検査。
-  'scripts/probe.ts': '\n',
+  ...noOpCheckRunBeforeAffected,
   'data/value.json': '{"value":1}\n',
   'test/a.test.ts':
     header +
@@ -171,37 +170,36 @@ export function applyWithProbe(f: Fixture, bunArgs: string[] = []) {
   expect(result.code, result.output).toBe(0);
 }
 
-// テストがFEEDBACK_TRACEへ1行ずつ書いた実行の記録を、書かれた順に返す。
-export function traceFile(f: Fixture) {
-  return join(f.signals, 'executed.log');
+export function feedbackTraceFile(f: Fixture) {
+  return join(f.signalsOutsideRepo, 'executed.log');
 }
 
-export async function observations(f: Fixture) {
-  return (await readFile(traceFile(f), 'utf8')).trim().split('\n').filter(Boolean);
+export async function tracedExecutionsInWrittenOrder(f: Fixture) {
+  return (await readFile(feedbackTraceFile(f), 'utf8')).trim().split('\n').filter(Boolean);
 }
 
-// 導入のargvを記録し、package.jsonへ指定のバージョンを書く偽のpackage manager。INSTALL_WRONG=1なら違うバージョンを書く。
-export async function fakeManager(f: Fixture, manager: string) {
-  const bin = join(f.signals, 'bin');
+export async function fakePackageManager(f: Fixture, manager: string) {
+  const bin = join(f.signalsOutsideRepo, 'bin');
   await mkdir(bin);
   const command = join(bin, manager);
   await writeFile(
     command,
     `#!${process.execPath}
 import { readFileSync, writeFileSync } from 'node:fs';
-const args = process.argv.slice(2);
-writeFileSync(process.env.INSTALL_ARGS, JSON.stringify(args));
+const installArgv = process.argv.slice(2);
+writeFileSync(process.env.INSTALL_ARGS, JSON.stringify(installArgv));
+const writesVersionOtherThanRequested = process.env.INSTALL_WRONG === '1';
 const pkg = JSON.parse(readFileSync('package.json', 'utf8'));
 pkg.devDependencies ??= {};
-for (const spec of args.filter(arg => /^(oxlint|oxfmt|fallow|@mizchi\\/mutator)@/.test(arg))) {
+for (const spec of installArgv.filter(arg => /^(oxlint|oxfmt|fallow|@mizchi\\/mutator)@/.test(arg))) {
   const at = spec.lastIndexOf('@');
   const [name, version] = [spec.slice(0, at), spec.slice(at + 1)];
-  pkg.devDependencies[name] = process.env.INSTALL_WRONG === '1' ? '0.0.0' : version;
+  pkg.devDependencies[name] = writesVersionOtherThanRequested ? '0.0.0' : version;
 }
 writeFileSync('package.json', JSON.stringify(pkg));
 `,
   );
   await chmod(command, 0o755);
-  const log = join(f.signals, 'args.json');
+  const log = join(f.signalsOutsideRepo, 'args.json');
   return { log, env: { PATH: bin + ':' + baseEnv(f).PATH, INSTALL_ARGS: log } };
 }
