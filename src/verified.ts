@@ -5,7 +5,9 @@ import { readObject, errorMessage, stringRecord, tryRead } from './values.ts';
 const verifiedVersion = 1;
 
 export function openVerified(root: string, changes: AffectedChanges) {
-  const state = tryRead(() => treeState(root, changes.changed, changes.ancestorLockfiles));
+  const state = tryRead(() =>
+    treeState(root, changes.changedInRootAndAncestorLockfiles, changes.existingAncestorLockfiles),
+  );
   if (!state) {
     return { unchanged: new Set<string>(), save: () => {} };
   }
@@ -13,7 +15,7 @@ export function openVerified(root: string, changes: AffectedChanges) {
   const recorded = tryRead(() => {
     const data = readObject(verifiedPath(root));
     return data.version === verifiedVersion &&
-      data.comparison === changes.comparison &&
+      data.comparison === changes.mergeBaseCommit &&
       data.basis === basis
       ? stringRecord(data.files)
       : undefined;
@@ -26,7 +28,12 @@ export function openVerified(root: string, changes: AffectedChanges) {
     save() {
       try {
         const files = Object.fromEntries(readable);
-        const content = { version: verifiedVersion, comparison: changes.comparison, basis, files };
+        const content = {
+          version: verifiedVersion,
+          comparison: changes.mergeBaseCommit,
+          basis,
+          files,
+        };
         saveRecordFile(root, 'verified.json', content);
       } catch (error) {
         console.log(

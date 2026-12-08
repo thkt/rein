@@ -28,22 +28,21 @@ export function gitOutput(root: string, args: string[], env?: NodeJS.ProcessEnv)
   return result.status === 0 && result.error === undefined ? result.stdout.trim() : undefined;
 }
 
-export function resolveCommit(root: string, ref: string, subject: string): string {
-  const unreadable = `${subject}をGitのcommitとして読めません: ${ref}`;
+export function resolveCommit(root: string, ref: string, diagnosticSubject: string): string {
+  const unreadable = `${diagnosticSubject}をGitのcommitとして読めません: ${ref}`;
   const gitReadsAsOption = ref.startsWith('-');
   assert(!gitReadsAsOption, unreadable);
-  // :/<文>のような参照は、^{commit}を続けて書けない。object idへ解決してから、commitへたどる。
-  let commit = ref;
-  for (const suffix of ['', '^{commit}']) {
-    const result = gitSync(root, ['rev-parse', '--verify', commit + suffix]);
-    commit = result.status === 0 ? result.stdout.trim() : '';
-    const isObjectIdAlone = /^[0-9a-f]{40,64}$/.test(commit);
+  const objectIdOf = (revision: string) => {
+    const result = gitSync(root, ['rev-parse', '--verify', revision]);
+    const objectId = result.status === 0 ? result.stdout.trim() : '';
+    const isObjectIdAlone = /^[0-9a-f]{40,64}$/.test(objectId);
     if (!isObjectIdAlone) {
       const reason = result.error?.message ?? result.stderr.trim();
       assert.fail(reason ? `${unreadable}（${reason}）` : unreadable);
     }
-  }
-  return commit;
+    return objectId;
+  };
+  return objectIdOf(`${objectIdOf(ref)}^{commit}`);
 }
 
 type DefaultBase = { base: string; commit: string } | { base: null; reason: string };
@@ -102,7 +101,7 @@ function mergeBase(root: string, base: DiffBase) {
   return git(root, ['merge-base', commit, 'HEAD']).catch((error: unknown) => {
     if (typeof base !== 'string') {
       assert.fail(
-        `${base.subject}とHEADの分岐点を求められません: ${base.ref}（${errorMessage(error)}）`,
+        `${base.diagnosticSubject}とHEADの分岐点を求められません: ${base.ref}（${errorMessage(error)}）`,
       );
     }
     throw new NoMergeBase(errorMessage(error));
@@ -123,9 +122,8 @@ function untrackedPaths(root: string, scope: string[]) {
   return git(root, ['ls-files', '--others', '--exclude-standard', ...scope]).then(nulSeparated);
 }
 
-/** An empty requested selection must not turn into the Git command for listing every path. */
-export async function untrackedAmong(root: string, paths: string[]) {
-  return paths.length ? untrackedPaths(root, ['-z', '--', ...paths]) : [];
+export async function isUntracked(root: string, path: string) {
+  return (await untrackedPaths(root, ['-z', '--', path])).length > 0;
 }
 
 function outsideRoot(prefix: string, paths: string[]) {
@@ -140,7 +138,7 @@ async function trackedChanges(root: string, base: DiffBase, mode: 'all' | 'exist
     untrackedPaths(root, mode === 'status' ? wholeTree : ['-z']),
     prefixOf(root),
   ]);
-  const comparison = merged.trim();
+  const mergeBaseCommit = merged.trim();
   const fields = await git(root, [
     'diff',
     mode === 'status' ? '--name-status' : '--name-only',
@@ -148,32 +146,25 @@ async function trackedChanges(root: string, base: DiffBase, mode: 'all' | 'exist
     '--no-relative',
     ...(mode === 'existing' ? ['--diff-filter=d'] : []),
     '-z',
-    comparison,
+    mergeBaseCommit,
   ]).then(nulSeparated);
-  return { fields, untracked, prefix, comparison };
+  return { fields, untracked, prefix, mergeBaseCommit };
 }
 
-/**
- * baseとの分岐点と、そこからの変更を返す。
- * changedはrootの中の変更、outsideはrootの外にある追跡済みファイルの変更で、どちらもrootからの相対パスである。
- * topはGitのルートの絶対パスである。
- * --no-renames により rename は旧パスと新パスの両方を数える。
- * existingOnlyなら、削除したパスと改名前のパスを含めない。
- */
 export async function changesSince(root: string, base: DiffBase, existingOnly = false) {
   const mode = existingOnly ? 'existing' : 'all';
-  const { fields, untracked, prefix, comparison } = await trackedChanges(root, base, mode);
+  const { fields, untracked, prefix, mergeBaseCommit } = await trackedChanges(root, base, mode);
   const up = '../'.repeat(prefix.split('/').filter(Boolean).length);
   const inside = fields
     .filter((path) => path.startsWith(prefix))
     .map((path) => path.slice(prefix.length));
   return {
-    comparison,
-    changed: [...new Set([...inside, ...untracked])],
+    mergeBaseCommit,
+    changedInRoot: [...new Set([...inside, ...untracked])],
     untracked,
-    outside: outsideRoot(prefix, fields),
+    changedOutsideRoot: outsideRoot(prefix, fields),
     prefix,
-    top: resolve(root, up),
+    gitRootPath: resolve(root, up),
   };
 }
 

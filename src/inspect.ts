@@ -112,7 +112,6 @@ export function inspect(root: string) {
     scripts,
     devDependencies,
     dependencies,
-    // 判定に使った祖先のlockfileは、Gitのルートより近い祖先にあっても返す。
     configFiles: [...new Set([...configFiles, ...(inherited?.lockfiles ?? [])])].sort(),
     runtime: pkg.engines ?? pkg.packageManager ?? inherited?.declared ?? null,
     tools: Object.keys({ ...dependencies, ...devDependencies }).filter((name) =>

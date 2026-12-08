@@ -23,10 +23,6 @@ export function versionLine(version: string) {
   return `// バージョン: ${version}\n`;
 }
 
-/**
- * 生成物の2行目からバージョンを読む。リリース済みの0.4.2までの生成物にはバージョンの行がなく、undefinedを返す。
- * 改行をCRLFへ変えるcheckoutでは、行末に\rが残る。
- */
 export function generatedVersion(body: string): string | undefined {
   return /^\/\/ バージョン: (\d+\.\d+\.\d+)\s*$/.exec(body.split('\n', 2)[1] ?? '')?.[1];
 }
@@ -56,7 +52,6 @@ export function installedFiles(
   return files;
 }
 
-// 各ファイルは処理する直前に読む。check・再生成・導入の順序と部分書き込みを保つ。
 export function* changedPlacements(root: string, files: Iterable<readonly [string, string]>) {
   for (const [path, body] of files) {
     const target = join(root, path);

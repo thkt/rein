@@ -72,7 +72,6 @@ function suiteResult(root: string, owner: string, suite: Bun.XML.Node) {
 
 export type BunFileResult = ReturnType<typeof suiteResult>;
 
-// Bunの分岐でだけ呼びます。Node/Vitestの実行にはBunやXML依存を要求しません。
 export function readBunReport(
   text: string,
   root: string,

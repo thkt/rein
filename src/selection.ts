@@ -42,7 +42,7 @@ function classifyInputs({ root, quality, changes, config, verified }: TestContex
   const declared = new Set<string>();
   const inputs: string[] = [];
   const deleted: string[] = [];
-  const requests = changes.changed.map((path) => {
+  const requests = changes.changedInRootAndAncestorLockfiles.map((path) => {
     const targets = [...(quality.includes(path) ? [path] : []), ...mappedTests(path, config)];
     if (isFullRunInput(path, changes, config)) {
       if (!verified.has(path)) {
@@ -58,7 +58,7 @@ function classifyInputs({ root, quality, changes, config, verified }: TestContex
     }
     return { path, targets: targets.filter((test) => quality.includes(test)) };
   });
-  const outsideMayReach = config.runner === 'vitest' && changes.outside.length > 0;
+  const outsideMayReach = config.runner === 'vitest' && changes.otherChangedOutsideRoot.length > 0;
   const onlyMutants = requests.length === 1 && declared.has(mutantsRecordFile) && !outsideMayReach;
   return { requests, inputs, deleted, declared, onlyMutants };
 }
@@ -175,11 +175,12 @@ const fullRunGlobs = [
 
 export function isFullRunInput(
   path: string,
-  { lockfileChanges }: AffectedChanges,
+  { changedAncestorLockfiles }: AffectedChanges,
   config: FeedbackConfig,
 ) {
   return (
-    lockfileChanges.includes(path) || matchesAny(path, [...fullRunGlobs, ...config.globalChanges])
+    changedAncestorLockfiles.includes(path) ||
+    matchesAny(path, [...fullRunGlobs, ...config.globalChanges])
   );
 }
 

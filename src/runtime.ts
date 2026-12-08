@@ -84,8 +84,8 @@ function retryCommand(root: string, operation: Operation, options: string[]) {
 
 // 実行時に指定した比較元は、出どころを添えて表示する。alwaysなら、設定と既定の規則で決めた比較元も表示する。
 function showBase(base: ComparisonBase, always = false) {
-  if (base.runtime !== undefined || always) {
-    console.log(`比較元: ${base.ref}（${base.runtime ?? base.subject}）`);
+  if (base.runtimeDisplayLabel !== undefined || always) {
+    console.log(`比較元: ${base.ref}（${base.runtimeDisplayLabel ?? base.diagnosticSubject}）`);
   }
 }
 
@@ -212,8 +212,8 @@ function comparisonRun(
 async function runOnChanged(root: string, args: string[]) {
   const { extensions, command, base, gitRoot } = changedRequest(args);
   const { run, base: comparison } = comparisonRun(root, 'changed', base);
-  const { changed, prefix, top } = await changesSince(root, comparison, true);
-  const files = changed
+  const { changedInRoot, prefix, gitRootPath } = await changesSince(root, comparison, true);
+  const files = changedInRoot
     .filter(
       (path) =>
         (extensions === undefined || extensions.some((extension) => path.endsWith(extension))) &&
@@ -238,7 +238,7 @@ async function runOnChanged(root: string, args: string[]) {
     // 失敗した回で止め、実行の表示の順を保つため、並行に実行しません。
     // oxlint-disable-next-line no-await-in-loop
     await run([...command, ...batch], {
-      ...(gitRoot ? { cwd: top } : {}),
+      ...(gitRoot ? { cwd: gitRootPath } : {}),
       display: [...command, ...shown, ...(rest > 0 ? [`…ほか${rest}件`] : [])],
     });
   }
@@ -263,12 +263,16 @@ async function affected(root: string, args: string[]) {
   // 両方失敗したときに診断が完了順で入れ替わらないよう、収集の診断を先に返します。
   const { quality } = settledValue(collected);
   const changes = settledValue(compared);
-  const { changed, outside } = changes;
+  const { changedInRootAndAncestorLockfiles: changed, otherChangedOutsideRoot } = changes;
   showBase(base);
   console.log(`quality候補: ${quality.length}件（全体checkではありません）`);
   // Vitestは外の変更からもテストへ届くため、届くかどうかを選択の後に判定します。
   let retry: string[] | undefined;
-  if (!full && changed.length === 0 && !(config.runner === 'vitest' && outside.length > 0)) {
+  if (
+    !full &&
+    changed.length === 0 &&
+    !(config.runner === 'vitest' && otherChangedOutsideRoot.length > 0)
+  ) {
     retry = config.runner === 'bun' ? localFailedQuality(root, quality) : [];
     assert(retry.length > 0, '変更なし: テストを実行しません');
   }
