@@ -2,6 +2,18 @@
 
 [更新手順](README.md#更新する) · [リリース日と関連PR](https://github.com/thkt/rein/releases) · [過去の検証条件と詳細](https://github.com/thkt/feedback-loop/blob/b10493236f1932f00203186eccad25c50c53d45f/CHANGELOG.md)
 
+## 0.6.4
+
+- lint の規則の提案の手順 `improve-lint.md` で、以前に足した規則の見直し方を変えました。規則を維持する理由は、規則の元になった指摘と同じ指摘が残ったかで書きます。規則が対象とするファイルを変えた PR の数、そのうち同じ指摘が出た PR の数、抑える指示を足した PR の数を並べ、件数の増減は書きません。（[#416](https://github.com/thkt/rein/pull/416)）
+- 同じ手順で、見直しが読む PR の起点を決めました。起点は、規則を足した PR と、その規則の対象を限定したか書き方を直した見直しの PR のうち、最後に merge した PR です。この手順が作っていない PR は、規則のファイルを変えていても起点にしません。（[#416](https://github.com/thkt/rein/pull/416)）
+- 同じ手順で、見直しの判断の呼び方を「維持、対象の限定、書き方の修正、撤回、保留」にそろえました。書き方の修正を提案するときも、限定と撤回と同じ手順で draft PR を作ります。（[#417](https://github.com/thkt/rein/pull/417)）
+- エージェント向けの文書 `SKILL.md`、`improve-tests.md`、`improve-lint.md` を短くしました。番号付きの手順を 1 文か 2 文にまとめ、`SKILL.md` からは旧名 `test:affected` を移す段落と、`REIN_BASE` と `REIN_FULL` の使い方の段落を外しました。（[#407](https://github.com/thkt/rein/pull/407)、[#415](https://github.com/thkt/rein/pull/415)）
+- `mutation` がディレクトリを読めないときのエラーで、パスの末尾に `/` が付くようになりました。（[#410](https://github.com/thkt/rein/pull/410)）
+
+### 更新のときに確認する点
+
+- 導入済みの手順 `scripts/rein/improve-lint.md` と `scripts/rein/improve-tests.md` には `apply --update` で反映します。
+
 ## 0.6.3
 
 - `ignoredChanges` に当たる導入版のファイル（`scripts/rein/` の下）を、どのテストにも届かないのに「ignoredChangesの指定を見直してください」と案内しなくなりました。
