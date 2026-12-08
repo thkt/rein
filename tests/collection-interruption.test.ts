@@ -152,7 +152,7 @@ for (const { cancelStderr, prepare } of [
   { cancelStderr: '0', prepare: 'stderrを書かない準備' },
   { cancelStderr: '1', prepare: 'stderrを書き続ける準備' },
 ]) {
-  test(`${prepare}の実行中にホストがプロセスグループを強制終了すると、準備へ取消が伝わり、1秒後に強制終了されて処理が残らない`, async () => {
+  test(`${prepare}の実行中にホストがプロセスグループを強制終了すると、準備へ取消が伝わり、猶予の後に強制終了されて処理が残らない`, async () => {
     await installedFixtureWithModules(
       {
         ...files,
