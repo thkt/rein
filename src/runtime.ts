@@ -315,6 +315,10 @@ function reportMutation(report: MutationReport | KeyReport) {
   console.log(JSON.stringify(report, null, 2));
   if ('verdict' in report) {
     assert(
+      report.unobserved === undefined,
+      `既存のテストがこの壊し方を拾っているかを判定できませんでした（${report.unobserved}）: ${report.key}`,
+    );
+    assert(
       report.verdict !== 'survived' && report.verdict !== 'uncovered',
       `テストは、この壊し方を拾いません（${report.verdict}）: ${report.key}`,
     );

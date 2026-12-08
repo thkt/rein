@@ -10,12 +10,16 @@ type CommandOptions = {
   stdout: 'inherit' | 'capture' | 'ignore';
   allowFailure: boolean;
   displayedArgv: string[];
+  timeoutMs: number;
 };
 
 type MonitorFlags = { allowFailure: boolean; relayStdout: boolean };
 type Supervision =
   | MonitorFlags
-  | { message: MonitorFlags & { argv: string[]; env: NodeJS.ProcessEnv } };
+  | {
+      message: MonitorFlags & { argv: string[]; env: NodeJS.ProcessEnv };
+      timeoutMs: number | undefined;
+    };
 type Child = ReturnType<typeof spawn>;
 
 type ExitStatus = { code: number | null; signal: NodeJS.Signals | null };
@@ -72,6 +76,7 @@ export function commandRunner(runtime: string, retryCommand: string) {
       stdout = 'inherit',
       allowFailure = false,
       displayedArgv = argv,
+      timeoutMs,
     } = options;
     const log = stdout === 'inherit' ? console.log : console.error;
     const operation = stdout === 'capture' ? '収集' : '実行';
@@ -94,6 +99,7 @@ export function commandRunner(runtime: string, retryCommand: string) {
           allowFailure,
           relayStdout: stdout === 'inherit' && !process.stdout.isTTY,
         },
+        timeoutMs,
       },
     );
   };
@@ -152,12 +158,16 @@ function commandResult(
   allowFailure: boolean,
   childReports: boolean,
   reported: ExitStatus | undefined,
+  timedOut = false,
 ) {
   if ('error' in result) {
     throw result.error;
   }
   if (failure !== undefined) {
     assert.fail(`子プロセスの終了を確認できません: ${String(failure.error)}`);
+  }
+  if (timedOut && cancelledBy === undefined) {
+    return { ...output, code: null, signal: null, timedOut };
   }
   const failed = allowFailure
     ? cancellationSignals.some((signal) => signal === result.signal)
@@ -173,10 +183,10 @@ function commandResult(
     console.error(`コマンドが${result.signal}で終わりました`);
   }
   if (!childReports) {
-    return { ...output, code: result.code, signal: result.signal };
+    return { ...output, code: result.code, signal: result.signal, timedOut };
   }
   assert(reported, '監視プロセスからコマンドの終わり方が届きません');
-  return { ...output, ...reported };
+  return { ...output, ...reported, timedOut };
 }
 
 type Kill = (pid: number, signal: NodeJS.Signals) => void;
@@ -287,6 +297,8 @@ async function superviseCommand(
   let cancelledBy: NodeJS.Signals | undefined;
   let killTimer: ReturnType<typeof setTimeout> | undefined;
   let pipeWait: ReturnType<typeof setTimeout> | undefined;
+  let limitTimer: ReturnType<typeof setTimeout> | undefined;
+  let timedOut = false;
   let stdout = '';
   let stdoutBytes = 0;
   let stderr = '';
@@ -335,6 +347,7 @@ async function superviseCommand(
       child.once('close', (code, signal) => {
         active = undefined;
         clearTimeout(killTimer);
+        clearTimeout(limitTimer);
         done({ code, signal });
       });
       child.once('exit', () => {
@@ -382,6 +395,15 @@ async function superviseCommand(
       active = child;
       if (!monitorsParent) {
         child.send(command.message, sent);
+        if (command.timeoutMs !== undefined) {
+          limitTimer = setTimeout(() => {
+            timedOut = true;
+            console.error(
+              `時間の上限（${command.timeoutMs}ミリ秒）を超えたため、コマンドを止めます`,
+            );
+            stop(child, 'SIGTERM');
+          }, command.timeoutMs);
+        }
       }
     });
     const output = commandResult(
@@ -392,6 +414,7 @@ async function superviseCommand(
       monitorsParent && command.allowFailure,
       !monitorsParent,
       reported,
+      timedOut,
     );
     if (monitorsParent && process.connected) {
       await sendToParent({ code: output.code, signal: output.signal });
@@ -404,6 +427,7 @@ async function superviseCommand(
     process.off('disconnect', terminate);
     clearTimeout(pipeWait);
     clearTimeout(killTimer);
+    clearTimeout(limitTimer);
     if (monitorsParent && process.connected) {
       process.disconnect?.();
     }

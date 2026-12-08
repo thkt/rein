@@ -497,7 +497,8 @@ function commandRunner(runtime, retryCommand) {
       env = process.env,
       stdout = "inherit",
       allowFailure = !1,
-      displayedArgv = argv
+      displayedArgv = argv,
+      timeoutMs
     } = options;
     (stdout === "inherit" ? console.log : console.error)(`${stdout === "capture" ? "\u53CE\u96C6" : "\u5B9F\u884C"}: ${displayedArgv.join(" ")}; \u518D\u5B9F\u884C: ${retryCommand}`);
     const monitorEnvWithoutPreloads = { ...env };
@@ -513,15 +514,18 @@ function commandRunner(runtime, retryCommand) {
         env,
         allowFailure,
         relayStdout: stdout === "inherit" && !process.stdout.isTTY
-      }
+      },
+      timeoutMs
     });
   };
 }
-function commandResult(result, failure, cancelledBy, output, allowFailure, childReports, reported) {
+function commandResult(result, failure, cancelledBy, output, allowFailure, childReports, reported, timedOut = !1) {
   if ("error" in result)
     throw result.error;
   if (failure !== void 0)
     assert6.fail(`\u5B50\u30D7\u30ED\u30BB\u30B9\u306E\u7D42\u4E86\u3092\u78BA\u8A8D\u3067\u304D\u307E\u305B\u3093: ${String(failure.error)}`);
+  if (timedOut && cancelledBy === void 0)
+    return { ...output, code: null, signal: null, timedOut };
   const failed = allowFailure ? cancellationSignals.some((signal) => signal === result.signal) : result.code !== 0;
   if (cancelledBy !== void 0 || failed) {
     if (childReports && result.code === reportedFailureExitCode)
@@ -532,9 +536,9 @@ function commandResult(result, failure, cancelledBy, output, allowFailure, child
   if (result.signal !== null)
     console.error(`\u30B3\u30DE\u30F3\u30C9\u304C${result.signal}\u3067\u7D42\u308F\u308A\u307E\u3057\u305F`);
   if (!childReports)
-    return { ...output, code: result.code, signal: result.signal };
+    return { ...output, code: result.code, signal: result.signal, timedOut };
   assert6(reported, "\u76E3\u8996\u30D7\u30ED\u30BB\u30B9\u304B\u3089\u30B3\u30DE\u30F3\u30C9\u306E\u7D42\u308F\u308A\u65B9\u304C\u5C4A\u304D\u307E\u305B\u3093");
-  return { ...output, ...reported };
+  return { ...output, ...reported, timedOut };
 }
 function signalProcessGroup(pgid, signal, kill = (pid, sent) => process.kill(pid, sent), readProcessList = listProcesses) {
   try {
@@ -605,7 +609,7 @@ async function superviseCommand(executable, args, options, command) {
     const sent = signal === "SIGHUP" && monitorsParent ? "SIGTERM" : signal, signalFailure = signalProcessGroup(child.pid, sent);
     firstFailure ??= signalFailure;
   };
-  let active, cancelledBy, killTimer, pipeWait, stdout = "", stdoutBytes = 0, stderr = "", reported, reportFailure;
+  let active, cancelledBy, killTimer, pipeWait, limitTimer, timedOut = !1, stdout = "", stdoutBytes = 0, stderr = "", reported, reportFailure;
   const cancel = (signal) => {
     const child = active;
     if (child === void 0)
@@ -641,6 +645,7 @@ async function superviseCommand(executable, args, options, command) {
       child.once("close", (code, signal) => {
         active = void 0;
         clearTimeout(killTimer);
+        clearTimeout(limitTimer);
         done({ code, signal });
       });
       child.once("exit", () => {
@@ -680,9 +685,16 @@ async function superviseCommand(executable, args, options, command) {
           }
         });
       active = child;
-      if (!monitorsParent)
+      if (!monitorsParent) {
         child.send(command.message, sent);
-    }), output = commandResult(result, firstFailure ?? reportFailure, cancelledBy, { stdout, stderr }, monitorsParent && command.allowFailure, !monitorsParent, reported);
+        if (command.timeoutMs !== void 0)
+          limitTimer = setTimeout(() => {
+            timedOut = !0;
+            console.error(`\u6642\u9593\u306E\u4E0A\u9650\uFF08${command.timeoutMs}\u30DF\u30EA\u79D2\uFF09\u3092\u8D85\u3048\u305F\u305F\u3081\u3001\u30B3\u30DE\u30F3\u30C9\u3092\u6B62\u3081\u307E\u3059`);
+            stop(child, "SIGTERM");
+          }, command.timeoutMs);
+      }
+    }), output = commandResult(result, firstFailure ?? reportFailure, cancelledBy, { stdout, stderr }, monitorsParent && command.allowFailure, !monitorsParent, reported, timedOut);
     if (monitorsParent && process.connected)
       await sendToParent({ code: output.code, signal: output.signal });
     return output;
@@ -692,6 +704,7 @@ async function superviseCommand(executable, args, options, command) {
     process.off("disconnect", terminate);
     clearTimeout(pipeWait);
     clearTimeout(killTimer);
+    clearTimeout(limitTimer);
     if (monitorsParent && process.connected)
       process.disconnect?.();
   }

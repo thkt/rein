@@ -381,3 +381,31 @@ test('Vitestの導入先のpackage.jsonがGitのルートより下にあり、mu
     expect(prepareCount(f)).toBe(1);
   });
 }, 300000);
+
+test('Vitestの導入先で、子プロセスの印の付いた鍵を--keyに渡すと、写しで判定せずにunobservedを付けて非ゼロで終わる', async () => {
+  await installedFixtureWithModules(
+    {
+      ...vitestFiles,
+      'src/adult.ts': 'export const adult = (age: number) => age >= 18;\n',
+      'src/cli.ts':
+        "import { adult } from './adult.ts';\nconsole.log(adult(Number(process.argv[2])));\n",
+      'test/cli.test.ts': `${vitestHeader}import { spawnSync } from 'node:child_process';
+test('cli', () => {
+  const child = spawnSync(process.execPath, ['--experimental-strip-types', 'src/cli.ts', '18'], { encoding: 'utf8' });
+  expect(child.stdout.trim()).toBe('true');
+});
+`,
+    },
+    async (f) => {
+      const list = expectSuccess(mutation(f, ['src/adult.ts']));
+      const items = [...listed(list.report, 'survived'), ...listed(list.report, 'uncovered')];
+      const key = keyOf(items, 'age >= 18', 'age > 18');
+      expect(items.find((item) => item.key === key)).toMatchObject({ childProcess: true });
+      const result = expectFailure(mutation(f, ['src/adult.ts', '--key', key]));
+      assert(isRecord(result.report));
+      expect(result.report).toMatchObject({ key, childProcess: true });
+      expect(String(result.report.unobserved)).toContain('Vitest');
+      expect(existsSync(join(f.repo, '.rein-records/mutator/copy-baseline.json'))).toBe(false);
+    },
+  );
+}, 300000);
