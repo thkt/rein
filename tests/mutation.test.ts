@@ -626,6 +626,30 @@ test('prepareが失敗するか、qualityが0件なら、mutatorを起こさず�
   });
 }, 120000);
 
+test('mutationの再実行の案内は、scriptの名前ではなく、実行したコマンドをそのまま示す', async () => {
+  await installedFixtureWithModules(mutationFiles, async (f) => {
+    await writeFile(
+      join(f.repo, 'scripts/prepare.ts'),
+      mutationFiles['scripts/prepare.ts'] + 'process.exit(1);\n',
+    );
+    const failed = expectFailure(mutation(f, ['src/rules.ts']));
+    expect(failed.output).toMatch(
+      /再実行: \S+ \S*scripts\/rein\/runtime\.mjs mutation src\/rules\.ts\n/,
+    );
+  });
+}, 120000);
+
+test('pnpmがscriptの名前の後に書いた--をそのまま渡しても、mutationはモジュールを読んでprepareまで進む', async () => {
+  await installedFixtureWithModules(mutationFiles, async (f) => {
+    await writeFile(
+      join(f.repo, 'scripts/prepare.ts'),
+      mutationFiles['scripts/prepare.ts'] + 'process.exit(1);\n',
+    );
+    expectFailure(mutation(f, ['--', 'src/rules.ts']));
+    expect(prepareCount(f)).toBe(1);
+  });
+}, 120000);
+
 test('mutatorが壊し方を作らなかったモジュールは、空の一覧を書いて終了0で終わり、作らなかったことを示す', async () => {
   await installedFixtureWithModules(
     {

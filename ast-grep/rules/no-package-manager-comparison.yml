@@ -1,0 +1,13 @@
+id: no-package-manager-comparison
+language: TypeScript
+severity: error
+message: targetPackageManagerを===や!==で比べない。生成の時点では置き換え前の文字列なので、比較が定数として畳まれ、導入後も偽のままになる
+note: 値で分ける処理は、argumentSeparatorのように表を引く
+files:
+  - src/**/*.ts
+rule:
+  any:
+    - pattern: targetPackageManager === $VALUE
+    - pattern: $VALUE === targetPackageManager
+    - pattern: targetPackageManager !== $VALUE
+    - pattern: $VALUE !== targetPackageManager

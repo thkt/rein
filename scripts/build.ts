@@ -13,7 +13,6 @@ import { scanPaths } from '../src/classification.ts';
 import { readConfig } from '../src/config.ts';
 import { readJson, isRecord } from '../src/values.ts';
 
-// 生成物は実行時にこのrepoのcheckout・git・node_modulesを参照しません。
 const repoRoot = resolve(import.meta.dir, '..');
 const banner =
   '// 生成元: thkt/rein scripts/build.ts。直接編集せず、正本を変更して再生成してください\n';
@@ -32,10 +31,12 @@ async function bundle(entry: string, target: 'bun' | 'node', define: Record<stri
   });
   const [output] = outputs;
   assert(outputs.length === 1 && output);
-  // 再出力でBunが挿入した呼び出し元相対のコメントを除く。文字列リテラルの中身は保持する。
-  return new Bun.Transpiler({ loader: 'js', target, tsconfig: { compilerOptions: {} } }).transform(
-    await output.text(),
-  );
+  const withoutCommentsBunInserted = new Bun.Transpiler({
+    loader: 'js',
+    target,
+    tsconfig: { compilerOptions: {} },
+  }).transform(await output.text());
+  return withoutCommentsBunInserted;
 }
 
 export async function generate() {
@@ -79,7 +80,6 @@ export async function generateCommitHook() {
   return banner + (await bundle('src/commit-hook.ts', 'node'));
 }
 
-// 検査時は差分を返し、生成時は差分のあるファイルだけ書く。
 function syncFiles(root: string, check: boolean, files: Iterable<readonly [string, string]>) {
   const stale: string[] = [];
   for (const { path, target, body } of changedPlacements(root, files)) {
@@ -91,7 +91,6 @@ function syncFiles(root: string, check: boolean, files: Iterable<readonly [strin
   return stale;
 }
 
-/** 生成物を書き出す。checkでは書かずに、正本との食い違いを返す。 */
 function sync(root: string, check: boolean, files: Map<string, string>) {
   const stale = syncFiles(root, check, files);
   const extra = scanPaths(

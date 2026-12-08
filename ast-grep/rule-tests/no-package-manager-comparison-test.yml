@@ -1,0 +1,13 @@
+id: no-package-manager-comparison
+valid:
+  - |
+    const separator = argumentSeparator[targetPackageManager];
+  - |
+    const command = `${targetPackageManager} run check`;
+invalid:
+  - |
+    const separator = targetPackageManager === 'npm' ? ' --' : '';
+  - |
+    if ('pnpm' !== targetPackageManager) {
+      run();
+    }
