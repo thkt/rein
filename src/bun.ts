@@ -7,7 +7,7 @@ import { pathToFileURL } from 'node:url';
 import { stripVTControlCharacters } from 'node:util';
 import { repoPath } from './config.ts';
 import { recorderPath } from './installed.ts';
-import { runSelection, selectQuality, type TestContext } from './selection.ts';
+import { runSelection, selectQuality, type QualityRunInput } from './selection.ts';
 import { changesSince, untrackedOutsideRoot } from './git.ts';
 import { openRecords, type FileUpdate } from './records.ts';
 import { readBunReport, type BunFileResult } from './bun-report.ts';
@@ -22,9 +22,8 @@ function recorderModule(value: unknown): asserts value is typeof Recorder {
   );
 }
 
-// 成功時はJUnitと記録のファイル集合の一致が必要。失敗時は観測できた結果だけを採用できる。
 function batchRecorder(
-  { root, config }: Pick<TestContext, 'root' | 'config'>,
+  { root, config }: Pick<QualityRunInput, 'root' | 'config'>,
   previous: Map<string, Set<string>>,
 ) {
   const states = new Map<string, FileUpdate>();
@@ -33,14 +32,13 @@ function batchRecorder(
     files: string[],
     partial: boolean,
     recorded: Map<string, Set<string>>,
-    { code, stderr }: Awaited<ReturnType<TestContext['run']>>,
+    { code, stderr }: Awaited<ReturnType<QualityRunInput['run']>>,
   ) {
     const candidates = new Set(files);
     const { allowSkipped } = config;
     const read = async (strict?: boolean) =>
       readBunReport(await readFile(path, 'utf8'), root, candidates, strict);
-    // Bunは関連0件ならJUnitを書かない。選択されたテストの結果欠落とは区別する。
-    const empty =
+    const bunFoundNoAffectedTests =
       code === 0 &&
       partial &&
       !existsSync(path) &&
@@ -48,7 +46,7 @@ function batchRecorder(
       /^--changed: (?:\d+ changed files?, but no test files are affected|no changed files, nothing to run)\r?$/m.test(
         stripVTControlCharacters(stderr),
       );
-    const results = empty
+    const results = bunFoundNoAffectedTests
       ? new Map<string, BunFileResult>()
       : await (code === 0 ? read(allowSkipped) : read().catch(() => undefined));
     if (results === undefined) {
@@ -68,19 +66,19 @@ function batchRecorder(
     const update = (file: string): FileUpdate => {
       const modules = recorded.get(file);
       if (modules === undefined) {
-        return 'keep';
+        return 'keepPrevious';
       }
       const result = results.get(file);
       if (!result || result.failed) {
         const inputs = previous.get(file)?.union(modules);
         if (inputs === undefined && !result?.failed) {
-          return 'drop';
+          return 'dropRecord';
         }
         return { inputs: inputs ?? modules, failed: true };
       }
       return result.passed > 0 && (allowSkipped || result.skipped === 0)
         ? { inputs: modules, failed: false }
-        : 'drop';
+        : 'dropRecord';
     };
     candidates.forEach((file) => states.set(file, update(file)));
     return true;
@@ -101,7 +99,7 @@ async function changedAfterRun(root: string, mergeBaseCommit: string) {
 }
 
 export function selectBunQuality(
-  ctx: TestContext,
+  ctx: QualityRunInput,
   previous: Map<string, Set<string>>,
   { fullRunReason, failing = new Set() }: { fullRunReason?: string; failing?: Set<string> } = {},
 ) {
@@ -109,22 +107,22 @@ export function selectBunQuality(
     fullRunReason,
     failing,
     async reach(changes) {
-      // selectQualityは直接の対応先も選ぶ。記録も直接の対応もないテストだけを常に選ぶ。
-      const mapped = new Set(changes.flatMap(({ targets }) => targets));
+      const directlyMapped = new Set(changes.flatMap(({ targets }) => targets));
       const reached = new Map(changes.map(({ path }) => [path, new Array<string>()]));
       for (const file of ctx.quality) {
         for (const path of previous.get(file)?.intersection(reached) ?? []) {
           reached.get(path)?.push(file);
         }
       }
-      // 記録がないqualityは、変更入力を読むか分からないため常に選びます。
-      const unrecorded = ctx.quality.filter((file) => !previous.has(file) && !mapped.has(file));
+      const unrecorded = ctx.quality.filter(
+        (file) => !previous.has(file) && !directlyMapped.has(file),
+      );
       return { reached, unrecorded };
     },
   });
 }
 
-export async function runBunTests(ctx: TestContext, retry?: string[]) {
+export async function runBunTests(ctx: QualityRunInput, retry?: string[]) {
   const { root, quality, config, run } = ctx;
   const { mergeBaseCommit } = ctx.changes;
   const records = openRecords(
@@ -146,18 +144,16 @@ export async function runBunTests(ctx: TestContext, retry?: string[]) {
     if (!retry && ready.kind === 'some' && stale > 0) {
       console.log(`依存記録が古いため、${stale}件のqualityを記録なしとして選びます`);
     }
-    // npm/Vitestの実行にはBunを要求しません。記録器はBunの分岐でだけ読み込みます。
     const recorderFile = join(root, recorderPath);
     const recorder: unknown = await import(pathToFileURL(recorderFile).href);
     recorderModule(recorder);
-    // 記録器を読めなければ止まるため、一時ディレクトリは読込みの後に作る。
     const dir = await mkdtemp(join(tmpdir(), 'rein-'));
     const { states, apply } = batchRecorder({ root, config }, previous);
     let settled = false;
     const runBatch = async (files: string[], index: 0 | 1) => {
       const partial = index === 0 && ready.kind === 'some' && mergeBaseCommit !== undefined;
       for (const file of files) {
-        states.set(file, 'drop');
+        states.set(file, 'dropRecord');
       }
       const batchDir = join(dir, String(index));
       const report = join(batchDir, 'results.xml');
@@ -169,7 +165,6 @@ export async function runBunTests(ctx: TestContext, retry?: string[]) {
         'test',
         ...files.map((file) => `./${file}`),
         ...config.testArgs,
-        // --parallelはテストファイルごとの分離を含むため、--isolateは渡しません。
         `--parallel=${config.bunWorkers}`,
         '--reporter=junit',
         '--reporter-outfile',
@@ -199,19 +194,16 @@ export async function runBunTests(ctx: TestContext, retry?: string[]) {
     try {
       await runBatch(retry ?? quality, retry ? 1 : 0);
       if (!retry && ready.kind === 'some') {
-        const remaining = ready.files.filter((file) => states.get(file) === 'keep');
+        const remaining = ready.files.filter((file) => states.get(file) === 'keepPrevious');
         if (remaining.length > 0) {
           await runBatch(remaining, 1);
         }
       }
-      // ここへ進めるのは全バッチが成功したときだけ。dropはskip、Setは成功に対応する。
-      const results = [...states.values()].filter((update) => update !== 'keep');
-      console.log(`quality選択: ${results.length}件（Bunの実行結果と補完依存の和集合）`);
-      assert(results.length > 0, '候補0件: 関連テストがありません');
-      assert(
-        results.some((update) => update !== 'drop'),
-        '未実行: 選択したテストがすべてskipされています',
-      );
+      const executed = [...states.values()].filter((update) => update !== 'keepPrevious');
+      console.log(`quality選択: ${executed.length}件（Bunの実行結果と補完依存の和集合）`);
+      assert(executed.length > 0, '候補0件: 関連テストがありません');
+      const allSkipped = executed.every((update) => update === 'dropRecord');
+      assert(!allSkipped, '未実行: 選択したテストがすべてskipされています');
       settled = true;
     } finally {
       try {

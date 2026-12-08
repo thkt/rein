@@ -40,11 +40,7 @@ export function scanPaths(
 function filesUnder(root: string, prefix: string, mode: ScanMode) {
   return scanPaths(
     prefix,
-    (dir) => {
-      // Bun includes the supplied path in scandir errors. Mutation used paths without a trailing slash.
-      const directory = mode === 'mutation' ? dir.slice(0, -1) : dir;
-      return readdirSync(join(root, directory), { withFileTypes: true });
-    },
+    (dir) => readdirSync(join(root, dir), { withFileTypes: true }),
     (entry) =>
       !excluded(entry.name, mode !== 'collect' && entry.isDirectory()) &&
       (entry.isDirectory() ||
@@ -52,22 +48,20 @@ function filesUnder(root: string, prefix: string, mode: ScanMode) {
   );
 }
 
-// テストが数百件あるrepoでも食い違ったパスと向きを診断だけで読めるよう、両方にあるパスは出さない。
 function mismatchDiagnostic(
   root: string,
   config: FeedbackConfig,
   collected: string[],
-  globbed: string[],
+  scannedMatchingTestGlobs: string[],
 ) {
   const inCollected = new Set(collected);
-  const inGlobbed = new Set(globbed);
-  // testGlobsの側の集合は、探索で見つかる通常ファイルから作る。testGlobsに当たるパスでも、この集合に入らないものがある。
+  const inScanned = new Set(scannedMatchingTestGlobs);
   const missing: string[] = [];
   const unmatched: string[] = [];
   const unlisted: string[] = [];
-  for (const path of collected.filter((candidate) => !inGlobbed.has(candidate))) {
-    // リンク先のないシンボリックリンクも、エントリがあるので実在として扱う。
-    if (!tryRead(() => lstatSync(join(root, path), { throwIfNoEntry: false }))) {
+  for (const path of collected.filter((candidate) => !inScanned.has(candidate))) {
+    const entryExists = tryRead(() => lstatSync(join(root, path), { throwIfNoEntry: false }));
+    if (!entryExists) {
       missing.push(path);
     } else if (matchesAny(path, config.testGlobs)) {
       unlisted.push(path);
@@ -97,35 +91,31 @@ function mismatchDiagnostic(
   );
   describe(
     'testGlobsに当たって収集にない',
-    globbed.filter((path) => !inCollected.has(path)),
+    scannedMatchingTestGlobs.filter((path) => !inCollected.has(path)),
   );
   return lines.join('\n');
 }
 
-// 診断に載せる標準出力の長さ。全体を載せると、診断を読むエージェントの文脈を埋める。
-const shownOutput = 200;
+const shownOutputChars = 200;
 
-// 標準出力の先頭を示す。長ければ末尾も示す。JSONの後ろに混ざった出力は、先頭だけでは見えないためである。
 function outputEnds(stdout: string) {
-  const head = `標準出力の先頭: ${JSON.stringify(stdout.slice(0, shownOutput))}`;
-  return stdout.length > shownOutput
-    ? `${head}。標準出力の末尾: ${JSON.stringify(stdout.slice(-shownOutput))}`
+  const head = `標準出力の先頭: ${JSON.stringify(stdout.slice(0, shownOutputChars))}`;
+  return stdout.length > shownOutputChars
+    ? `${head}。標準出力の末尾: ${JSON.stringify(stdout.slice(-shownOutputChars))}`
     : head;
 }
 
-// package manager経由で呼んだ収集用コマンドは、警告を標準出力へ出すことがある。
 async function collectedTests(root: string, command: string[], run: Run) {
   const { stdout } = await run(command, { cwd: root, stdout: 'capture' });
   let collected: unknown;
   try {
     collected = JSON.parse(stdout);
   } catch (error) {
-    // 実行系の文は、標準出力の一部や制御文字を含むことがある。1行に収め、長さを抑える。
-    const reason = errorMessage(error)
+    const oneLineReason = errorMessage(error)
       .replaceAll(/\p{Cc}+/gu, ' ')
-      .slice(0, shownOutput);
+      .slice(0, shownOutputChars);
     assert.fail(
-      `収集用コマンドの標準出力をJSONとして読めません。標準出力にはJSONの文字列配列だけを出し、診断は標準エラーへ出してください。理由: ${reason}。${outputEnds(stdout)}`,
+      `収集用コマンドの標準出力をJSONとして読めません。標準出力にはJSONの文字列配列だけを出し、診断は標準エラーへ出してください。理由: ${oneLineReason}。${outputEnds(stdout)}`,
     );
   }
   if (!isStringArray(collected)) {
@@ -138,7 +128,6 @@ async function collectedTests(root: string, command: string[], run: Run) {
   return collected;
 }
 
-// 分類の対象は通常ファイルだが、mutationではテスト名のリンクもBunの除外候補になる。
 export function mutationTestFiles(root: string) {
   return filesUnder(root, '', 'mutation').sort();
 }
@@ -157,7 +146,6 @@ export async function classification(root: string, config: FeedbackConfig, run: 
     .filter((prefix) => !prefix.split('/').some((part) => excluded(part, builtin)))
     .filter((prefix) => {
       const found = statSync(join(root, prefix), { throwIfNoEntry: false })?.isDirectory() ?? false;
-      // 内蔵の一覧は探索場所だけが根拠なので、欠けた場所を0件として通さない。collect指定では収集結果との差で検出する。
       assert(found || !builtin, `testGlobsの探索場所がありません: ${prefix}`);
       return found;
     })
@@ -167,8 +155,8 @@ export async function classification(root: string, config: FeedbackConfig, run: 
   const actual = builtin
     ? files.filter((file) => bunTestPattern.test(file))
     : await collectedTests(root, collect, run);
-  // 外部収集は重複を拒否済み。内蔵収集は同じfilesをパスの条件だけで絞るため、共通のパスの個数も一致する。
-  if (actual.length !== expected.length || !actual.every((path) => inExpected.has(path))) {
+  const sameSet = actual.length === expected.length && actual.every((path) => inExpected.has(path));
+  if (!sameSet) {
     assert.fail(mismatchDiagnostic(root, config, actual, expected));
   }
   const assurance = new Set(config.assurance);

@@ -37,8 +37,7 @@ type RecordChanges = Pick<
   'changedInRootAndAncestorLockfiles' | 'otherChangedOutsideRoot' | 'existingAncestorLockfiles'
 >;
 type RecordedReads = Record<keyof RecordedInputs, Iterable<string>>;
-// keep は以前の値を保持し、drop は削除する。入力集合はバッチの結果を採用できるときだけ保存する。
-export type FileUpdate = 'keep' | 'drop' | { inputs: Set<string>; failed: boolean };
+export type FileUpdate = 'keepPrevious' | 'dropRecord' | { inputs: Set<string>; failed: boolean };
 type ListingKind = 'list' | 'tree';
 
 const recordsDirectoryName = '.rein-records';
@@ -50,10 +49,6 @@ export function verifiedPath(root: string): string {
   return join(root, recordsDirectoryName, 'verified.json');
 }
 
-/**
- * 実行部が作業ツリーに置くファイルの置き場を作り、そのパスを返す。
- * Codexの既定サンドボックスではGitのディレクトリへ書けないため、worktreeの下に置き、中身をGitの追跡から外す。
- */
 export function recordsDirectory(root: string): string {
   const directory = join(root, recordsDirectoryName);
   writePlaced(join(directory, '.gitignore'), '*\n');
@@ -236,13 +231,13 @@ function changedDuringRun(before: Map<string, string>, after: Map<string, string
       continue;
     }
     changed.add(path);
-    // A content edit keeps directory membership. Entering or leaving the diff invalidates listings too.
-    if (was !== undefined && now !== undefined && was !== 'missing' && now !== 'missing') {
+    const contentEditOnly =
+      was !== undefined && now !== undefined && was !== 'missing' && now !== 'missing';
+    if (contentEditOnly) {
       continue;
     }
     let parent = posix.dirname(path);
     listings.list.add(parent);
-    // A visited directory already has every ancestor indexed, including the root.
     while (!listings.tree.has(parent)) {
       listings.tree.add(parent);
       parent = posix.dirname(parent);
@@ -267,11 +262,10 @@ function snapshot(root: string, paths: string[], ancestorLockfiles: string[]) {
     return value;
   };
   const contents = diffHashes(workspace, paths);
-  // 同梱後はimport.meta.urlがruntime.mjsを指す。記録器は別ファイルに置く。
-  const runtime = fileURLToPath(import.meta.url);
+  const bundledRuntime = fileURLToPath(import.meta.url);
   const files = [
-    runtime,
-    join(dirname(runtime), 'record-modules.ts'),
+    bundledRuntime,
+    join(dirname(bundledRuntime), 'record-modules.ts'),
     '.rein.json',
     'bunfig.toml',
     'package.json',
@@ -357,7 +351,10 @@ export function openRecords(root: string, current: RecordChanges, testFiles: str
         changedAfterRun === undefined
           ? undefined
           : changedDuringRun(contents, diffHashes(workspace, changedAfterRun));
-      const savedEntry = ({ inputs, failed }: Exclude<FileUpdate, 'keep' | 'drop'>) => {
+      const savedEntry = ({
+        inputs,
+        failed,
+      }: Exclude<FileUpdate, 'keepPrevious' | 'dropRecord'>) => {
         const paths = [...inputs].sort();
         if (!settled || during === undefined || paths.some(during)) {
           return undefined;
@@ -366,10 +363,10 @@ export function openRecords(root: string, current: RecordChanges, testFiles: str
         return hashed && { basis, inputs: hashed, ...(failed ? { failed: true as const } : {}) };
       };
       for (const [file, update] of updates) {
-        if (update === 'keep') {
+        if (update === 'keepPrevious') {
           continue;
         }
-        const entry = update === 'drop' ? undefined : savedEntry(update);
+        const entry = update === 'dropRecord' ? undefined : savedEntry(update);
         if (entry === undefined) {
           entries.delete(file);
         } else {
@@ -384,7 +381,6 @@ export function openRecords(root: string, current: RecordChanges, testFiles: str
   };
 }
 
-/** 一時ファイルへ書いてから置き換える。書く途中で止まっても、pathに書きかけの内容を残さない。 */
 export function saveRecordFile(
   root: string,
   name: 'verified.json' | 'records.json',

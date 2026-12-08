@@ -8,7 +8,7 @@ import { pathToFileURL } from 'node:url';
 import { readObject, assertObject, versionAtLeast } from './values.ts';
 import { isAssurance, repoPath } from './config.ts';
 import { runtimePath } from './installed.ts';
-import { runSelection, isFullRunInput, selectQuality, type TestContext } from './selection.ts';
+import { runSelection, isFullRunInput, selectQuality, type QualityRunInput } from './selection.ts';
 
 type VitestAPI = {
   parseCLI: typeof parseCLI;
@@ -26,7 +26,7 @@ function vitestAPI(value: unknown): asserts value is VitestAPI {
 // 変更ごとの届くテストを、importのつながりと依存記録で照会します。
 async function reachByVitest(
   context: Vitest,
-  { root, config, quality, changes: { otherChangedOutsideRoot: outside } }: TestContext,
+  { root, config, quality, changes: { otherChangedOutsideRoot: outside } }: QualityRunInput,
   inside: string[],
 ) {
   const reached = new Map<string, string[]>();
@@ -81,7 +81,7 @@ async function reachByVitest(
     reached.set(path, await targetsFor([path], path));
   }
   const unloadable = new Set(assuranceOnly.size ? await query([runtimePath], false) : []);
-  const reachesAssurance = new Set(
+  const reachingOnlyAssurance = new Set(
     [...assuranceOnly]
       .filter(([, evidence]) => evidence === true || evidence.some((file) => !unloadable.has(file)))
       .map(([path]) => path),
@@ -90,13 +90,13 @@ async function reachByVitest(
   const outsideTargets = outside.length ? await targetsFor(outside) : [];
   return {
     reached,
-    always: [...unrecordedQuality, ...outsideTargets],
+    alwaysSelected: [...unrecordedQuality, ...outsideTargets],
     unrecorded: unrecordedQuality,
-    reachesAssurance,
+    reachingOnlyAssurance,
   };
 }
 
-async function selectVitest(ctx: TestContext, apiPath: string) {
+async function selectVitest(ctx: QualityRunInput, apiPath: string) {
   const { config, quality } = ctx;
   return selectQuality(ctx, {
     async reach(changes, fullRunKnown) {
@@ -141,7 +141,7 @@ export function excludePattern(root: string, path: string): string {
   return `${escapedRoot}/${path.replace(/[\\()[\]{}!*+?@|]/g, '\\$&')}`;
 }
 
-export async function runVitestTests(ctx: TestContext) {
+export async function runVitestTests(ctx: QualityRunInput) {
   const { root, config, quality, run } = ctx;
   const require = createRequire(join(root, 'package.json'));
   const packagePath = require.resolve('vitest/package.json');

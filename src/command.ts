@@ -7,11 +7,9 @@ import { assertObject, errorMessage, hasErrorCode, stringRecord } from './values
 type CommandOptions = {
   cwd: string;
   env: NodeJS.ProcessEnv;
-  // コマンドの標準出力の行き先。captureは受け取って返し、ignoreは捨てる。どちらも実行の表示を標準エラーへ書く。
   stdout: 'inherit' | 'capture' | 'ignore';
   allowFailure: boolean;
-  // 実行の表示に使う引数。指定がなければ、実行する引数をそのまま表示する。
-  display: string[];
+  displayedArgv: string[];
 };
 
 type MonitorFlags = { allowFailure: boolean; relayStdout: boolean };
@@ -51,16 +49,9 @@ type Failure = { error: unknown } | undefined;
 
 export type Run = ReturnType<typeof commandRunner>;
 
-/**
- * 監視プロセスが診断を表示して終了した失敗。同じ失敗を、起動した側でもう一度表示しない。
- */
-export class ReportedFailure extends Error {}
+export class FailureAlreadyReported extends Error {}
 
-/**
- * 監視プロセスが、診断を表示した後に終了するコード。
- * 実行系は、診断を表示できない異常終了を1で終える。その場合は起動した側が診断を表示するよう、1と区別する。
- */
-export const reportedExitCode = 79;
+export const reportedFailureExitCode = 79;
 
 const cancellationSignals = [
   'SIGINT',
@@ -68,14 +59,9 @@ const cancellationSignals = [
   'SIGHUP',
 ] as const satisfies readonly NodeJS.Signals[];
 
-/** 監視プロセスが、コマンドを取り消してからSIGKILLへ切り替えるまでの待ち（ミリ秒）。 */
-const killAfterMs = 1000;
+const sigkillAfterCancelMs = 1000;
 
-/**
- * 子の終了から、出力のpipeが閉じるのを待つ時間（ミリ秒）。
- * 出力のpipeは、別のプロセスグループの孫が開いたままにすることがある。実行部は孫のPIDを知らないため、孫を止めずに待つのをやめる。
- */
-export const graceMs = 1000;
+export const pipeCloseWaitMs = 1000;
 
 export function commandRunner(runtime: string, retryCommand: string) {
   return async (argv: string[], options: Partial<CommandOptions> = {}) => {
@@ -85,22 +71,21 @@ export function commandRunner(runtime: string, retryCommand: string) {
       env = process.env,
       stdout = 'inherit',
       allowFailure = false,
-      display = argv,
+      displayedArgv = argv,
     } = options;
     const log = stdout === 'inherit' ? console.log : console.error;
     const operation = stdout === 'capture' ? '収集' : '実行';
-    log(`${operation}: ${display.join(' ')}; 再実行: ${retryCommand}`);
-    const startupEnv = { ...env };
-    // 対象コマンドのpreloadは監視プロセスでは実行せず、IPC経由で元の環境を渡します。
-    delete startupEnv.BUN_OPTIONS;
-    delete startupEnv.NODE_OPTIONS;
+    log(`${operation}: ${displayedArgv.join(' ')}; 再実行: ${retryCommand}`);
+    const monitorEnvWithoutPreloads = { ...env };
+    delete monitorEnvWithoutPreloads.BUN_OPTIONS;
+    delete monitorEnvWithoutPreloads.NODE_OPTIONS;
     return superviseCommand(
       process.execPath,
       [...(process.versions.bun ? ['--no-env-file'] : []), runtime, 'execute-child'],
       {
         stdio: ['inherit', stdout === 'capture' ? 'pipe' : stdout, 'pipe', 'ipc'],
         cwd,
-        env: startupEnv,
+        env: monitorEnvWithoutPreloads,
       },
       {
         message: {
@@ -112,6 +97,13 @@ export function commandRunner(runtime: string, retryCommand: string) {
       },
     );
   };
+}
+
+function keepMonitoringAfterParentPipeCloses() {
+  process.exitCode = 1;
+  if (process.connected) {
+    process.disconnect?.();
+  }
 }
 
 export async function runMonitor() {
@@ -137,13 +129,7 @@ export async function runMonitor() {
   assert(typeof relayStdout === 'boolean');
   assert(Array.isArray(argv) && argv.length > 0 && argv.every((arg) => typeof arg === 'string'));
   const environment: NodeJS.ProcessEnv = stringRecord(env);
-  // 親の出力pipeが閉じても監視を維持し、取消と強制終了を完了させます。
-  process.stderr.on('error', () => {
-    process.exitCode = 1;
-    if (process.connected) {
-      process.disconnect?.();
-    }
-  });
+  process.stderr.on('error', keepMonitoringAfterParentPipeCloses);
   const [command, ...args] = argv;
   assert(command, '実行コマンドがありません');
   await superviseCommand(
@@ -177,8 +163,8 @@ function commandResult(
     ? cancellationSignals.some((signal) => signal === result.signal)
     : result.code !== 0;
   if (cancelledBy !== undefined || failed) {
-    if (childReports && result.code === reportedExitCode) {
-      throw new ReportedFailure('監視プロセスが診断を表示しました');
+    if (childReports && result.code === reportedFailureExitCode) {
+      throw new FailureAlreadyReported('監視プロセスが診断を表示しました');
     }
     const reason = cancelledBy ?? result.signal ?? result.code;
     assert.fail(`検査失敗または取消: ${reason}`);
@@ -259,6 +245,7 @@ function relay(output: Readable) {
 }
 
 const relayDrainLimitBytes = 1024 * 1024;
+const keptStderrChars = 4096;
 
 function drainRelay(output: Readable) {
   output.unpipe(process.stdout);
@@ -287,16 +274,14 @@ async function superviseCommand(
 ) {
   const monitorsParent = !('message' in command);
   assert(!monitorsParent || process.connected, '検査の開始前に親との接続が切れました');
-  // 失敗は状態を変えないため、取消の状態とは別に最初の原因だけを保持します。
-  let failure: Failure;
+  let firstFailure: Failure;
   const stop = (child: Child, signal: NodeJS.Signals) => {
     if (child.pid === undefined) {
       return;
     }
-    // 取消をコマンドへ渡し、Bunの別グループのworkerはBun自身が終了するまで待ちます。
     const sent = signal === 'SIGHUP' && monitorsParent ? 'SIGTERM' : signal;
     const signalFailure = signalProcessGroup(child.pid, sent);
-    failure ??= signalFailure;
+    firstFailure ??= signalFailure;
   };
   let active: Child | undefined;
   let cancelledBy: NodeJS.Signals | undefined;
@@ -316,7 +301,7 @@ async function superviseCommand(
     cancelledBy ??= signal;
     stop(child, signal);
     if (first && monitorsParent) {
-      killTimer = setTimeout(() => stop(child, 'SIGKILL'), killAfterMs);
+      killTimer = setTimeout(() => stop(child, 'SIGKILL'), sigkillAfterCancelMs);
       killTimer.unref();
     }
   };
@@ -324,7 +309,7 @@ async function superviseCommand(
   const collect = (chunk: string) => {
     stdoutBytes += Buffer.byteLength(chunk);
     if (stdoutBytes > 64 * 1024 * 1024) {
-      failure ??= { error: new Error('テスト収集の出力が64MiBを超えました') };
+      firstFailure ??= { error: new Error('テスト収集の出力が64MiBを超えました') };
       cancel('SIGTERM');
     } else {
       stdout += chunk;
@@ -332,11 +317,10 @@ async function superviseCommand(
   };
   const sent = (error: Error | null) => {
     if (error) {
-      failure ??= { error };
+      firstFailure ??= { error };
       cancel('SIGKILL');
     }
   };
-  // detachedな子だけが残らないよう、取消の受け口は起動前に登録します。
   for (const signal of cancellationSignals) {
     process.on(signal, cancel);
   }
@@ -358,7 +342,6 @@ async function superviseCommand(
         if (relayed !== null) {
           drainRelay(relayed);
         }
-        // pipeを閉じると、closeが子の終了コードとシグナルで届きます。
         pipeWait = setTimeout(() => {
           for (const [name, pipe] of [
             ['標準出力', child.stdout],
@@ -366,12 +349,12 @@ async function superviseCommand(
           ] as const) {
             if (pipe !== null && !pipe.readableEnded && !pipe.destroyed) {
               console.error(
-                `出力のpipe: 終了したプロセスの${name}のpipeを、別のプロセスが${graceMs}ミリ秒たっても開いたままのため、閉じるのを待たずに終えます`,
+                `出力のpipe: 終了したプロセスの${name}のpipeを、別のプロセスが${pipeCloseWaitMs}ミリ秒たっても開いたままのため、閉じるのを待たずに終えます`,
               );
             }
             pipe?.destroy();
           }
-        }, graceMs);
+        }, pipeCloseWaitMs);
       });
       assert(child.stderr);
       child.stderr.setEncoding('utf8');
@@ -379,8 +362,7 @@ async function superviseCommand(
         if (!process.stderr.destroyed) {
           process.stderr.write(chunk);
         }
-        // Bunの選択診断は先頭に出ます。テスト本体の大量ログは保持しません。
-        stderr += chunk.slice(0, Math.max(0, 4096 - stderr.length));
+        stderr += chunk.slice(0, Math.max(0, keptStderrChars - stderr.length));
       });
       if (relayed !== null) {
         relay(relayed);
@@ -404,7 +386,7 @@ async function superviseCommand(
     });
     const output = commandResult(
       result,
-      failure ?? reportFailure,
+      firstFailure ?? reportFailure,
       cancelledBy,
       { stdout, stderr },
       monitorsParent && command.allowFailure,

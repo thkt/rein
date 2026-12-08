@@ -215,14 +215,11 @@ function scanPaths(prefix, read, accept, mode = "leaves") {
   return paths;
 }
 function filesUnder(root, prefix, mode) {
-  return scanPaths(prefix, (dir) => {
-    const directory = mode === "mutation" ? dir.slice(0, -1) : dir;
-    return readdirSync(join3(root, directory), { withFileTypes: !0 });
-  }, (entry) => !excluded(entry.name, mode !== "collect" && entry.isDirectory()) && (entry.isDirectory() || (mode === "mutation" ? bunTestPattern.test(entry.name) : entry.isFile())));
+  return scanPaths(prefix, (dir) => readdirSync(join3(root, dir), { withFileTypes: !0 }), (entry) => !excluded(entry.name, mode !== "collect" && entry.isDirectory()) && (entry.isDirectory() || (mode === "mutation" ? bunTestPattern.test(entry.name) : entry.isFile())));
 }
-function mismatchDiagnostic(root, config, collected, globbed) {
-  const inCollected = new Set(collected), inGlobbed = new Set(globbed), missing = [], unmatched = [], unlisted = [];
-  for (const path of collected.filter((candidate) => !inGlobbed.has(candidate)))
+function mismatchDiagnostic(root, config, collected, scannedMatchingTestGlobs) {
+  const inCollected = new Set(collected), inScanned = new Set(scannedMatchingTestGlobs), missing = [], unmatched = [], unlisted = [];
+  for (const path of collected.filter((candidate) => !inScanned.has(candidate)))
     if (!tryRead(() => lstatSync(join3(root, path), { throwIfNoEntry: !1 })))
       missing.push(path);
     else if (matchesAny(path, config.testGlobs))
@@ -239,14 +236,14 @@ function mismatchDiagnostic(root, config, collected, globbed) {
   if (unmatched.length > 0)
     lines.push("\u76F4\u3057\u65B9: \u4E0A\u306E\u30D1\u30B9\u304C\u30C6\u30B9\u30C8\u306A\u3089\u3001.rein.json\u306EtestGlobs\u3078\u3001\u305D\u306E\u30D1\u30B9\u306B\u5F53\u305F\u308Bglob\u3092\u8DB3\u3057\u3066\u304F\u3060\u3055\u3044\u3002glob\u306B\u5F53\u305F\u308B\u30C6\u30B9\u30C8\u306F\u3001\u540C\u3058\u30D5\u30A1\u30A4\u30EB\u306Eassurance\u3078\u767B\u9332\u3057\u306A\u3051\u308C\u3070quality\u306B\u306A\u308A\u307E\u3059\u3002" + (config.collect === void 0 ? "\u30C6\u30B9\u30C8\u3067\u306A\u3051\u308C\u3070\u3001\u62E1\u5F35\u5B50\u306E\u524D\u304C.test\u30FB_test\u30FB.spec\u30FB_spec\u306B\u306A\u3089\u306A\u3044\u540D\u524D\u3078\u5909\u3048\u3066\u304F\u3060\u3055\u3044" : "\u30C6\u30B9\u30C8\u3067\u306A\u3051\u308C\u3070\u3001\u53CE\u96C6\u7528\u30B3\u30DE\u30F3\u30C9\u306E\u51FA\u529B\u304B\u3089\u5916\u3057\u3066\u304F\u3060\u3055\u3044"));
   describe("\u53CE\u96C6\u306B\u3042\u3063\u3066testGlobs\u306B\u5F53\u305F\u308B\u304C\u3001\u63A2\u7D22\u3067\u898B\u3064\u304B\u3089\u306A\u3044\uFF08\u30B7\u30F3\u30DC\u30EA\u30C3\u30AF\u30EA\u30F3\u30AF\u3001\u30C7\u30A3\u30EC\u30AF\u30C8\u30EA\u3001node_modules\u30FB.git\u306E\u4E0B\u3001\u8868\u8A18\u306E\u9055\u3044\u306A\u3069\uFF09", unlisted);
-  describe("testGlobs\u306B\u5F53\u305F\u3063\u3066\u53CE\u96C6\u306B\u306A\u3044", globbed.filter((path) => !inCollected.has(path)));
+  describe("testGlobs\u306B\u5F53\u305F\u3063\u3066\u53CE\u96C6\u306B\u306A\u3044", scannedMatchingTestGlobs.filter((path) => !inCollected.has(path)));
   return lines.join(`
 `);
 }
-var shownOutput = 200;
+var shownOutputChars = 200;
 function outputEnds(stdout) {
-  const head = `\u6A19\u6E96\u51FA\u529B\u306E\u5148\u982D: ${JSON.stringify(stdout.slice(0, shownOutput))}`;
-  return stdout.length > shownOutput ? `${head}\u3002\u6A19\u6E96\u51FA\u529B\u306E\u672B\u5C3E: ${JSON.stringify(stdout.slice(-shownOutput))}` : head;
+  const head = `\u6A19\u6E96\u51FA\u529B\u306E\u5148\u982D: ${JSON.stringify(stdout.slice(0, shownOutputChars))}`;
+  return stdout.length > shownOutputChars ? `${head}\u3002\u6A19\u6E96\u51FA\u529B\u306E\u672B\u5C3E: ${JSON.stringify(stdout.slice(-shownOutputChars))}` : head;
 }
 async function collectedTests(root, command, run) {
   const { stdout } = await run(command, { cwd: root, stdout: "capture" });
@@ -254,8 +251,8 @@ async function collectedTests(root, command, run) {
   try {
     collected = JSON.parse(stdout);
   } catch (error) {
-    const reason = errorMessage(error).replaceAll(/\p{Cc}+/gu, " ").slice(0, shownOutput);
-    assert3.fail(`\u53CE\u96C6\u7528\u30B3\u30DE\u30F3\u30C9\u306E\u6A19\u6E96\u51FA\u529B\u3092JSON\u3068\u3057\u3066\u8AAD\u3081\u307E\u305B\u3093\u3002\u6A19\u6E96\u51FA\u529B\u306B\u306FJSON\u306E\u6587\u5B57\u5217\u914D\u5217\u3060\u3051\u3092\u51FA\u3057\u3001\u8A3A\u65AD\u306F\u6A19\u6E96\u30A8\u30E9\u30FC\u3078\u51FA\u3057\u3066\u304F\u3060\u3055\u3044\u3002\u7406\u7531: ${reason}\u3002${outputEnds(stdout)}`);
+    const oneLineReason = errorMessage(error).replaceAll(/\p{Cc}+/gu, " ").slice(0, shownOutputChars);
+    assert3.fail(`\u53CE\u96C6\u7528\u30B3\u30DE\u30F3\u30C9\u306E\u6A19\u6E96\u51FA\u529B\u3092JSON\u3068\u3057\u3066\u8AAD\u3081\u307E\u305B\u3093\u3002\u6A19\u6E96\u51FA\u529B\u306B\u306FJSON\u306E\u6587\u5B57\u5217\u914D\u5217\u3060\u3051\u3092\u51FA\u3057\u3001\u8A3A\u65AD\u306F\u6A19\u6E96\u30A8\u30E9\u30FC\u3078\u51FA\u3057\u3066\u304F\u3060\u3055\u3044\u3002\u7406\u7531: ${oneLineReason}\u3002${outputEnds(stdout)}`);
   }
   if (!isStringArray(collected))
     assert3.fail(`\u53CE\u96C6\u7528\u30B3\u30DE\u30F3\u30C9\u306E\u6A19\u6E96\u51FA\u529B\u306FJSON\u3067\u3059\u304C\u3001\u7A7A\u3067\u306A\u3044\u6587\u5B57\u5217\u3060\u3051\u306E\u914D\u5217\u3067\u306F\u3042\u308A\u307E\u305B\u3093\u3002${outputEnds(stdout)}`);
@@ -272,7 +269,7 @@ async function classification(root, config, run) {
     assert3(found || !builtin, `testGlobs\u306E\u63A2\u7D22\u5834\u6240\u304C\u3042\u308A\u307E\u305B\u3093: ${prefix}`);
     return found;
   }).flatMap((prefix) => filesUnder(root, prefix, builtin ? "builtin" : "collect")), expected = files.filter((path) => matchesAny(path, config.testGlobs)).sort(), inExpected = new Set(expected), actual = builtin ? files.filter((file) => bunTestPattern.test(file)) : await collectedTests(root, collect, run);
-  if (actual.length !== expected.length || !actual.every((path) => inExpected.has(path)))
+  if (!(actual.length === expected.length && actual.every((path) => inExpected.has(path))))
     assert3.fail(mismatchDiagnostic(root, config, actual, expected));
   const assurance = new Set(config.assurance);
   assert3(assurance.size === config.assurance.length, "assurance\u6307\u5B9A\u304C\u91CD\u8907\u3057\u3066\u3044\u307E\u3059");
@@ -485,13 +482,13 @@ function sendToParent(message) {
   });
 }
 
-class ReportedFailure extends Error {
+class FailureAlreadyReported extends Error {
 }
-var reportedExitCode = 79, cancellationSignals = [
+var reportedFailureExitCode = 79, cancellationSignals = [
   "SIGINT",
   "SIGTERM",
   "SIGHUP"
-], killAfterMs = 1000, graceMs = 1000;
+], sigkillAfterCancelMs = 1000, pipeCloseWaitMs = 1000;
 function commandRunner(runtime, retryCommand) {
   return async (argv, options = {}) => {
     assert6(argv[0], "\u5B9F\u884C\u30B3\u30DE\u30F3\u30C9\u304C\u3042\u308A\u307E\u305B\u3093");
@@ -500,16 +497,16 @@ function commandRunner(runtime, retryCommand) {
       env = process.env,
       stdout = "inherit",
       allowFailure = !1,
-      display = argv
+      displayedArgv = argv
     } = options;
-    (stdout === "inherit" ? console.log : console.error)(`${stdout === "capture" ? "\u53CE\u96C6" : "\u5B9F\u884C"}: ${display.join(" ")}; \u518D\u5B9F\u884C: ${retryCommand}`);
-    const startupEnv = { ...env };
-    delete startupEnv.BUN_OPTIONS;
-    delete startupEnv.NODE_OPTIONS;
+    (stdout === "inherit" ? console.log : console.error)(`${stdout === "capture" ? "\u53CE\u96C6" : "\u5B9F\u884C"}: ${displayedArgv.join(" ")}; \u518D\u5B9F\u884C: ${retryCommand}`);
+    const monitorEnvWithoutPreloads = { ...env };
+    delete monitorEnvWithoutPreloads.BUN_OPTIONS;
+    delete monitorEnvWithoutPreloads.NODE_OPTIONS;
     return superviseCommand(process.execPath, [...process.versions.bun ? ["--no-env-file"] : [], runtime, "execute-child"], {
       stdio: ["inherit", stdout === "capture" ? "pipe" : stdout, "pipe", "ipc"],
       cwd,
-      env: startupEnv
+      env: monitorEnvWithoutPreloads
     }, {
       message: {
         argv,
@@ -527,8 +524,8 @@ function commandResult(result, failure, cancelledBy, output, allowFailure, child
     assert6.fail(`\u5B50\u30D7\u30ED\u30BB\u30B9\u306E\u7D42\u4E86\u3092\u78BA\u8A8D\u3067\u304D\u307E\u305B\u3093: ${String(failure.error)}`);
   const failed = allowFailure ? cancellationSignals.some((signal) => signal === result.signal) : result.code !== 0;
   if (cancelledBy !== void 0 || failed) {
-    if (childReports && result.code === reportedExitCode)
-      throw new ReportedFailure("\u76E3\u8996\u30D7\u30ED\u30BB\u30B9\u304C\u8A3A\u65AD\u3092\u8868\u793A\u3057\u307E\u3057\u305F");
+    if (childReports && result.code === reportedFailureExitCode)
+      throw new FailureAlreadyReported("\u76E3\u8996\u30D7\u30ED\u30BB\u30B9\u304C\u8A3A\u65AD\u3092\u8868\u793A\u3057\u307E\u3057\u305F");
     const reason = cancelledBy ?? result.signal ?? result.code;
     assert6.fail(`\u691C\u67FB\u5931\u6557\u307E\u305F\u306F\u53D6\u6D88: ${reason}`);
   }
@@ -582,7 +579,7 @@ function relay(output) {
   process.stdout.on("error", () => output.destroy());
   output.pipe(process.stdout, { end: !1 });
 }
-var relayDrainLimitBytes = 1048576;
+var relayDrainLimitBytes = 1048576, keptStderrChars = 4096;
 function drainRelay(output) {
   output.unpipe(process.stdout);
   let drainedBytes = 0;
@@ -601,12 +598,12 @@ function drainRelay(output) {
 async function superviseCommand(executable, args, options, command) {
   const monitorsParent = !("message" in command);
   assert6(!monitorsParent || process.connected, "\u691C\u67FB\u306E\u958B\u59CB\u524D\u306B\u89AA\u3068\u306E\u63A5\u7D9A\u304C\u5207\u308C\u307E\u3057\u305F");
-  let failure;
+  let firstFailure;
   const stop = (child, signal) => {
     if (child.pid === void 0)
       return;
     const sent = signal === "SIGHUP" && monitorsParent ? "SIGTERM" : signal, signalFailure = signalProcessGroup(child.pid, sent);
-    failure ??= signalFailure;
+    firstFailure ??= signalFailure;
   };
   let active, cancelledBy, killTimer, pipeWait, stdout = "", stdoutBytes = 0, stderr = "", reported, reportFailure;
   const cancel = (signal) => {
@@ -617,19 +614,19 @@ async function superviseCommand(executable, args, options, command) {
     cancelledBy ??= signal;
     stop(child, signal);
     if (first && monitorsParent) {
-      killTimer = setTimeout(() => stop(child, "SIGKILL"), killAfterMs);
+      killTimer = setTimeout(() => stop(child, "SIGKILL"), sigkillAfterCancelMs);
       killTimer.unref();
     }
   }, terminate = () => cancel("SIGTERM"), collect = (chunk) => {
     stdoutBytes += Buffer.byteLength(chunk);
     if (stdoutBytes > 67108864) {
-      failure ??= { error: Error("\u30C6\u30B9\u30C8\u53CE\u96C6\u306E\u51FA\u529B\u304C64MiB\u3092\u8D85\u3048\u307E\u3057\u305F") };
+      firstFailure ??= { error: Error("\u30C6\u30B9\u30C8\u53CE\u96C6\u306E\u51FA\u529B\u304C64MiB\u3092\u8D85\u3048\u307E\u3057\u305F") };
       cancel("SIGTERM");
     } else
       stdout += chunk;
   }, sent = (error) => {
     if (error) {
-      failure ??= { error };
+      firstFailure ??= { error };
       cancel("SIGKILL");
     }
   };
@@ -656,17 +653,17 @@ async function superviseCommand(executable, args, options, command) {
             ["\u6A19\u6E96\u30A8\u30E9\u30FC", child.stderr]
           ]) {
             if (pipe !== null && !pipe.readableEnded && !pipe.destroyed)
-              console.error(`\u51FA\u529B\u306Epipe: \u7D42\u4E86\u3057\u305F\u30D7\u30ED\u30BB\u30B9\u306E${name}\u306Epipe\u3092\u3001\u5225\u306E\u30D7\u30ED\u30BB\u30B9\u304C${graceMs}\u30DF\u30EA\u79D2\u305F\u3063\u3066\u3082\u958B\u3044\u305F\u307E\u307E\u306E\u305F\u3081\u3001\u9589\u3058\u308B\u306E\u3092\u5F85\u305F\u305A\u306B\u7D42\u3048\u307E\u3059`);
+              console.error(`\u51FA\u529B\u306Epipe: \u7D42\u4E86\u3057\u305F\u30D7\u30ED\u30BB\u30B9\u306E${name}\u306Epipe\u3092\u3001\u5225\u306E\u30D7\u30ED\u30BB\u30B9\u304C${pipeCloseWaitMs}\u30DF\u30EA\u79D2\u305F\u3063\u3066\u3082\u958B\u3044\u305F\u307E\u307E\u306E\u305F\u3081\u3001\u9589\u3058\u308B\u306E\u3092\u5F85\u305F\u305A\u306B\u7D42\u3048\u307E\u3059`);
             pipe?.destroy();
           }
-        }, graceMs);
+        }, pipeCloseWaitMs);
       });
       assert6(child.stderr);
       child.stderr.setEncoding("utf8");
       child.stderr.on("data", (chunk) => {
         if (!process.stderr.destroyed)
           process.stderr.write(chunk);
-        stderr += chunk.slice(0, Math.max(0, 4096 - stderr.length));
+        stderr += chunk.slice(0, Math.max(0, keptStderrChars - stderr.length));
       });
       if (relayed !== null)
         relay(relayed);
@@ -685,7 +682,7 @@ async function superviseCommand(executable, args, options, command) {
       active = child;
       if (!monitorsParent)
         child.send(command.message, sent);
-    }), output = commandResult(result, failure ?? reportFailure, cancelledBy, { stdout, stderr }, monitorsParent && command.allowFailure, !monitorsParent, reported);
+    }), output = commandResult(result, firstFailure ?? reportFailure, cancelledBy, { stdout, stderr }, monitorsParent && command.allowFailure, !monitorsParent, reported);
     if (monitorsParent && process.connected)
       await sendToParent({ code: output.code, signal: output.signal });
     return output;
@@ -868,7 +865,7 @@ function needsMutator(config, inspected) {
   assert8(different === void 0, `\u65E2\u5B58\u306E\u30D0\u30FC\u30B8\u30E7\u30F3\u3092\u7F6E\u63DB\u3057\u307E\u305B\u3093: ${mutator}=${different}\u3002${"0.5.7"}\u306B\u305D\u308D\u3048\u308B\u304B\u3001.rein.json\u306Emutation\u3092false\u306B\u3057\u3066\u304F\u3060\u3055\u3044`);
   return declared.every((version) => version === void 0);
 }
-var legacyAffected = "test:affected", affectedScript = `${runtimePath} affected`;
+var affectedScriptNameUntil021 = "test:affected", affectedScript = `${runtimePath} affected`;
 function reconcileCommands(config, scripts, feedback) {
   const runtime = config.runner === "bun" ? "bun" : "node", prefix = config.bunArgs.includes("--no-env-file") ? runtime + " --no-env-file" : runtime, commands = {};
   function propose(name, command) {
@@ -885,7 +882,7 @@ function reconcileCommands(config, scripts, feedback) {
     const command = `${prefix} ${runtimePath} ${operation}`;
     propose(name, [scripts[name], legacy].find((value) => value?.includes(command)) ?? command);
   }
-  connect("check:affected", "affected", scripts[legacyAffected]);
+  connect("check:affected", "affected", scripts[affectedScriptNameUntil021]);
   connect("check:classification", "classification");
   if (config.mutation)
     connect("mutation", "mutation");
@@ -917,21 +914,21 @@ function planGeneratedFiles(root, config, manager, mode) {
 }
 var renameDiff = (name, from, to) => console.log(`\u6539\u540D\u524D\u306Escript\u306F\u5909\u66F4\u3057\u307E\u305B\u3093\u3002\u5DEE\u5206: ${name}: ${from} \u2192 ${to}`);
 function reportRenameDiffs(scripts) {
-  const legacy = scripts[legacyAffected];
+  const legacy = scripts[affectedScriptNameUntil021];
   if (legacy !== void 0) {
     if (!legacy.includes(affectedScript))
       return;
-    renameDiff(legacyAffected, legacy, "(\u524A\u9664\u3002check:affected\u3078\u6539\u540D)");
+    renameDiff(affectedScriptNameUntil021, legacy, "(\u524A\u9664\u3002check:affected\u3078\u6539\u540D)");
     for (const hook of ["pre", "post"]) {
-      const value = scripts[`${hook}${legacyAffected}`];
+      const value = scripts[`${hook}${affectedScriptNameUntil021}`];
       if (value !== void 0)
-        renameDiff(`${hook}${legacyAffected}`, value, `(${hook}check:affected\u3078\u6539\u540D)`);
+        renameDiff(`${hook}${affectedScriptNameUntil021}`, value, `(${hook}check:affected\u3078\u6539\u540D)`);
     }
   }
-  const call = /(?<![\w:-])test:affected(?![\w:-])/g;
+  const callOfExactLegacyName = /(?<![\w:-])test:affected(?![\w:-])/g;
   for (const [name, value] of Object.entries(scripts)) {
-    const renamed = value.replace(call, "check:affected");
-    if (name !== legacyAffected && name !== "check:affected" && renamed !== value)
+    const renamed = value.replace(callOfExactLegacyName, "check:affected");
+    if (name !== affectedScriptNameUntil021 && name !== "check:affected" && renamed !== value)
       renameDiff(name, value, renamed);
   }
 }
@@ -1030,8 +1027,10 @@ function parseOptions(args) {
     values.set(key, supplied);
     if (key === "--update")
       supplied.push("true");
-    else
-      supplied.push(args[i + 1]?.startsWith("-") ? "" : args[++i] ?? "");
+    else {
+      const nextIsAnotherOption = args[i + 1]?.startsWith("-");
+      supplied.push(nextIsAnotherOption ? "" : args[++i] ?? "");
+    }
   }
   return values;
 }
@@ -1078,7 +1077,7 @@ try {
   assert8(versionAtLeast(process.versions.bun, "1.4.5"), `Bun ${"1.4.5"}\u4EE5\u4E0A\u3067\u8D77\u52D5\u3057\u3066\u304F\u3060\u3055\u3044\uFF08\u73FE\u5728: ${process.versions.bun ? `Bun ${process.versions.bun}` : `Node.js ${process.version}`}\uFF09`);
   await setup(process.argv.slice(2));
 } catch (error) {
-  if (!(error instanceof ReportedFailure))
+  if (!(error instanceof FailureAlreadyReported))
     console.error(`setup-rein\u672A\u5B8C\u4E86: ${errorMessage(error)}`);
   process.exitCode = 1;
 }

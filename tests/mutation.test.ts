@@ -31,6 +31,7 @@ import {
 } from './support/mutator.ts';
 import { expectFailure, expectSuccess } from './support/command-exit.ts';
 import { useGeneratedSkill } from './support/rein-skill.ts';
+import { mutationTestFiles } from '../src/classification.ts';
 
 useGeneratedSkill();
 
@@ -840,5 +841,12 @@ test('--check-changesは、.github/の下に足した新しいファイルを外
     expect(result.stderr).toContain(
       `${outsideMessage}.github/workflows/x.yml（.github/の下の変更）`,
     );
+  });
+});
+
+test('mutationがBunの実行から外すテストの候補は、テストの名前を持つシンボリックリンクを含み、テストの名前でないファイルを含まない', async () => {
+  await fixture({ 'test/real.test.ts': '', 'src/plain.ts': '' }, async (f) => {
+    await symlink(join(f.repo, 'test/real.test.ts'), join(f.repo, 'test/linked.test.ts'));
+    expect(mutationTestFiles(f.repo)).toEqual(['test/linked.test.ts', 'test/real.test.ts']);
   });
 });
