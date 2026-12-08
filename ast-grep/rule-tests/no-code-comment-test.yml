@@ -5,12 +5,6 @@ valid:
       return a + b;
     }
   - |
-    // why-not: 例外を投げると呼び出し元の後始末が走らない
-    export const fallback = 0;
-  - |
-    // source: https://example.com/spec
-    export const limit = 64;
-  - |
     // oxlint-disable-next-line no-console
     console.log('x');
   - |
@@ -42,3 +36,9 @@ invalid:
   - |
     /* 合計を返す。 */
     export const sum = (a: number, b: number): number => a + b;
+  - |
+    // why-not: 例外を投げると呼び出し元の後始末が走らない
+    export const fallback = 0;
+  - |
+    // source: https://example.com/spec
+    export const limit = 64;
