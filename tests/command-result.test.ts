@@ -10,16 +10,15 @@ import {
   signalProcessGroup,
 } from '../src/command.ts';
 import { runWithPipedStdout, runnerHeader } from './support/command-runner.ts';
-import { cleanRecorderEnv } from './support/runner-affected.ts';
+import { envWithoutOuterRecorder } from './support/runner-affected.ts';
 
-// 監視プロセスは、正本のruntimeをBunで直接起動する。
 const run = commandRunner(resolve(import.meta.dir, '../src/runtime.ts'), 'command-result.test.ts');
 
 test('コマンドが0以外の終了コードで終わると、その終了コードを示して失敗する', async () => {
   const written = spyOn(process.stderr, 'write');
   try {
     const failed = await run([process.execPath, '-e', 'process.exitCode = 3'], {
-      env: cleanRecorderEnv(process.env),
+      env: envWithoutOuterRecorder(process.env),
       stdout: 'ignore',
     }).catch((error: unknown) => error);
     expect(failed).toBeInstanceOf(FailureAlreadyReported);
@@ -36,7 +35,7 @@ async function runKilledBy(signal: NodeJS.Signals, allowFailure: boolean) {
   try {
     let result: unknown;
     const failed = await run([process.execPath, '-e', `process.kill(process.pid, '${signal}')`], {
-      env: cleanRecorderEnv(process.env),
+      env: envWithoutOuterRecorder(process.env),
       stdout: 'ignore',
       allowFailure,
     }).then(
@@ -73,7 +72,7 @@ test('失敗を許す実行でコマンドが取消のシグナルでないシ�
 
 test('失敗を許す実行では、コマンドの終了コードとシグナルを返す', async () => {
   const exited = await run([process.execPath, '-e', 'process.exitCode = 3'], {
-    env: cleanRecorderEnv(process.env),
+    env: envWithoutOuterRecorder(process.env),
     stdout: 'ignore',
     allowFailure: true,
   });
@@ -91,7 +90,7 @@ test('収集した出力が64MiBを超えたら、コマンドの終了を待た
       '-e',
       "process.stdout.write('x'.repeat(65 * 1024 * 1024), () => setTimeout(() => {}, 30000))",
     ],
-    { env: cleanRecorderEnv(process.env), stdout: 'capture' },
+    { env: envWithoutOuterRecorder(process.env), stdout: 'capture' },
   ).catch((error: unknown) => error);
   expect(String(failed)).toContain('テスト収集の出力が64MiBを超えました');
   expect(Date.now() - startedAt).toBeLessThan(20000);
@@ -101,7 +100,7 @@ test('既定の標準出力の行き先が端末でないとき、コマンド�
   const outputBytes = 70 * 1024 * 1024;
   const output = await runWithPipedStdout(
     [process.execPath, '-e', `process.stdout.write('x'.repeat(${outputBytes}))`],
-    cleanRecorderEnv(process.env),
+    envWithoutOuterRecorder(process.env),
   );
   expect(output.stderr).not.toContain('テスト収集の出力が64MiBを超えました');
   expect(output.code).toBe(0);
@@ -144,7 +143,7 @@ writer.stderr.on('data', (marks) => {
 test('既定の標準出力の行き先が端末でなく、読む側が詰まったままコマンドが終わり、出力のpipeを待つ猶予を過ぎて読み始めても、コマンドが終わるまでに書いた標準出力をすべて渡し、pipeの診断を出さない', async () => {
   const output = await runWithPipedStdout(
     [process.execPath, '-e', exitWhenStdoutBlocked],
-    cleanRecorderEnv(process.env),
+    envWithoutOuterRecorder(process.env),
     { readStdoutAfterMs: 3 * pipeCloseWaitMs },
   );
   const writtenBytes = Number(/written: (\d+)\n/.exec(output.stderr)?.[1]);

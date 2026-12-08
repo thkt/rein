@@ -7,21 +7,21 @@ const root = import.meta.dir + '/..';
 const defaults = readConfig(root);
 const paths = ['a', 'b'];
 const quality: [string, string] = ['first.test.ts', 'second.test.ts'];
-const subsets = [[], ['a'], ['b'], ['a', 'b']];
-const records = [undefined, ...subsets];
+const everySubsetOfPaths = [[], ['a'], ['b'], ['a', 'b']];
+const missingRecordOrEverySubset = [undefined, ...everySubsetOfPaths];
 
 test('記録と明示対応の和集合、記録のない候補、全件へ広げる理由が一致する', async () => {
-  // 各テストについて記録は欠落または4部分集合、明示対応は4部分集合。2テストで400通り。
-  const cases = records.flatMap((first) =>
-    records.flatMap((second) =>
-      subsets.flatMap((left) =>
-        subsets.map((right) => [
+  const cases = missingRecordOrEverySubset.flatMap((first) =>
+    missingRecordOrEverySubset.flatMap((second) =>
+      everySubsetOfPaths.flatMap((left) =>
+        everySubsetOfPaths.map((right) => [
           { test: quality[0], recorded: first, mapped: left },
           { test: quality[1], recorded: second, mapped: right },
         ]),
       ),
     ),
   );
+  expect(cases).toHaveLength(400);
   await Promise.all(
     cases.map(async (rows) => {
       const config = {

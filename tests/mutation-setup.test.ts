@@ -10,7 +10,7 @@ import {
   applyFeedback,
   cliConfig,
   cliFiles,
-  fakeManager,
+  fakePackageManager,
   runSetup as run,
   setup,
   snapshot,
@@ -64,7 +64,7 @@ async function placedPreload(f: Fixture) {
 }
 
 async function applyWithFakeNpm(f: Fixture) {
-  const { log, env } = await fakeManager(f, 'npm');
+  const { log, env } = await fakePackageManager(f, 'npm');
   const result = applyFeedback(f, 'npm run check:affected', (target, args) =>
     run(target, args, env),
   );
@@ -231,7 +231,7 @@ test('pnpmのworkspaceのrootでは、applyはworkspaceのrootへの追加を指
       'pnpm-workspace.yaml': 'packages: []\n',
     },
     async (f) => {
-      const { log, env } = await fakeManager(f, 'pnpm');
+      const { log, env } = await fakePackageManager(f, 'pnpm');
       const result = applyFeedback(f, 'pnpm run check:affected', (target, args) =>
         run(target, args, env),
       );
@@ -249,7 +249,7 @@ test('pnpmのworkspaceのrootでは、applyはworkspaceのrootへの追加を指
 
 test('mutationを接続していない導入済みのrepoで、applyを同じ引数で再実行すると、@mizchi/mutatorを入れてmutationを接続する', async () => {
   await fixture(npmRepo({ ...cliConfig, mutation: false }), async (f) => {
-    const { log, env } = await fakeManager(f, 'npm');
+    const { log, env } = await fakePackageManager(f, 'npm');
     const apply = () =>
       applyFeedback(f, 'npm run check:affected', (target, args) => run(target, args, env));
     expectSuccess(apply());

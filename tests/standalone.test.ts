@@ -15,7 +15,7 @@ import {
   useGeneratedSkill,
 } from './support/rein-skill.ts';
 import { applyFeedback, files, fixture, run } from './support/rein-batch.ts';
-import { cleanRecorderEnv, commitFixture, git } from './support/runner-affected.ts';
+import { envWithoutOuterRecorder, commitFixture, git } from './support/runner-affected.ts';
 import type { Fixture } from './support/runner-affected.ts';
 import { expectSuccess } from './support/command-exit.ts';
 
@@ -166,7 +166,7 @@ async function mutationUsageForms() {
   const usage = spawnSync(process.execPath, [join(setup, '../runtime.mjs'), 'mutation'], {
     cwd: tmpdir(),
     encoding: 'utf8',
-    env: cleanRecorderEnv(),
+    env: envWithoutOuterRecorder(),
   });
   expect(usage.status).toBe(1);
   const forms = [...usage.stderr.matchAll(/「(mutation [^」]+)」/g)].map((match) =>
@@ -615,16 +615,25 @@ test('compare-testsは、比較のコマンドがシグナルで終わってJUni
   });
 });
 
-// build.tsは、自身を置いたcheckoutを正本と生成先にする。このrepoを書き換えないよう、作業ツリーの写しで起動する。
-async function buildCheckout(body: (root: string) => Promise<void>) {
+async function withWorkingTreeCopyThatBuildMayRewrite(body: (root: string) => Promise<void>) {
   const root = await realpath(await mkdtemp(join(tmpdir(), 'rein-build-')));
   try {
-    // 無視されていないファイルをすべて写す。作業ツリーで消した追跡済みのファイルは除く。
-    // gitは、未追跡の入れ子のrepoを/で終わるディレクトリとして返す。build.tsは読まないので除く。
-    const paths = git(repoRoot, 'ls-files', '-z', '--cached', '--others', '--exclude-standard')
+    const unignoredFilesStillInWorkingTree = git(
+      repoRoot,
+      'ls-files',
+      '-z',
+      '--cached',
+      '--others',
+      '--exclude-standard',
+    )
       .split('\0')
-      .filter((path) => path !== '' && !path.endsWith('/') && existsSync(join(repoRoot, path)));
-    await Promise.all(paths.map((path) => cp(join(repoRoot, path), join(root, path))));
+      .filter((path) => {
+        const stillInWorkingTree = existsSync(join(repoRoot, path));
+        return path !== '' && !path.endsWith('/') && stillInWorkingTree;
+      });
+    await Promise.all(
+      unignoredFilesStillInWorkingTree.map((path) => cp(join(repoRoot, path), join(root, path))),
+    );
     git(root, 'init', '-b', 'main');
     commitFixture(root, 'copy');
     await body(root);
@@ -637,7 +646,7 @@ function build(root: string, ...args: string[]) {
   const result = spawnSync(process.execPath, [join(root, 'scripts/build.ts'), ...args], {
     cwd: root,
     encoding: 'utf8',
-    env: cleanRecorderEnv(),
+    env: envWithoutOuterRecorder(),
   });
   return { code: result.status, stderr: result.stderr };
 }
@@ -650,8 +659,7 @@ function buildGenerated(root: string) {
 const skillPath = 'plugins/setup-rein/skills/setup-rein';
 
 test('並行ビルドの成功・失敗は呼出し元の作業ディレクトリと相対パスの解決を変えない', async () => {
-  await buildCheckout(async (root) => {
-    // chdirと構文エラーの注入は一時checkoutの子プロセス内だけで行う。
+  await withWorkingTreeCopyThatBuildMayRewrite(async (root) => {
     const probe = `
       import assert from 'node:assert/strict';
       import { readFileSync, writeFileSync, mkdirSync, realpathSync } from 'node:fs';
@@ -697,7 +705,7 @@ test('並行ビルドの成功・失敗は呼出し元の作業ディレクト�
     `;
     const result = spawnSync(process.execPath, ['--no-env-file', '-e', probe], {
       cwd: root,
-      env: cleanRecorderEnv(),
+      env: envWithoutOuterRecorder(),
       encoding: 'utf8',
     });
     expect(result.status, result.stderr).toBe(0);
@@ -705,7 +713,7 @@ test('並行ビルドの成功・失敗は呼出し元の作業ディレクト�
 });
 
 test('ビルドの未対応引数は生成前に診断だけを出して終了1になる', async () => {
-  await buildCheckout(async (root) => {
+  await withWorkingTreeCopyThatBuildMayRewrite(async (root) => {
     const stale = join(root, skillPath, 'scripts/runtime.mjs');
     await writeFile(stale, 'stale');
     for (const args of [
@@ -725,7 +733,7 @@ test('ビルドの未対応引数は生成前に診断だけを出して終了1�
 });
 
 test('生成物が正本と食い違うと、checkは書き換えずに食い違いと余分なファイルを示して失敗する', async () => {
-  await buildCheckout(async (root) => {
+  await withWorkingTreeCopyThatBuildMayRewrite(async (root) => {
     buildGenerated(root);
     expect(build(root, '--check')).toEqual({ code: 0, stderr: '' });
 
@@ -763,7 +771,7 @@ test('生成物が正本と食い違うと、checkは書き換えずに食い違
 });
 
 test('導入版が生成物と食い違うと、checkは導入版を書かずに、食い違うパスと再生成のコマンドを示して失敗する', async () => {
-  await buildCheckout(async (root) => {
+  await withWorkingTreeCopyThatBuildMayRewrite(async (root) => {
     buildGenerated(root);
     await writeFile(join(root, 'scripts/rein/runtime.mjs'), '// 手で編集した\n');
     await rm(join(root, 'scripts/rein/record-modules.ts'));
@@ -781,7 +789,7 @@ test('導入版が生成物と食い違うと、checkは導入版を書かずに
 });
 
 test('生成物に無い導入版のファイルを、checkなしの再生成は消さずに残す', async () => {
-  await buildCheckout(async (root) => {
+  await withWorkingTreeCopyThatBuildMayRewrite(async (root) => {
     buildGenerated(root);
     const extra = join(root, 'scripts/rein/extra.mjs');
     await writeFile(extra, '// 生成物に無い\n');
@@ -793,7 +801,7 @@ test('生成物に無い導入版のファイルを、checkなしの再生成は
 });
 
 test('checkなしの再生成は、食い違う導入版と消えた導入版を生成物から書き、続くcheckは成功する', async () => {
-  await buildCheckout(async (root) => {
+  await withWorkingTreeCopyThatBuildMayRewrite(async (root) => {
     buildGenerated(root);
     const runtime = join(root, 'scripts/rein/runtime.mjs');
     const recordModules = join(root, 'scripts/rein/record-modules.ts');
@@ -814,7 +822,7 @@ test('checkなしの再生成は、食い違う導入版と消えた導入版を
 });
 
 test('導入版に未commitの変更があっても、checkなしの再生成は止まらずに生成物の中身で書く', async () => {
-  await buildCheckout(async (root) => {
+  await withWorkingTreeCopyThatBuildMayRewrite(async (root) => {
     buildGenerated(root);
     const runtime = join(root, 'scripts/rein/runtime.mjs');
     const expectedRuntime = await readFile(runtime, 'utf8');

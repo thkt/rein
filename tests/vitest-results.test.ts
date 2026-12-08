@@ -9,7 +9,6 @@ import { useGeneratedSkill } from './support/rein-skill.ts';
 
 useGeneratedSkill();
 
-// DROP_Bを設定すると、Vitestの設定がtest/b.test.tsを除外する。収集のコマンドはbを一覧に含めたままである。
 const vitestFiles = {
   ...files,
   '.gitignore': 'node_modules\n',
@@ -40,7 +39,10 @@ for (const { title, changedPath, dependencies, selected } of [
   test(title, async () => {
     const vitestConfig = createVitestConfig({ ...config, dependencies });
     await installedFixtureWithModules(
-      { ...vitestFiles, '.rein.json': JSON.stringify(vitestConfig) },
+      {
+        ...vitestFiles,
+        '.rein.json': JSON.stringify(vitestConfig),
+      },
       async (f) => {
         await writeFile(join(f.repo, changedPath), 'export const value = 2;\n');
         const control = expectSuccess(run(f, ['run', 'check:affected'], {}, 60000));
@@ -100,7 +102,6 @@ for (const { kind, unexecuted, allowSkipped, code, diagnostic } of [
   });
 }
 
-// 成功したテストが1件もなければ、skipを許可していても成功にしない。
 for (const { kind, unexecuted } of [
   { kind: 'skip', unexecuted: skipped },
   { kind: 'todo', unexecuted: todo },

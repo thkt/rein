@@ -4,7 +4,7 @@ import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync } from 'node
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { readConfig } from '../src/config.ts';
-import { cleanRecorderEnv, fixture } from './support/runner-affected.ts';
+import { envWithoutOuterRecorder, fixture } from './support/runner-affected.ts';
 
 const repoRoot = resolve(import.meta.dir, '..');
 const config = readConfig(repoRoot);
@@ -29,7 +29,7 @@ function runInOwnTmpdir(args: string[]) {
     const result = spawnSync(process.execPath, ['test', ...config.testArgs, ...args], {
       cwd: repoRoot,
       encoding: 'utf8',
-      env: cleanRecorderEnv({ ...process.env, TMPDIR: directory }),
+      env: envWithoutOuterRecorder({ ...process.env, TMPDIR: directory }),
       timeout: 30_000,
     });
     expect(result.error, `${result.stdout}${result.stderr}`).toBeUndefined();

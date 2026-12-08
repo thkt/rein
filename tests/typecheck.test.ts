@@ -1,8 +1,8 @@
 import { expectOutputToContain } from './support/command-output.ts';
 import {
   applyFeedback,
-  observations,
-  traceFile,
+  tracedExecutionsInWrittenOrder,
+  feedbackTraceFile,
   config as batchConfig,
   files as batchFiles,
   run as runFeedback,
@@ -23,7 +23,7 @@ function run(f: Fixture, args: string[]) {
     args,
     {
       PATH: `${dirname(process.execPath)}:${process.env.PATH ?? ''}`,
-      FEEDBACK_TRACE: traceFile(f),
+      FEEDBACK_TRACE: feedbackTraceFile(f),
     },
     30000,
   );
@@ -136,17 +136,17 @@ for (const {
           "test('cleanup', () => { const trace = process.env.FEEDBACK_TRACE!; appendFileSync(trace, 'assurance\\n'); const resource = trace + '.resource'; writeFileSync(resource, 'temporary'); unlinkSync(resource); expect(existsSync(resource)).toBe(false); });\n",
       },
       async (f) => {
-        const trace = traceFile(f);
+        const trace = feedbackTraceFile(f);
         await writeFile(trace, '');
         expectSuccess(run(f, ['run', 'check']));
-        // 全体checkは前段を順に実行する。その後のテストファイルの順はBunが決めるので、並べ替えて比べる。
-        const originalChecks = await observations(f);
-        expect(originalChecks.slice(0, prefix.length)).toEqual(prefix);
-        expect(originalChecks.slice(prefix.length).toSorted()).toEqual([
-          'assurance',
-          'build',
-          'quality',
-        ]);
+        const originalChecks = await tracedExecutionsInWrittenOrder(f);
+        expect(originalChecks.slice(0, prefix.length), '全体checkは前段を順に実行する').toEqual(
+          prefix,
+        );
+        expect(
+          originalChecks.slice(prefix.length).toSorted(),
+          'テストファイルの順はBunが決めるので、並べ替えて比べる',
+        ).toEqual(['assurance', 'build', 'quality']);
 
         expectSuccess(applyFeedback(f, feedback, run));
         const packageAfter: unknown = JSON.parse(
@@ -156,13 +156,15 @@ for (const {
         expect(await readFile(join(f.repo, '.rein.json'), 'utf8')).toBe(JSON.stringify(config));
         await writeFile(trace, '');
         const classified = expectSuccess(run(f, ['run', 'check:classification', '--json']));
-        expect(await observations(f)).toEqual([]);
+        expect(await tracedExecutionsInWrittenOrder(f)).toEqual([]);
         expectOutputToContain(classified, 'test/quality.test.ts', 'test/assurance.test.ts');
         commitFixture(f.repo, 'configured typecheck');
 
-        const invalidSource = source.replace('Value = number', 'Value = string');
-        await writeFile(join(f.repo, 'src/value.ts'), invalidSource);
-        // 変更ファイルだけでは正常でも、既存tsconfig内の変更外利用先では型が合わない。
+        const validAloneButBreaksUnchangedUserInTsconfig = source.replace(
+          'Value = number',
+          'Value = string',
+        );
+        await writeFile(join(f.repo, 'src/value.ts'), validAloneButBreaksUnchangedUserInTsconfig);
         expectSuccess(run(f, ['check', '--no-script', 'src/value.ts']));
 
         const feedbackWith = async (input: string) => {
@@ -175,30 +177,30 @@ for (const {
         };
 
         expectSuccess(await feedbackWith(source + '// normal\n'));
-        expect(await observations(f)).toEqual(successTrace);
+        expect(await tracedExecutionsInWrittenOrder(f)).toEqual(successTrace);
 
-        const invalid = await feedbackWith(invalidSource);
+        const invalid = await feedbackWith(validAloneButBreaksUnchangedUserInTsconfig);
         expect(invalid.code, invalid.output).toBe(1);
         expectOutputToContain(invalid, 'type-tests/contract.ts', 'TS2322');
-        expect(await observations(f)).toEqual(failureTrace);
+        expect(await tracedExecutionsInWrittenOrder(f)).toEqual(failureTrace);
 
         expectSuccess(await feedbackWith(source + '// repaired\n'));
-        expect(await observations(f)).toEqual(successTrace);
+        expect(await tracedExecutionsInWrittenOrder(f)).toEqual(successTrace);
 
         await writeFile(join(f.repo, 'prepare-input.json'), '{"compatible":false}\n');
         await writeFile(trace, '');
         const legacyFailed = run(f, ['run', 'check:feedback']);
         expect(legacyFailed.code, legacyFailed.output).toBe(legacyExit);
         expect(legacyFailed.output).toContain('LEGACY_PREPARE_DIAGNOSTIC');
-        expect(await observations(f)).toEqual(prefix);
+        expect(await tracedExecutionsInWrittenOrder(f)).toEqual(prefix);
         await writeFile(join(f.repo, 'prepare-input.json'), '{"compatible":true}\n');
         await writeFile(trace, '');
         expectSuccess(run(f, ['run', 'check:feedback']));
-        expect(await observations(f)).toEqual(successTrace);
+        expect(await tracedExecutionsInWrittenOrder(f)).toEqual(successTrace);
 
         await writeFile(trace, '');
         expectSuccess(run(f, ['run', 'check']));
-        const finalChecks = await observations(f);
+        const finalChecks = await tracedExecutionsInWrittenOrder(f);
         expect(finalChecks.slice(0, prefix.length)).toEqual(prefix);
         expect(finalChecks.slice(prefix.length).toSorted()).toEqual([
           'assurance',

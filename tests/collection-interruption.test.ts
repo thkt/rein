@@ -9,9 +9,9 @@ import { baseEnv, config, files, header, installedFixture, run } from './support
 import type { Fixture } from './support/rein-batch.ts';
 import {
   applyCommand,
-  bunRuntime,
+  affectedRuntimeArgvUnderBun,
   cancelWithoutLeftovers,
-  nodeRuntime,
+  affectedRuntimeArgvUnderNode,
 } from './support/rein-cancellation.ts';
 import { useGeneratedSkill } from './support/rein-skill.ts';
 
@@ -23,6 +23,8 @@ const vitestFiles = {
   'test/b.test.ts': `${vitestHeader}test('b', () => expect(1).toBe(1));\n`,
 };
 
+const timeoutWithoutRealVitestRunsMs = 20000;
+
 function generated(
   f: Fixture,
   executable: string,
@@ -32,7 +34,6 @@ function generated(
   const result = spawnSync(executable, ['scripts/rein/runtime.mjs', mode, ...args], {
     cwd: f.repo,
     encoding: 'utf8',
-    // 完走する対照・復旧の検査。取消後のpipeとPIDには別の制限がある。
     timeout: 30000,
     env: baseEnv(f),
   });
@@ -41,8 +42,11 @@ function generated(
   return result;
 }
 
-// 収集のコマンドは、CANCEL_TRACEがあれば自分と親のPIDを書いて待ち続け、なければ一覧を返す。
-function collectingFiles(runnerConfig: Record<string, unknown>, testHeader: string, testB: string) {
+function filesWithCollectWaitingUnderCancelTrace(
+  runnerConfig: Record<string, unknown>,
+  testHeader: string,
+  testB: string,
+) {
   return {
     ...files,
     '.gitignore': 'node_modules\n',
@@ -70,16 +74,19 @@ test('a', () => expect(value).toBeGreaterThan(0));
   };
 }
 
-/** 取消のない実行で、分類検査の標準出力がJSONだけで準備を実行せず、関連実行が成功することを確かめる。 */
-async function prepareCollection(f: Fixture, executable: string) {
+async function expectUncancelledRunsSucceed(f: Fixture, executable: string) {
   await writeFile(join(f.repo, 'src/input.ts'), 'export const value = 2;\n');
   const classified = generated(f, executable, 'classification', '--json');
   expect(JSON.parse(classified.stdout)).toMatchObject({
     quality: ['test/a.test.ts', 'test/b.test.ts'],
     assurance: [],
   });
-  expect(classified.stdout).not.toContain('COLLECT_DIAGNOSTIC');
-  expect(classified.stdout + classified.stderr).not.toContain('PREPARE_COMPLETED');
+  expect(classified.stdout, '分類検査の標準出力はJSONだけにする').not.toContain(
+    'COLLECT_DIAGNOSTIC',
+  );
+  expect(classified.stdout + classified.stderr, '分類検査は準備を実行しない').not.toContain(
+    'PREPARE_COMPLETED',
+  );
   generated(f, executable, 'affected');
 }
 
@@ -87,7 +94,7 @@ async function expectCollectionCancelled(f: Fixture, argv: string[]) {
   const cancelled = await cancelWithoutLeftovers(f, argv, 'SIGTERM');
   expect(cancelled.aliveBefore).toEqual([true, true]);
   expect(cancelled.code, cancelled.output).not.toBe(0);
-  expect(existsSync(join(f.signals, 'test-started'))).toBe(false);
+  expect(existsSync(join(f.signalsOutsideRepo, 'test-started'))).toBe(false);
 }
 
 function expectRecovered(f: Fixture, executable: string) {
@@ -96,37 +103,56 @@ function expectRecovered(f: Fixture, executable: string) {
   expect(repaired.stdout).not.toContain('quality全件の理由:');
 }
 
-test('Bunの実行部が収集中にSIGTERMを受けると、収集のコマンドが残らず、次の実行は関連選択へ戻る', async () => {
-  await installedFixture(collectingFiles(config, header, files['test/b.test.ts']), async (f) => {
-    await prepareCollection(f, process.execPath);
-    await expectCollectionCancelled(f, bunRuntime);
-    expectRecovered(f, process.execPath);
-  });
-}, 20000);
+test(
+  'Bunの実行部が収集中にSIGTERMを受けると、収集のコマンドが残らず、次の実行は関連選択へ戻る',
+  async () => {
+    await installedFixture(
+      filesWithCollectWaitingUnderCancelTrace(config, header, files['test/b.test.ts']),
+      async (f) => {
+        await expectUncancelledRunsSucceed(f, process.execPath);
+        await expectCollectionCancelled(f, affectedRuntimeArgvUnderBun);
+        expectRecovered(f, process.execPath);
+      },
+    );
+  },
+  timeoutWithoutRealVitestRunsMs,
+);
 
-// 実Vitestを使う対照実行と復旧も含むため、テスト全体には既定のタイムアウトを使う。
 test('Nodeの実行部が収集中にSIGTERMを受けると、収集のコマンドが残らず、次の実行は関連選択へ戻る', async () => {
-  const nodeFiles = collectingFiles(vitestConfig, vitestHeader, vitestFiles['test/b.test.ts']);
+  const nodeFiles = filesWithCollectWaitingUnderCancelTrace(
+    vitestConfig,
+    vitestHeader,
+    vitestFiles['test/b.test.ts'],
+  );
   await installedFixtureWithModules(nodeFiles, async (f) => {
-    await prepareCollection(f, 'node');
-    await expectCollectionCancelled(f, nodeRuntime);
+    await expectUncancelledRunsSucceed(f, 'node');
+    await expectCollectionCancelled(f, affectedRuntimeArgvUnderNode);
     expectRecovered(f, 'node');
   });
 });
 
-test('applyが収集中にSIGTERMを受けると、収集のコマンドが残らず、applyをやり直せば関連実行へ戻る', async () => {
-  await installedFixture(collectingFiles(config, header, files['test/b.test.ts']), async (f) => {
-    await prepareCollection(f, process.execPath);
-    await expectCollectionCancelled(f, applyCommand(f));
-    const reapplied = applyFeedback(f, 'bun run check:affected', run);
-    expect(reapplied.code, reapplied.output).toBe(0);
-    expectRecovered(f, process.execPath);
-  });
-}, 20000);
+test(
+  'applyが収集中にSIGTERMを受けると、収集のコマンドが残らず、applyをやり直せば関連実行へ戻る',
+  async () => {
+    await installedFixture(
+      filesWithCollectWaitingUnderCancelTrace(config, header, files['test/b.test.ts']),
+      async (f) => {
+        await expectUncancelledRunsSucceed(f, process.execPath);
+        await expectCollectionCancelled(f, applyCommand(f));
+        const reapplied = applyFeedback(f, 'bun run check:affected', run);
+        expect(reapplied.code, reapplied.output).toBe(0);
+        expectRecovered(f, process.execPath);
+      },
+    );
+  },
+  timeoutWithoutRealVitestRunsMs,
+);
 
-// stderrを書き続ける準備と、書かない準備の両方で確かめる。
-for (const stderr of ['0', '1']) {
-  test(`準備の実行中（stderrの継続=${stderr}）にホストがプロセスグループを強制終了すると、準備へ取消が伝わり、1秒後に強制終了されて処理が残らない`, async () => {
+for (const { cancelStderr, prepare } of [
+  { cancelStderr: '0', prepare: 'stderrを書かない準備' },
+  { cancelStderr: '1', prepare: 'stderrを書き続ける準備' },
+]) {
+  test(`${prepare}の実行中にホストがプロセスグループを強制終了すると、準備へ取消が伝わり、猶予の後に強制終了されて処理が残らない`, async () => {
     await installedFixtureWithModules(
       {
         ...files,
@@ -155,14 +181,23 @@ test('a', () => expect(value).toBeGreaterThan(0));
         await writeFile(join(f.repo, 'src/input.ts'), 'export const value = 2;\n');
         const control = generated(f, 'node', 'affected');
         expect(control.stdout.match(/PREPARE_COMPLETED/g)).toHaveLength(1);
-        const cancelled = await cancelWithoutLeftovers(f, nodeRuntime, 'group SIGKILL', {
-          CANCEL_STDERR: stderr,
-        });
+        const cancelled = await cancelWithoutLeftovers(
+          f,
+          affectedRuntimeArgvUnderNode,
+          'group SIGKILL',
+          {
+            CANCEL_STDERR: cancelStderr,
+          },
+        );
         expect(cancelled.aliveBefore).toEqual([true, true]);
-        // 準備処理はSIGTERMを受けた時刻を書いて動き続ける。猶予の1秒が過ぎてから強制終了される。
-        const termAt = Number(await readFile(join(f.signals, 'cancel-trace.json.term'), 'utf8'));
-        expect(cancelled.goneAt - termAt).toBeGreaterThanOrEqual(950);
-        expect(existsSync(join(f.signals, 'test-started'))).toBe(false);
+        const sigtermReceivedAt = Number(
+          await readFile(join(f.signalsOutsideRepo, 'cancel-trace.json.term'), 'utf8'),
+        );
+        expect(
+          cancelled.confirmedGoneAt - sigtermReceivedAt,
+          '猶予の1秒が過ぎてから強制終了される',
+        ).toBeGreaterThanOrEqual(950);
+        expect(existsSync(join(f.signalsOutsideRepo, 'test-started'))).toBe(false);
         const repaired = generated(f, 'node', 'affected');
         expect(repaired.stdout.match(/PREPARE_COMPLETED/g)).toHaveLength(1);
         expect(repaired.stdout).toContain('quality選択:');

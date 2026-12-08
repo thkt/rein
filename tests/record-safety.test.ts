@@ -1,7 +1,7 @@
 import { expect, test } from 'bun:test';
 import { chmod, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import { commitFixture, git, recordFile } from './support/runner-affected.ts';
+import { commitFixture, git, internalRecordFile } from './support/runner-affected.ts';
 import { files, header, installedFixture, run, type Fixture } from './support/rein-batch.ts';
 import { expectSuccess } from './support/command-exit.ts';
 import { useGeneratedSkill } from './support/rein-skill.ts';
@@ -20,11 +20,10 @@ const boundedTest = `${header}import { value } from '../src/route.ts';
 test('bounded', () => { console.log('A_RAN'); expect(value).toBeLessThan(3); });\n`;
 const positiveTest = `${header}import { value } from '../src/input.ts';
 test('positive', () => { console.log('B_RAN'); expect(value).toBeGreaterThan(0); });\n`;
-// Bun標準の--changedが静的importから補わないよう、読み込み先を実行時に決めます。
-const routeByFile = `import { readFileSync } from 'node:fs';
+const routeByFileHiddenFromBunChanged = `import { readFileSync } from 'node:fs';
 const name = readFileSync('src/path.txt', 'utf8').trim();
 export const value: number = (await import(['.', name].join('/'))).value;\n`;
-const routeToInput = `export const value: number = (await import(['.', 'input.ts'].join('/'))).value;\n`;
+const routeToInputHiddenFromBunChanged = `export const value: number = (await import(['.', 'input.ts'].join('/'))).value;\n`;
 
 function expectBothRanAndBoundedFailed(result: ReturnType<typeof run>) {
   expect(result.output).toContain('A_RAN');
@@ -57,7 +56,7 @@ test('依存構造の変更をcommitした古い記録では、部分選択せ�
       'src/path.txt': 'old.ts\n',
       'src/old.ts': 'export const value = 1;\n',
       'src/input.ts': 'export const value = 1;\n',
-      'src/route.ts': routeByFile,
+      'src/route.ts': routeByFileHiddenFromBunChanged,
       [bounded]: boundedTest,
       'test/b.test.ts': positiveTest,
     },
@@ -66,15 +65,13 @@ test('依存構造の変更をcommitした古い記録では、部分選択せ�
       expect(affected(f).code).toBe(0);
       commitFixture(f.repo, '正常な記録の基点');
 
-      // 同じcommitの変更なら入力を読むテストだけへ絞れることを対照にします。
       await write(f, 'src/input.ts', 'export const value = 2;\n');
       expect(affected(f).code).toBe(0);
       await write(f, 'src/input.ts', 'export const value = 2; // same commit\n');
-      const partial = expectSuccess(affected(f));
-      expect(partial.output).toContain('B_RAN');
-      expect(partial.output).not.toContain('A_RAN');
+      const controlNarrowedWithinSameCommit = expectSuccess(affected(f));
+      expect(controlNarrowedWithinSameCommit.output).toContain('B_RAN');
+      expect(controlNarrowedWithinSameCommit.output).not.toContain('A_RAN');
 
-      // 記録済みのコードは変えず、記録に現れないファイルで依存先だけをcommitで替えます。
       await write(f, 'src/path.txt', 'input.ts\n');
       commitFixture(f.repo, '依存構造を変更');
       await write(f, 'src/input.ts', 'export const value = 3;\n');
@@ -93,7 +90,7 @@ test('未commitの依存構造で取得した記録を、コード復元後の�
       ...files,
       'src/old.ts': 'export const value = 1;\n',
       'src/input.ts': 'export const value = 1;\n',
-      'src/route.ts': routeToInput,
+      'src/route.ts': routeToInputHiddenFromBunChanged,
       [bounded]: boundedTest,
       'test/b.test.ts': positiveTest,
     },
@@ -104,13 +101,15 @@ test('未commitの依存構造で取得した記録を、コード復元後の�
       expect(recorded.output).toContain('A_RAN');
       expect(recorded.output).toContain('B_RAN');
 
-      // HEADは同じで、記録時だけ存在した依存構造の差分も消えます。
-      await write(f, 'src/route.ts', routeToInput);
+      await write(f, 'src/route.ts', routeToInputHiddenFromBunChanged);
       await write(f, 'src/input.ts', 'export const value = 2;\n');
       expectSuccess(direct(f, bounded));
       await write(f, 'src/input.ts', 'export const value = 3;\n');
-      expect(git(f.repo, 'rev-parse', 'HEAD')).toBe(head);
-      expect(git(f.repo, 'diff', '--name-only')).toBe('src/input.ts');
+      expect(git(f.repo, 'rev-parse', 'HEAD'), 'HEADは記録時と同じ').toBe(head);
+      expect(
+        git(f.repo, 'diff', '--name-only'),
+        '記録時だけ存在した依存構造の差分は消えている',
+      ).toBe('src/input.ts');
       const failing = direct(f, bounded);
       expect(failing.code, failing.output).toBe(1);
       expectBothRanAndBoundedFailed(affected(f));
@@ -174,7 +173,7 @@ test('ファイルの読み込みで依存先を決める入力を比較元の�
       ...branchFiles,
       'src/path.txt': 'old.ts\n',
       'src/old.ts': 'export const value = 5;\n',
-      'src/route.ts': routeByFile,
+      'src/route.ts': routeByFileHiddenFromBunChanged,
       [bounded]: boundedTest,
       'test/b.test.ts': positiveTest,
     },
@@ -240,7 +239,7 @@ for (const { version, body } of [
     await installedFixture(branchFiles, async (f) => {
       await write(f, 'src/input.ts', 'export const value = 2;\n');
       expect(affected(f).code).toBe(0);
-      await writeFile(recordFile(f.repo), body);
+      await writeFile(internalRecordFile(f.repo), body);
 
       await write(f, 'src/other.ts', 'export const other = 2;\n');
       const result = expectSuccess(affected(f));

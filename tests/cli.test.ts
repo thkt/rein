@@ -4,7 +4,7 @@ import {
   cliClassification,
   applyFeedback,
   applyWithProbe as apply,
-  fakeManager,
+  fakePackageManager,
   cliConfig as config,
   cliFiles as files,
   runSetup as run,
@@ -32,8 +32,7 @@ function object(text: string): Record<string, unknown> {
   return parsed;
 }
 
-/** package.jsonのscriptを通さずに、導入版のruntimeを直接呼ぶ引数。 */
-function direct(operation: string) {
+function installedRuntimeBypassingScripts(operation: string) {
   return ['--no-env-file', 'scripts/rein/runtime.mjs', operation];
 }
 
@@ -274,9 +273,12 @@ test('分類検査は成功すると件数だけを表示し、パスの一覧�
   });
 });
 
-// pnpmは、script名の後に書いた--をそのまま渡す。scriptに書いた--jsonへ、実行時の--jsonが重なることもある。
-for (const args of [['--json'], ['--', '--json'], ['--json', '--json']]) {
-  test(`分類検査は引数「${args.join(' ')}」で、件数の代わりにパスの一覧をJSONで出し、再実行の案内にも--jsonを含める`, async () => {
+for (const { args, when } of [
+  { args: ['--json'], when: '--jsonだけを渡す' },
+  { args: ['--', '--json'], when: 'pnpmがscript名の後に書いた--をそのまま渡す' },
+  { args: ['--json', '--json'], when: 'scriptに書いた--jsonへ実行時の--jsonが重なる' },
+]) {
+  test(`分類検査は引数「${args.join(' ')}」（${when}）で、件数の代わりにパスの一覧をJSONで出し、再実行の案内にも--jsonを含める`, async () => {
     await fixture(files, async (f) => {
       apply(f);
       const listed = expectSuccess(run(f, ['scripts/rein/runtime.mjs', 'classification', ...args]));
@@ -310,8 +312,7 @@ const legacyAssurance = {
   assurance: [{ path: 'test/assurance.test.ts', reason: '中断時の復旧' }],
 };
 
-// 設定の検査は、分類検査と関連実行で同じ処理を通る。関連実行の行は、テストへ進まないことを確かめる。
-for (const { scenario, command, changed, diagnostic } of [
+for (const { scenario, command, changed, diagnostic, because } of [
   {
     scenario: 'duplicate',
     command: 'check:classification',
@@ -323,6 +324,7 @@ for (const { scenario, command, changed, diagnostic } of [
     command: 'check:affected',
     changed: duplicateAssurance,
     diagnostic: 'assurance指定が重複しています',
+    because: '設定の検査は分類検査と同じ処理を通り、関連実行でもテストへ進まない',
   },
   {
     scenario: 'outside',
@@ -337,7 +339,6 @@ for (const { scenario, command, changed, diagnostic } of [
     diagnostic: 'assuranceは空でない文字列の配列で指定してください',
   },
   {
-    // 集合内のテストと並べても、集合外のテストが1つあれば拒否する。
     scenario: 'dependency-outside',
     command: 'check:classification',
     changed: {
@@ -345,9 +346,11 @@ for (const { scenario, command, changed, diagnostic } of [
       dependencies: [{ inputs: ['data/*.json'], tests: ['test/a.test.ts', 'test/gone.test.ts'] }],
     },
     diagnostic: '依存対応に集合外のテストがあります',
+    because: '集合内のテストと並べても、集合外のテストが1つあれば拒否する',
   },
 ]) {
-  test(`導入後の${scenario}は${command}で拒否する`, async () => {
+  const reason = because === undefined ? '' : `（${because}）`;
+  test(`導入後の${scenario}は${command}で拒否する${reason}`, async () => {
     await fixture(files, async (f) => {
       apply(f);
       await writeConfig(f, changed);
@@ -360,22 +363,20 @@ for (const { scenario, command, changed, diagnostic } of [
   });
 }
 
-// 収集は、collection-readyというファイルができるまで失敗する。
-const collectWhenReady =
-  "import { existsSync } from 'node:fs'; if (!existsSync('collection-ready')) { console.error('COLLECTION_NOT_READY'); process.exit(23); }\n" +
+const collectExitCodeUntilReady = 23;
+const collectFailingUntilReady =
+  `import { existsSync } from 'node:fs'; if (!existsSync('collection-ready')) { console.error('COLLECTION_NOT_READY'); process.exit(${collectExitCodeUntilReady}); }\n` +
   files['scripts/collect.ts'];
 
-/** 収集に失敗したapplyが案内する再実行のコマンドを、収集できる状態にしてからそのまま実行する。 */
-async function applyThenRetryAsGuided(f: Fixture, feedback: string) {
+async function failApplyAtCollectionThenRetryAsGuidedOnceCollectable(f: Fixture, feedback: string) {
   const before = await snapshot(f.repo);
   const failed = applyFeedback(f, feedback, run);
   expect(failed.code, failed.output).toBe(1);
   expect(failed.output).toContain('COLLECTION_NOT_READY');
-  // 収集が失敗した理由を示す行は、収集用コマンドの終了コードを示す1行だけである。
   expect(
     failed.output.split('\n').filter((line) => line.includes('未完了')),
     failed.output,
-  ).toEqual(['rein未完了: 検査失敗または取消: 23']);
+  ).toEqual([`rein未完了: 検査失敗または取消: ${collectExitCodeUntilReady}`]);
   expect(await snapshot(f.repo)).toEqual(before);
   const retry = /再実行: ([^\r\n]+)/.exec(failed.output)?.[1];
   assert(retry, failed.output);
@@ -385,7 +386,7 @@ async function applyThenRetryAsGuided(f: Fixture, feedback: string) {
     cwd: f.repo,
     encoding: 'utf8',
     timeout: 30000,
-    env: { ...baseEnv(f), npm_config_cache: join(f.reports, 'npm-cache') },
+    env: { ...baseEnv(f), npm_config_cache: join(f.runnerTmpdirOutsideRepo, 'npm-cache') },
   });
   expect(recovered.error).toBeUndefined();
   expect(recovered.signal).toBeNull();
@@ -416,15 +417,15 @@ for (const { manager, packageManager } of [
           scripts: { check: 'bun test test' },
           devDependencies: { '@mizchi/mutator': mutatorVersion },
         }),
-        'scripts/collect.ts': collectWhenReady,
+        'scripts/collect.ts': collectFailingUntilReady,
       },
       async (f) => {
-        await applyThenRetryAsGuided(f, feedback);
+        await failApplyAtCollectionThenRetryAsGuidedOnceCollectable(f, feedback);
         const connected = spawnSync(manager, ['run', 'check:feedback'], {
           cwd: f.repo,
           encoding: 'utf8',
           timeout: 30000,
-          env: { ...baseEnv(f), npm_config_cache: join(f.reports, 'npm-cache') },
+          env: { ...baseEnv(f), npm_config_cache: join(f.runnerTmpdirOutsideRepo, 'npm-cache') },
         });
         const output = connected.stdout + connected.stderr;
         expect(connected.status, output).toBe(0);
@@ -439,11 +440,11 @@ for (const { manager, packageManager } of [
 
 test('空白と引用符を含むパスでも、初回applyの収集失敗後に案内どおりの再実行で導入が完了する', async () => {
   const feedback = `printf '%s\\n' "SETUP'S FEEDBACK" && bun run check:affected`;
-  await fixture({ ...files, 'scripts/collect.ts': collectWhenReady }, async (initial) => {
+  await fixture({ ...files, 'scripts/collect.ts': collectFailingUntilReady }, async (initial) => {
     const repo = join(initial.repo, '..', "project 'quoted' space");
     await rename(initial.repo, repo);
     const f = { ...initial, repo };
-    await applyThenRetryAsGuided(f, feedback);
+    await failApplyAtCollectionThenRetryAsGuidedOnceCollectable(f, feedback);
     const classified = expectSuccess(run(f, ['run', 'check:classification', '--json']));
     expect(JSON.parse(classified.stdout)).toMatchObject({
       quality: ['test/a.test.ts', 'test/b.test.ts'],
@@ -521,7 +522,7 @@ test('applyは生成するコマンドを包んだ既存scriptを保持し、包
       const affected = expectSuccess(run(f, ['run', 'check:affected']));
       expectOutputToContain(affected, 'QUALITY_B', '再実行: bun run check:affected');
       await rm(verifiedPath(f.repo), { force: true });
-      expectFailure(run(f, direct('affected')));
+      expectFailure(run(f, installedRuntimeBypassingScripts('affected')));
       const updated = expectSuccess(run(f, [setup, 'apply', '--update', '--repo', f.repo]));
       expect(updated.output).not.toContain('差分: check:affected');
       expect(updated.output).not.toContain('差分: check:classification');
@@ -530,9 +531,11 @@ test('applyは生成するコマンドを包んだ既存scriptを保持し、包
   );
 });
 
-// nullは既定値のtrueへ置き換わらず、booleanでない値として拒否する。
-for (const invalid of ['false', null]) {
-  test(`allowSkippedが${JSON.stringify(invalid)}なら配置前に拒否する`, async () => {
+for (const { invalid, because } of [
+  { invalid: 'false', because: '文字列はbooleanでない' },
+  { invalid: null, because: 'nullは既定値のtrueへ置き換わらず、booleanでない値として扱う' },
+]) {
+  test(`allowSkippedが${JSON.stringify(invalid)}なら配置前に拒否する（${because}）`, async () => {
     await fixture(files, async (f) => {
       const changed = { ...config, allowSkipped: invalid };
       await writeConfig(f, changed);
@@ -557,7 +560,7 @@ test('--repoはシンボリックリンクでも受け付ける', async () => {
       }),
     },
     async (f) => {
-      const link = join(f.signals, 'linked-repo');
+      const link = join(f.signalsOutsideRepo, 'linked-repo');
       await symlink(f.repo, link);
       expectSuccess(run(f, [setup, 'inspect', '--repo', link]));
       expectSuccess(run(f, [setup, 'install', '--repo', link, '--package', 'oxlint@1.89.0']));
@@ -591,7 +594,6 @@ test('再実行の案内は、package.jsonでruntimeを呼ぶscriptの名前を�
       return [...new Set(found)];
     };
 
-    // applyが接続する名前があれば、どのscriptから実行しても、その名前を案内する。
     await withScripts({
       ...others,
       'check:affected': 'bun run raw:affected',
@@ -601,36 +603,60 @@ test('再実行の案内は、package.jsonでruntimeを呼ぶscriptの名前を�
       'check:nested': 'bun run check:affected',
       dev: 'echo dev',
     });
-    expect(hints(['run', 'check:feedback'])).toEqual(['bun run check:affected']);
-    expect(hints(direct('affected'))).toEqual(['bun run check:affected']);
-    expect(hints(direct('classification'))).toEqual(['bun run check:classification']);
+    expect(
+      hints(['run', 'check:feedback']),
+      'applyが接続する名前があれば、どのscriptから実行しても、その名前を案内する',
+    ).toEqual(['bun run check:affected']);
+    expect(
+      hints(installedRuntimeBypassingScripts('affected')),
+      'applyが接続する名前があれば、scriptを通さずに実行しても、その名前を案内する',
+    ).toEqual(['bun run check:affected']);
+    expect(
+      hints(installedRuntimeBypassingScripts('classification')),
+      'applyが接続する名前があれば、scriptを通さずに実行しても、その名前を案内する',
+    ).toEqual(['bun run check:classification']);
 
-    // 接続する名前がない導入先では、同じ操作を呼ぶscriptを探す。改名前の名前を、ほかのscriptより先に選ぶ。
-    const { 'check:classification': classification, ...legacy } = others;
+    const { 'check:classification': classification, ...withoutConnectedNames } = others;
     assert(typeof classification === 'string');
     await withScripts({
-      ...legacy,
+      ...withoutConnectedNames,
       ci: `echo before && ${affected} && echo after`,
       classify: `${classification} && echo done`,
       'test:affected': affected,
     });
-    expect(hints(direct('affected'))).toEqual(['bun run test:affected']);
-    expect(hints(direct('classification'))).toEqual(['bun run classify']);
-    // package managerが実行したscriptが同じ操作を呼んでいれば、その名前を使う。
-    expect(hints(['run', 'ci'])).toEqual(['bun run ci']);
-    // 外側のプロセスから引き継いだ名前は、同じ操作を呼ぶscriptでなければ使わない。npxはnpxという名前を設定する。
-    expect(hints(direct('affected'), { npm_lifecycle_event: 'classify' })).toEqual([
-      'bun run test:affected',
-    ]);
-    expect(hints(direct('affected'), { npm_lifecycle_event: 'npx' })).toEqual([
-      'bun run test:affected',
-    ]);
+    expect(
+      hints(installedRuntimeBypassingScripts('affected')),
+      '接続する名前がない導入先では、同じ操作を呼ぶscriptのうち、改名前の名前をほかのscriptより先に選ぶ',
+    ).toEqual(['bun run test:affected']);
+    expect(
+      hints(installedRuntimeBypassingScripts('classification')),
+      '接続する名前がない導入先では、同じ操作を呼ぶscriptを探す',
+    ).toEqual(['bun run classify']);
+    expect(
+      hints(['run', 'ci']),
+      'package managerが実行したscriptが同じ操作を呼んでいれば、その名前を使う',
+    ).toEqual(['bun run ci']);
+    expect(
+      hints(installedRuntimeBypassingScripts('affected'), {
+        npm_lifecycle_event: 'classify',
+      }),
+      '外側のプロセスから引き継いだ名前は、同じ操作を呼ぶscriptでなければ使わない',
+    ).toEqual(['bun run test:affected']);
+    expect(
+      hints(installedRuntimeBypassingScripts('affected'), { npm_lifecycle_event: 'npx' }),
+      'npxが設定するnpxという名前は、同じ操作を呼ぶscriptでないので使わない',
+    ).toEqual(['bun run test:affected']);
 
-    // 実行部のパスを引用して書いたscriptも、同じ操作を呼ぶscriptとして探す。
     const runtime = 'scripts/rein/runtime.mjs';
     assert(affected.includes(runtime), affected);
-    await withScripts({ ...legacy, 'quoted:affected': affected.replace(runtime, `"${runtime}"`) });
-    expect(hints(direct('affected'))).toEqual(['bun run quoted:affected']);
+    await withScripts({
+      ...withoutConnectedNames,
+      'quoted:affected': affected.replace(runtime, `"${runtime}"`),
+    });
+    expect(
+      hints(installedRuntimeBypassingScripts('affected')),
+      '実行部のパスを引用して書いたscriptも、同じ操作を呼ぶscriptとして探す',
+    ).toEqual(['bun run quoted:affected']);
   });
 });
 
@@ -649,9 +675,12 @@ test('pnpm-lock.yamlだけのrepoはpnpmと判定し、再実行の案内をpnpm
     const inspected = expectSuccess(run(f, [setup, 'inspect', '--repo', f.repo]));
     expect(object(inspected.stdout)).toMatchObject({ packageManager: 'pnpm', diagnostics: [] });
     expectSuccess(applyFeedback(f, 'pnpm run check:affected', run));
-    // pnpmの実行ファイルを要求しないよう、配置された入口を直接起動する。
-    const classified = expectSuccess(run(f, ['scripts/rein/runtime.mjs', 'classification']));
-    expect(classified.stderr).toContain('再実行: pnpm run check:classification');
+    const classifiedDirectlyWithoutPnpmExecutable = expectSuccess(
+      run(f, ['scripts/rein/runtime.mjs', 'classification']),
+    );
+    expect(classifiedDirectlyWithoutPnpmExecutable.stderr).toContain(
+      '再実行: pnpm run check:classification',
+    );
   });
 });
 
@@ -718,16 +747,15 @@ for (const { situation, repo, diagnostic } of [
   });
 }
 
-// 理由ごとの文は、調査の表が確かめる。
 test('package managerを判定できなければ、installとapplyは調査と同じ理由で変更前に止まる', async () => {
   await fixture({ ...files, 'package.json': unmanaged }, async (f) => {
     const before = await snapshot(f.repo);
-    const reason =
+    const oneReasonOfThoseCheckedByInspectTable =
       'package managerを選択できません: package managerを判定できません。package.jsonのpackageManagerかlockfileが必要です';
     const installed = expectFailure(
       run(f, [setup, 'install', '--package', 'oxlint@1.89.0', '--repo', f.repo]),
     );
-    expect(installed.output).toContain(reason);
+    expect(installed.output).toContain(oneReasonOfThoseCheckedByInspectTable);
     const applied = run(f, [
       setup,
       'apply',
@@ -737,7 +765,7 @@ test('package managerを判定できなければ、installとapplyは調査と�
       f.repo,
     ]);
     expect(applied.code, applied.output).not.toBe(0);
-    expect(applied.output).toContain(reason);
+    expect(applied.output).toContain(oneReasonOfThoseCheckedByInspectTable);
     expect(await snapshot(f.repo)).toEqual(before);
   });
 });
@@ -758,7 +786,7 @@ for (const { manager, expectedArgs } of [
 ]) {
   test(`${manager}で不足依存だけを開発用の固定バージョンとして導入する`, async () => {
     await fixture(managedRepo(manager), async (f) => {
-      const { log, env } = await fakeManager(f, manager);
+      const { log, env } = await fakePackageManager(f, manager);
       const result = run(
         f,
         [
@@ -781,7 +809,7 @@ for (const { manager, expectedArgs } of [
 
 test('導入後のdevDependenciesが指定した固定バージョンと違えば失敗する', async () => {
   await fixture(managedRepo('bun'), async (f) => {
-    const { env } = await fakeManager(f, 'bun');
+    const { env } = await fakePackageManager(f, 'bun');
     const mismatch = run(f, [setup, 'install', '--repo', f.repo, '--package', 'oxfmt@0.1.0'], {
       ...env,
       INSTALL_WRONG: '1',

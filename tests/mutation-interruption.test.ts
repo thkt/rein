@@ -36,7 +36,7 @@ async function cancelDuringMutants(
   signal: NodeJS.Signals,
   env: NodeJS.ProcessEnv = {},
 ) {
-  const beat = join(f.signals, 'beat.log');
+  const beat = join(f.signalsOutsideRepo, 'beat.log');
   const [executable = '', ...args] = command;
   const child = spawn(executable, args, {
     cwd: f.repo,
@@ -105,7 +105,7 @@ test('beat', async () => {
 };
 
 async function nodeAndGitOnly(f: Fixture) {
-  const bin = join(f.signals, 'bin');
+  const bin = join(f.signalsOutsideRepo, 'bin');
   await mkdir(bin);
   for (const command of ['node', 'git']) {
     const found = spawnSync('which', [command], { encoding: 'utf8' }).stdout.trim();

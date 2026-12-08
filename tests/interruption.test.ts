@@ -5,7 +5,7 @@ import { unlink, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { alive, forceKill, waitFor } from './support/rein-cancellation.ts';
 import {
-  affectedArgs,
+  bunArgsOfGeneratedAffected,
   baseEnv,
   config,
   files,
@@ -17,8 +17,7 @@ import { useGeneratedSkill } from './support/rein-skill.ts';
 
 useGeneratedSkill();
 
-// BATCH_SIGNALSがあれば、自分のPIDを書いて終わらないテスト。
-function hanging(name: string) {
+function testWritingPidThenHangingUnderBatchSignals(name: string) {
   return `${header}import { writeFileSync } from 'node:fs';
 test('${name}', async () => {
   if (process.env.BATCH_SIGNALS) {
@@ -45,16 +44,16 @@ for (const signal of ['SIGINT', 'SIGTERM'] as const) {
         'test/a.test.ts':
           header +
           "import { writeFileSync } from 'node:fs'; test('a', () => { expect(1).toBe(1); if (process.env.BATCH_SIGNALS) writeFileSync(process.env.BATCH_SIGNALS + '/a.done', 'done'); });\n",
-        'test/b.test.ts': hanging('b'),
-        'test/c.test.ts': hanging('c'),
+        'test/b.test.ts': testWritingPidThenHangingUnderBatchSignals('b'),
+        'test/c.test.ts': testWritingPidThenHangingUnderBatchSignals('c'),
       },
       async (f) => {
         await writeFile(join(f.repo, 'new-input.txt'), 'unknown input\n');
-        const command = spawn(process.execPath, affectedArgs, {
+        const command = spawn(process.execPath, bunArgsOfGeneratedAffected, {
           cwd: f.repo,
           detached: true,
           stdio: ['ignore', 'pipe', 'pipe'],
-          env: { ...baseEnv(f), BATCH_SIGNALS: f.signals },
+          env: { ...baseEnv(f), BATCH_SIGNALS: f.signalsOutsideRepo },
         });
         let output = '';
         for (const stream of [command.stdout, command.stderr]) {
@@ -72,10 +71,12 @@ for (const signal of ['SIGINT', 'SIGTERM'] as const) {
         });
         try {
           await waitFor(
-            () => existsSync(join(f.signals, 'a.done')) && existsSync(join(f.signals, 'b.pid')),
+            () =>
+              existsSync(join(f.signalsOutsideRepo, 'a.done')) &&
+              existsSync(join(f.signalsOutsideRepo, 'b.pid')),
             () => `取消前の成功対照と実行中テストが揃いません: ${output}`,
           );
-          const pids = workerPids(f.signals);
+          const pids = workerPids(f.signalsOutsideRepo);
           expect(pids.length).toBeGreaterThan(0);
           expect(pids.every(alive)).toBe(true);
           command.kill(signal);
@@ -85,7 +86,7 @@ for (const signal of ['SIGINT', 'SIGTERM'] as const) {
           );
           expect(result?.code, output).not.toBe(0);
           await waitFor(
-            () => workerPids(f.signals).every((pid) => !alive(pid)),
+            () => workerPids(f.signalsOutsideRepo).every((pid) => !alive(pid)),
             () => '生成入口の終了後もworkerが残っています',
             1000,
           );

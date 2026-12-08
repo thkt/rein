@@ -25,8 +25,7 @@ import { expectFailure, expectSuccess } from './support/command-exit.ts';
 
 useGeneratedSkill();
 
-// Gitのルートにはscriptsのないpackage.jsonだけがあり、導入先のpackageはworkspace/にある。
-function nested(files: Record<string, string>, directory = 'workspace') {
+function underScriptlessGitRoot(files: Record<string, string>, directory = 'workspace') {
   return {
     'package.json': '{"private":true}\n',
     'CLAUDE.md': '# Claude\n',
@@ -62,7 +61,7 @@ function configuredWorkspace(f: Fixture, manager: string, directory = 'workspace
 }
 
 test('inspectはGitのルートより下のpackageを調べ、設定ファイルとCI定義をGitのルートからも返す', async () => {
-  await fixture(nested(cliFiles), async (f) => {
+  await fixture(underScriptlessGitRoot(cliFiles), async (f) => {
     const before = await snapshot(f.repo);
     const result = expectSuccess(run(f, [setup, 'inspect', '--repo', join(f.repo, 'workspace')]));
     const report: unknown = JSON.parse(result.stdout);
@@ -79,7 +78,7 @@ test('inspectはGitのルートより下のpackageを調べ、設定ファイル
 });
 
 test('applyは補助ファイルをpackageのディレクトリへ置き、エージェントの指示を置かない', async () => {
-  await fixture(nested(cliFiles), async (f) => {
+  await fixture(underScriptlessGitRoot(cliFiles), async (f) => {
     const rootPackage = await readFile(join(f.repo, 'package.json'), 'utf8');
     apply(f, 'bun');
     expect(existsSync(join(f.repo, 'workspace/scripts/rein/runtime.mjs'))).toBe(true);
@@ -102,7 +101,7 @@ test('applyは補助ファイルをpackageのディレクトリへ置き、エ�
 test('packageのディレクトリへのapplyは、Gitのルートの以前の版の指示の行を表示し、AGENTS.mdを変えない', async () => {
   const agents =
     '# Project\n\n`workspace/`のコードやテストを変更したら、commitする前と、作業を終える前に`cd workspace && bun run check:feedback`を実行する。\n';
-  await fixture({ ...nested(cliFiles), 'AGENTS.md': agents }, async (f) => {
+  await fixture({ ...underScriptlessGitRoot(cliFiles), 'AGENTS.md': agents }, async (f) => {
     const result = expectSuccess(
       run(f, [
         setup,
@@ -121,7 +120,7 @@ test('packageのディレクトリへのapplyは、Gitのルートの以前の�
 });
 
 test('packageのディレクトリの中の変更で関連qualityを選び、外だけの変更は変更なしと扱う', async () => {
-  await fixture(nested(cliFiles), async (f) => {
+  await fixture(underScriptlessGitRoot(cliFiles), async (f) => {
     const workspace = configuredWorkspace(f, 'bun');
     const classified = expectSuccess(run(workspace, ['run', 'check:classification', '--json']));
     expect(JSON.parse(classified.stdout)).toEqual(cliClassification);
@@ -141,7 +140,7 @@ test('packageのディレクトリの中の変更で関連qualityを選び、外
 });
 
 test('Bunは、packageの外の変更が同じブランチにあっても、中の変更が壊し方の記録ファイルだけなら、依存記録がなくてもテストを実行しない', async () => {
-  await fixture(nested(cliFiles), async (f) => {
+  await fixture(underScriptlessGitRoot(cliFiles), async (f) => {
     const workspace = configuredWorkspace(f, 'bun');
     await writeFile(join(f.repo, 'other/file.txt'), 'changed outside\n');
     await writeFile(
@@ -157,7 +156,7 @@ test('Bunは、packageの外の変更が同じブランチにあっても、中�
 });
 
 test('gitのdiff.relativeが有効でも、packageのディレクトリの中の変更を数える', async () => {
-  await fixture(nested(cliFiles), async (f) => {
+  await fixture(underScriptlessGitRoot(cliFiles), async (f) => {
     configuredWorkspace(f, 'bun');
     git(f.repo, 'config', 'diff.relative', 'true');
     await writeFile(join(f.repo, 'workspace/src/input.ts'), 'export const value = 2;\n');
@@ -167,7 +166,7 @@ test('gitのdiff.relativeが有効でも、packageのディレクトリの中の
 });
 
 test('apply --updateはpackageのディレクトリの生成物をgitの状態で判定して置き換える', async () => {
-  await fixture(nested(cliFiles), async (f) => {
+  await fixture(underScriptlessGitRoot(cliFiles), async (f) => {
     apply(f, 'bun');
     const runtime = join(f.repo, 'workspace/scripts/rein/runtime.mjs');
     const current = await readFile(runtime, 'utf8');
@@ -214,38 +213,42 @@ test('Vitestはpackageの外の変更を、importでつながるテストにだ�
     'npm@11.0.0',
     `${vitestHeader}import { shared } from '../../shared/util.ts';\ntest('b', () => { console.log('QUALITY_B'); expect(shared).toBeLessThan(3); });\n`,
   );
-  await fixture({ ...nested(files), 'shared/util.ts': 'export const shared = 1;\n' }, async (f) => {
-    await symlink(vitestModules, join(f.repo, 'workspace/node_modules'));
-    configuredWorkspace(f, 'npm');
+  await fixture(
+    { ...underScriptlessGitRoot(files), 'shared/util.ts': 'export const shared = 1;\n' },
+    async (f) => {
+      await symlink(vitestModules, join(f.repo, 'workspace/node_modules'));
+      configuredWorkspace(f, 'npm');
 
-    await writeFile(join(f.repo, 'other/file.txt'), 'changed outside\n');
-    const unrelated = expectFailure(npmAffected(f));
-    expect(unrelated.output).toContain('変更なし: テストを実行しません');
+      await writeFile(join(f.repo, 'other/file.txt'), 'changed outside\n');
+      const unrelated = expectFailure(npmAffected(f));
+      expect(unrelated.output).toContain('変更なし: テストを実行しません');
 
-    await writeFile(join(f.repo, 'shared/util.ts'), 'export const shared = 2;\n');
-    const outsideOnly = expectSuccess(npmAffected(f));
-    expectPartialQuality(outsideOnly, 1, ['QUALITY_B'], ['QUALITY_A']);
+      await writeFile(join(f.repo, 'shared/util.ts'), 'export const shared = 2;\n');
+      const outsideOnly = expectSuccess(npmAffected(f));
+      expectPartialQuality(outsideOnly, 1, ['QUALITY_B'], ['QUALITY_A']);
 
-    await writeFile(join(f.repo, 'workspace/src/input.ts'), 'export const value = 2;\n');
-    const both = expectSuccess(npmAffected(f));
-    expectOutputToContain(both, 'QUALITY_A', 'QUALITY_B');
-    expectOutputNotToContain(both, 'ASSURANCE_RAN', 'quality全件の理由:');
+      await writeFile(join(f.repo, 'workspace/src/input.ts'), 'export const value = 2;\n');
+      const both = expectSuccess(npmAffected(f));
+      expectOutputToContain(both, 'QUALITY_A', 'QUALITY_B');
+      expectOutputNotToContain(both, 'ASSURANCE_RAN', 'quality全件の理由:');
 
-    // 外の共有コードが壊れたら、中の変更と同時でも失敗として返す。
-    await writeFile(join(f.repo, 'shared/util.ts'), 'export const shared = 3;\n');
-    const broken = expectFailure(npmAffected(f));
-    expect(broken.output).toContain('QUALITY_B');
+      await writeFile(join(f.repo, 'shared/util.ts'), 'export const shared = 3;\n');
+      const outsideBrokenAlongsideInsideChange = expectFailure(npmAffected(f));
+      expect(outsideBrokenAlongsideInsideChange.output).toContain('QUALITY_B');
 
-    await writeFile(join(f.repo, 'shared/util.ts'), 'export const shared = 1;\n');
-    const insideOnly = expectSuccess(npmAffected(f));
-    expectPartialQuality(insideOnly, 1, ['QUALITY_A'], ['QUALITY_B']);
+      await writeFile(join(f.repo, 'shared/util.ts'), 'export const shared = 1;\n');
+      const insideOnly = expectSuccess(npmAffected(f));
+      expectPartialQuality(insideOnly, 1, ['QUALITY_A'], ['QUALITY_B']);
 
-    // 外の共有コードを削除しても、importしているテストを選んで失敗として返す。
-    await rm(join(f.repo, 'shared/util.ts'));
-    const deleted = expectFailure(npmAffected(f));
-    expect(deleted.output).toContain('test/b.test.ts');
-    expect(deleted.output).not.toContain('quality全件の理由:');
-  });
+      await rm(join(f.repo, 'shared/util.ts'));
+      const outsideSharedDeleted = expectFailure(npmAffected(f));
+      expect(
+        outsideSharedDeleted.output,
+        '削除した外の共有コードをimportしているテストを選ぶ',
+      ).toContain('test/b.test.ts');
+      expect(outsideSharedDeleted.output).not.toContain('quality全件の理由:');
+    },
+  );
 }, 180000);
 
 test('Vitestはpackageの外の変更がqualityに届いても、記録の無いqualityが無ければ、どのテストにも届かない未追跡のファイルの扱い方を案内する', async () => {
@@ -253,23 +256,25 @@ test('Vitestはpackageの外の変更がqualityに届いても、記録の無い
     'npm@11.0.0',
     `${vitestHeader}import { shared } from '../../shared/util.ts';\ntest('b', () => { console.log('QUALITY_B'); expect(shared).toBeLessThan(3); });\n`,
   );
-  await fixture({ ...nested(files), 'shared/util.ts': 'export const shared = 1;\n' }, async (f) => {
-    await symlink(vitestModules, join(f.repo, 'workspace/node_modules'));
-    configuredWorkspace(f, 'npm');
-    await writeFile(join(f.repo, 'shared/util.ts'), 'export const shared = 2;\n');
-    await writeFile(join(f.repo, 'workspace/debug.har'), '{}\n');
-    const result = expectSuccess(npmAffected(f));
-    const lines = result.output.split('\n');
-    const reason = 'quality全件の理由: 未追跡: debug.har';
-    expect(lines, result.output).toContain(reason);
-    expect(lines[lines.indexOf(reason) + 1]).toBe(
-      '未追跡のファイルがどのテストにも届きません。テストが読まないファイルなら.gitignoreかignoredChangesに、テストが読むファイルならdependenciesに足してください',
-    );
-  });
+  await fixture(
+    { ...underScriptlessGitRoot(files), 'shared/util.ts': 'export const shared = 1;\n' },
+    async (f) => {
+      await symlink(vitestModules, join(f.repo, 'workspace/node_modules'));
+      configuredWorkspace(f, 'npm');
+      await writeFile(join(f.repo, 'shared/util.ts'), 'export const shared = 2;\n');
+      await writeFile(join(f.repo, 'workspace/debug.har'), '{}\n');
+      const result = expectSuccess(npmAffected(f));
+      const lines = result.output.split('\n');
+      const reason = 'quality全件の理由: 未追跡: debug.har';
+      expect(lines, result.output).toContain(reason);
+      expect(lines[lines.indexOf(reason) + 1]).toBe(
+        '未追跡のファイルがどのテストにも届きません。テストが読まないファイルなら.gitignoreかignoredChangesに、テストが読むファイルならdependenciesに足してください',
+      );
+    },
+  );
 }, 180000);
 
-// lockfileをGitのルートに置き、packageの側にはpackageManagerもlockfileも置かないworkspace構成。
-const unmanagedPackage = JSON.stringify({
+const packageJsonWithoutPackageManager = JSON.stringify({
   private: true,
   type: 'module',
   scripts: { check: 'bun test test', 'lint:fix': 'echo explicit-fix' },
@@ -283,25 +288,26 @@ function inspected(f: Fixture, directory = 'workspace') {
   return value;
 }
 
-test('packageにlockfileもpackageManagerもなければ、祖先のいちばん近いlockfileからpackage managerを判定する', async () => {
-  const files = { ...cliFiles, 'package.json': unmanagedPackage };
-  await fixture({ ...nested(files), 'bun.lock': '{}\n' }, async (f) => {
-    // 祖先で判定したときは、判定に使ったlockfileを返す。
+test('packageにlockfileもpackageManagerもなければ、祖先のlockfileからpackage managerを判定して、判定に使ったlockfileを返し、packageのpackage.jsonへpackageManagerを足さずに導入できる', async () => {
+  const files = { ...cliFiles, 'package.json': packageJsonWithoutPackageManager };
+  await fixture({ ...underScriptlessGitRoot(files), 'bun.lock': '{}\n' }, async (f) => {
     expect(inspected(f)).toMatchObject({
       packageManager: 'bun',
       packageManagerFrom: ['../bun.lock'],
       diagnostics: [],
     });
-    // packageのpackage.jsonを変えずに導入できる。
     apply(f, 'bun');
     expect(await readFile(join(f.repo, 'workspace/package.json'), 'utf8')).not.toContain(
       'packageManager',
     );
   });
-  // Gitのルートより近い祖先にlockfileがあれば、近い方を使う。
+});
+
+test('Gitのルートより近い祖先にもlockfileがあれば、近い方からpackage managerを判定し、判定に使ったlockfileを設定ファイルとしても返す', async () => {
+  const files = { ...cliFiles, 'package.json': packageJsonWithoutPackageManager };
   await fixture(
     {
-      ...nested(files, 'apps/web'),
+      ...underScriptlessGitRoot(files, 'apps/web'),
       'bun.lock': '{}\n',
       'apps/pnpm-lock.yaml': "lockfileVersion: '9.0'\n",
     },
@@ -312,14 +318,16 @@ test('packageにlockfileもpackageManagerもなければ、祖先のいちばん
         packageManagerFrom: ['../pnpm-lock.yaml'],
         diagnostics: [],
       });
-      // 判定に使ったlockfileは、Gitのルートより近い祖先にあっても返す。
       expect(result.configFiles).toContain('../pnpm-lock.yaml');
     },
   );
-  // packageにruntimeの指定がなければ、判定に使った祖先のpackageManagerを返す。
+});
+
+test('packageにruntimeの指定がなければ、判定に使った祖先のpackage.jsonのpackageManagerをruntimeとして返す', async () => {
+  const files = { ...cliFiles, 'package.json': packageJsonWithoutPackageManager };
   await fixture(
     {
-      ...nested(files),
+      ...underScriptlessGitRoot(files),
       'package.json': '{"private":true,"packageManager":"pnpm@9.12.0"}\n',
       'pnpm-lock.yaml': "lockfileVersion: '9.0'\n",
     },
@@ -330,9 +338,13 @@ test('packageにlockfileもpackageManagerもなければ、祖先のいちばん
 });
 
 test('祖先のlockfileの指定が競合すれば、競合する指定を診断に表示して判定しない', async () => {
-  const files = { ...cliFiles, 'package.json': unmanagedPackage };
+  const files = { ...cliFiles, 'package.json': packageJsonWithoutPackageManager };
   await fixture(
-    { ...nested(files), 'pnpm-lock.yaml': "lockfileVersion: '9.0'\n", 'package-lock.json': '{}\n' },
+    {
+      ...underScriptlessGitRoot(files),
+      'pnpm-lock.yaml': "lockfileVersion: '9.0'\n",
+      'package-lock.json': '{}\n',
+    },
     async (f) => {
       expect(inspected(f)).toMatchObject({
         packageManager: null,
@@ -340,10 +352,13 @@ test('祖先のlockfileの指定が競合すれば、競合する指定を診断
       });
     },
   );
-  // 祖先のpackage.jsonのpackageManagerも、同じディレクトリのlockfileと突き合わせる。
+});
+
+test('祖先のpackage.jsonのpackageManagerが同じディレクトリのlockfileと競合すれば、競合する指定を診断に表示して判定しない', async () => {
+  const files = { ...cliFiles, 'package.json': packageJsonWithoutPackageManager };
   await fixture(
     {
-      ...nested(files),
+      ...underScriptlessGitRoot(files),
       'package.json': '{"private":true,"packageManager":"npm@11.0.0"}\n',
       'pnpm-lock.yaml': "lockfileVersion: '9.0'\n",
     },
@@ -354,10 +369,13 @@ test('祖先のlockfileの指定が競合すれば、競合する指定を診断
       });
     },
   );
-  // 祖先のpackageManagerから名前を読めなければ、lockfileだけで決めずに診断する。
+});
+
+test('祖先のpackage.jsonのpackageManagerから名前を読めなければ、同じディレクトリのlockfileだけで決めずに診断する', async () => {
+  const files = { ...cliFiles, 'package.json': packageJsonWithoutPackageManager };
   await fixture(
     {
-      ...nested(files),
+      ...underScriptlessGitRoot(files),
       'package.json': '{"private":true,"packageManager":"@9.0.0"}\n',
       'pnpm-lock.yaml': "lockfileVersion: '9.0'\n",
     },
@@ -373,9 +391,11 @@ test('祖先のlockfileの指定が競合すれば、競合する指定を診断
 });
 
 test('packageにpackageManagerかlockfileがあれば、祖先のlockfileを判定に使わない', async () => {
-  // cliFilesのpackage.jsonはpackageManagerにbunを指定している。
   await fixture(
-    { ...nested(cliFiles), 'pnpm-lock.yaml': "lockfileVersion: '9.0'\n" },
+    {
+      ...underScriptlessGitRoot(cliFiles),
+      'pnpm-lock.yaml': "lockfileVersion: '9.0'\n",
+    },
     async (f) => {
       expect(inspected(f)).toMatchObject({
         packageManager: 'bun',
@@ -386,7 +406,11 @@ test('packageにpackageManagerかlockfileがあれば、祖先のlockfileを判�
   );
   await fixture(
     {
-      ...nested({ ...cliFiles, 'package.json': unmanagedPackage, 'package-lock.json': '{}\n' }),
+      ...underScriptlessGitRoot({
+        ...cliFiles,
+        'package.json': packageJsonWithoutPackageManager,
+        'package-lock.json': '{}\n',
+      }),
       'pnpm-lock.yaml': "lockfileVersion: '9.0'\n",
     },
     async (f) => {
@@ -396,52 +420,68 @@ test('packageにpackageManagerかlockfileがあれば、祖先のlockfileを判�
 });
 
 test('Bunは祖先のlockfileの変更で全qualityを実行し、lockfileの内容が違う時点の依存記録を使わない', async () => {
-  await fixture({ ...nested(cliFiles), 'bun.lock': '{}\n' }, async (f) => {
+  const files = {
+    ...underScriptlessGitRoot(cliFiles),
+    'bun.lock': '{}\n',
+  };
+  await fixture(files, async (f) => {
     const workspace = configuredWorkspace(f, 'bun');
     await writeFile(join(f.repo, 'workspace/src/input.ts'), 'export const value = 2;\n');
     expect(run(workspace, ['run', 'check:affected']).code).toBe(0);
     await writeFile(join(f.repo, 'workspace/src/input.ts'), 'export const value = 1;\n');
 
-    // packageのpackage.jsonがpackageManagerを指定していても、使うlockfileは祖先にある。
     await writeFile(join(f.repo, 'bun.lock'), '{"changed":true}\n');
-    const changed = expectSuccess(run(workspace, ['run', 'check:affected']));
-    expectOutputToContain(changed, 'quality全件の理由: 全件の入力: ../bun.lock', 'quality選択: 2');
+    const ancestorLockfileChanged = expectSuccess(run(workspace, ['run', 'check:affected']));
+    expectOutputToContain(
+      ancestorLockfileChanged,
+      'quality全件の理由: 全件の入力: ../bun.lock',
+      'quality選択: 2',
+    );
 
-    // lockfileを戻すと差分には出ない。記録した時点とlockfileの内容が違うため、記録を使わない。
     await writeFile(join(f.repo, 'bun.lock'), '{}\n');
     await writeFile(join(f.repo, 'workspace/src/input.ts'), 'export const value = 2;\n');
     const restored = expectSuccess(run(workspace, ['run', 'check:affected']));
-    expect(restored.output).toContain('依存記録が古いため採用しません');
+    expect(
+      restored.output,
+      '戻したlockfileは差分に出ないが、記録した時点とlockfileの内容が違う',
+    ).toContain('依存記録が古いため採用しません');
   });
 });
 
 test('Gitのルートより近い祖先のlockfileの変更と削除でも、全qualityを実行する', async () => {
-  await fixture({ ...nested(cliFiles, 'apps/web'), 'apps/bun.lock': '{}\n' }, async (f) => {
-    const workspace = configuredWorkspace(f, 'bun', 'apps/web');
-    await writeFile(join(f.repo, 'apps/bun.lock'), '{"changed":true}\n');
-    const changed = expectSuccess(run(workspace, ['run', 'check:affected']));
-    expect(changed.output).toContain('quality全件の理由: 全件の入力: ../bun.lock');
+  await fixture(
+    { ...underScriptlessGitRoot(cliFiles, 'apps/web'), 'apps/bun.lock': '{}\n' },
+    async (f) => {
+      const workspace = configuredWorkspace(f, 'bun', 'apps/web');
+      await writeFile(join(f.repo, 'apps/bun.lock'), '{"changed":true}\n');
+      const changed = expectSuccess(run(workspace, ['run', 'check:affected']));
+      expect(changed.output).toContain('quality全件の理由: 全件の入力: ../bun.lock');
 
-    await rm(join(f.repo, 'apps/bun.lock'));
-    const deleted = expectSuccess(run(workspace, ['run', 'check:affected']));
-    expect(deleted.output).toContain('quality全件の理由: 全件の入力: ../bun.lock');
-  });
+      await rm(join(f.repo, 'apps/bun.lock'));
+      const deleted = expectSuccess(run(workspace, ['run', 'check:affected']));
+      expect(deleted.output).toContain('quality全件の理由: 全件の入力: ../bun.lock');
+    },
+  );
 });
 
-test('未追跡の祖先のlockfileでも全qualityを実行し、いちばん近いlockfileより遠い祖先のlockfileは外の変更として扱う', async () => {
-  // cliFilesのpackage.jsonはpackageManagerにbunを指定している。
-  await fixture(nested(cliFiles), async (f) => {
+test('workspaceのルートにはじめてできた、git addする前の祖先のlockfileでも、全qualityを実行する', async () => {
+  await fixture(underScriptlessGitRoot(cliFiles), async (f) => {
     configuredWorkspace(f, 'bun');
-    // workspaceのルートに、はじめてlockfileができた。git addする前である。
     await writeFile(join(f.repo, 'bun.lock'), '{}\n');
     const result = expectSuccess(run(inWorkspace(f), ['run', 'check:affected']));
     expect(result.output).toContain('quality全件の理由: 全件の入力: ../bun.lock');
   });
+});
+
+test('いちばん近いlockfileより遠い祖先のlockfileは、別のworkspaceのものなので、外の変更として扱う', async () => {
   await fixture(
-    { ...nested(cliFiles, 'apps/web'), 'apps/bun.lock': '{}\n', 'bun.lock': '{}\n' },
+    {
+      ...underScriptlessGitRoot(cliFiles, 'apps/web'),
+      'apps/bun.lock': '{}\n',
+      'bun.lock': '{}\n',
+    },
     async (f) => {
       configuredWorkspace(f, 'bun', 'apps/web');
-      // apps/webが使うのはapps/bun.lockである。Gitのルートのlockfileは別のworkspaceのものである。
       await writeFile(join(f.repo, 'bun.lock'), '{"changed":true}\n');
       const result = expectFailure(run(inWorkspace(f, 'apps/web'), ['run', 'check:affected']));
       expect(result.output).toContain('変更なし: テストを実行しません');
@@ -450,9 +490,11 @@ test('未追跡の祖先のlockfileでも全qualityを実行し、いちばん�
 });
 
 test('導入時に判定したpackage managerと違うlockfileが祖先にあっても、その変更は外の変更として扱う', async () => {
-  // cliFilesのpackage.jsonはpackageManagerにbunを指定している。祖先のpnpm-lock.yamlは、このpackageのlockfileではない。
   await fixture(
-    { ...nested(cliFiles), 'pnpm-lock.yaml': "lockfileVersion: '9.0'\n" },
+    {
+      ...underScriptlessGitRoot(cliFiles),
+      'pnpm-lock.yaml': "lockfileVersion: '9.0'\n",
+    },
     async (f) => {
       configuredWorkspace(f, 'bun');
       await writeFile(join(f.repo, 'pnpm-lock.yaml'), "lockfileVersion: '9.1'\n");
@@ -462,11 +504,10 @@ test('導入時に判定したpackage managerと違うlockfileが祖先にあっ
   );
 });
 
-test('worktreeでも、祖先のlockfileから判定し、その変更で全qualityを実行する', async () => {
-  const files = { ...cliFiles, 'package.json': unmanagedPackage };
-  await fixture({ ...nested(files), 'bun.lock': '{}\n' }, async (f) => {
+test('.gitがディレクトリではなくファイルであるworktreeでも、祖先のlockfileから判定し、その変更で全qualityを実行する', async () => {
+  const files = { ...cliFiles, 'package.json': packageJsonWithoutPackageManager };
+  await fixture({ ...underScriptlessGitRoot(files), 'bun.lock': '{}\n' }, async (f) => {
     configuredWorkspace(f, 'bun');
-    // worktreeでは、.gitはディレクトリではなくファイルである。
     const tree = join(f.repo, '..', 'tree');
     git(f.repo, 'worktree', 'add', '-q', '-b', 'tree', tree);
     const linked = { ...f, repo: tree };
@@ -479,7 +520,7 @@ test('worktreeでも、祖先のlockfileから判定し、その変更で全qual
 
 test('packageにlockfileがあれば、同じpackage managerの祖先のlockfileの変更も外の変更として扱う', async () => {
   await fixture(
-    { ...nested({ ...cliFiles, 'bun.lock': '{}\n' }), 'bun.lock': '{}\n' },
+    { ...underScriptlessGitRoot({ ...cliFiles, 'bun.lock': '{}\n' }), 'bun.lock': '{}\n' },
     async (f) => {
       configuredWorkspace(f, 'bun');
       await writeFile(join(f.repo, 'bun.lock'), '{"changed":true}\n');
@@ -494,7 +535,7 @@ test('Vitestは祖先のlockfileの変更で全qualityを実行する', async ()
     undefined,
     `${vitestHeader}test('b', () => { console.log('QUALITY_B'); expect(1).toBe(1); });\n`,
   );
-  await fixture({ ...nested(files), 'package-lock.json': '{}\n' }, async (f) => {
+  await fixture({ ...underScriptlessGitRoot(files), 'package-lock.json': '{}\n' }, async (f) => {
     await symlink(vitestModules, join(f.repo, 'workspace/node_modules'));
     configuredWorkspace(f, 'npm');
     await writeFile(join(f.repo, 'package-lock.json'), '{"changed":true}\n');
@@ -507,7 +548,7 @@ test('Vitestは祖先のlockfileの変更で全qualityを実行する', async ()
 }, 120000);
 
 test('Git checkoutの外と、package.jsonのないディレクトリは変更前に拒否する', async () => {
-  await fixture(nested(cliFiles), async (f) => {
+  await fixture(underScriptlessGitRoot(cliFiles), async (f) => {
     const before = await snapshot(f.repo);
     const missing = expectFailure(run(f, [setup, 'inspect', '--repo', join(f.repo, 'other')]));
     expect(missing.stderr).toContain('--repoはpackage.jsonがあるディレクトリを指定してください');
@@ -527,7 +568,7 @@ const argsAndCwdRecorder =
   "console.log('ARGS:' + JSON.stringify(process.argv.slice(2))); console.log('CWD:' + process.cwd()); process.exit(Number(process.env.RECORD_EXIT ?? 0));\n";
 
 const recorderAtGitRootAndPackage = {
-  ...nested({
+  ...underScriptlessGitRoot({
     ...cliFiles,
     'package.json': JSON.stringify({
       private: true,

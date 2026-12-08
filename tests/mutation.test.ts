@@ -92,7 +92,7 @@ function mutation(f: Fixture, args: string[], env: NodeJS.ProcessEnv = {}) {
   const result = run(
     f,
     ['--no-env-file', 'scripts/rein/runtime.mjs', 'mutation', ...args],
-    { PREPARE_LOG: join(f.signals, 'prepare.log'), ...env },
+    { PREPARE_LOG: join(f.signalsOutsideRepo, 'prepare.log'), ...env },
     120000,
   );
   return { ...result, report: parseReport(result.stdout) };
@@ -375,7 +375,7 @@ function maxOverlap(log: string) {
 
 test('mutatorへ、testArgsの--timeoutの3倍の時間切れと、bunWorkersの並列数を渡し、省略時はBunの既定の5000の3倍と4を渡し、外側のmutatorが起こしたテストの中から起こしても同じものを渡す', async () => {
   await installedFixtureWithModules(pacingFiles, async (f) => {
-    const log = join(f.signals, 'workers.log');
+    const log = join(f.signalsOutsideRepo, 'workers.log');
     const pace = async (
       settings: { testArgs?: string[]; bunWorkers?: number },
       slowMs: number,
@@ -403,8 +403,8 @@ test('mutatorへ、testArgsの--timeoutの3倍の時間切れと、bunWorkersの
     expect(defaults.stderr).toContain('total test worker limit: 4');
 
     const nested = await pace({}, 6000, {
-      MUTATOR_BUN_MANIFEST: join(f.signals, 'outer-manifest.json'),
-      MUTATOR_BUN_OUT: join(f.signals, 'outer-out'),
+      MUTATOR_BUN_MANIFEST: join(f.signalsOutsideRepo, 'outer-manifest.json'),
+      MUTATOR_BUN_OUT: join(f.signalsOutsideRepo, 'outer-out'),
       MUTATOR_ACTIVE: 'outer-mutant',
     });
     expect(nested.code, nested.output).toBe(0);
@@ -445,7 +445,7 @@ test('package.jsonがGitのルートより下にあり、mutatorが親のディ�
     await linkModules(root.repo);
     const f = { ...root, repo: join(root.repo, 'workspace') };
     installed(f);
-    const bin = join(root.signals, 'bin');
+    const bin = join(root.signalsOutsideRepo, 'bin');
     await mkdir(bin);
     for (const command of ['bun', 'git']) {
       const found = spawnSync('which', [command], { encoding: 'utf8' }).stdout.trim();
@@ -585,7 +585,7 @@ test('使えない呼び方と設定では、mutatorを起こさずに理由を�
       expect(missing.stderr, record).not.toContain('mutator.accepted.jsonを読めません');
     }
     expect(prepareCount(f)).toBe(4);
-    await unlink(join(f.signals, 'prepare.log'));
+    await unlink(join(f.signalsOutsideRepo, 'prepare.log'));
     await unlink(join(f.repo, 'mutator.accepted.json'));
 
     await unlink(join(f.repo, 'node_modules'));

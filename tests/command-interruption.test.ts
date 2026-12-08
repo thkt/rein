@@ -17,20 +17,19 @@ import {
   installedFixtureWithModules,
 } from './support/rein-batch.ts';
 import {
-  bunRuntime,
+  affectedRuntimeArgvUnderBun,
   cancelWithoutLeftovers,
   forceKill,
-  nodeRuntime,
+  affectedRuntimeArgvUnderNode,
   waitForPids,
 } from './support/rein-cancellation.ts';
-import { baseEnv, cleanRecorderEnv } from './support/runner-affected.ts';
+import { baseEnv, envWithoutOuterRecorder } from './support/runner-affected.ts';
 import { expectSuccess } from './support/command-exit.ts';
 import { useGeneratedSkill } from './support/rein-skill.ts';
 
 useGeneratedSkill();
 
-// prepareは、CANCEL_TRACEがあれば、自分と親のPIDを書いて待ち続ける。親は監視プロセスである。
-const prepareFiles = {
+const filesWithPrepareWaitingUnderCancelTrace = {
   ...files,
   '.rein.json': JSON.stringify({
     ...config,
@@ -53,8 +52,8 @@ for (const { how, cancellation, code } of [
   { how: 'SIGHUP', cancellation: '実行部へSIGHUPを送信', code: 1 },
 ] as const) {
   test(`prepareの実行中に${cancellation}すると、処理が残らず、テスト本体を開始しない`, async () => {
-    await seededFixture(prepareFiles, async (f) => {
-      const cancelled = await cancelWithoutLeftovers(f, bunRuntime, how);
+    await seededFixture(filesWithPrepareWaitingUnderCancelTrace, async (f) => {
+      const cancelled = await cancelWithoutLeftovers(f, affectedRuntimeArgvUnderBun, how);
       expect(cancelled.aliveBefore).toEqual([true, true]);
       expect(cancelled.code, cancelled.output).toBe(code);
       if (how !== 'group SIGKILL') {
@@ -64,7 +63,7 @@ for (const { how, cancellation, code } of [
         ).toEqual([`rein未完了: 検査失敗または取消: ${how}`]);
       }
       expect(
-        existsSync(join(f.signals, 'test-started')),
+        existsSync(join(f.signalsOutsideRepo, 'test-started')),
         '準備中の取消後にテスト本体が開始しました',
       ).toBe(false);
       const repaired = expectSuccess(run(f, ['run', 'check:affected']));
@@ -98,11 +97,10 @@ test('a', async () => {
         const control = expectSuccess(run(f, ['run', 'check:affected']));
         expect(control.output).toContain('quality選択: 2');
         await rm(verifiedPath(f.repo), { force: true });
-        const cancelled = await cancelWithoutLeftovers(f, nodeRuntime, how);
+        const cancelled = await cancelWithoutLeftovers(f, affectedRuntimeArgvUnderNode, how);
         expect(cancelled.aliveBefore).toEqual([true, true]);
         expect(cancelled.code, cancelled.output).toBe(code);
         if (how !== 'group SIGKILL') {
-          // Node.jsで起動した実行部も、取消の理由を示す行を1回だけ表示する。
           expect(
             cancelled.output.split('\n').filter((line) => line.includes('未完了')),
             cancelled.output,
@@ -115,10 +113,10 @@ test('a', async () => {
   });
 }
 
-test('監視プロセスだけが強制終了されたら、実行部が理由を示す行を1回だけ表示する', async () => {
-  await seededFixture(prepareFiles, async (f) => {
-    const trace = join(f.signals, 'cancel-trace.json');
-    const [executable, ...args] = bunRuntime;
+test('監視プロセスだけが強制終了されたら、診断を表示できない監視プロセスに代わって、実行部が理由を示す行を1回だけ表示する', async () => {
+  await seededFixture(filesWithPrepareWaitingUnderCancelTrace, async (f) => {
+    const trace = join(f.signalsOutsideRepo, 'cancel-trace.json');
+    const [executable, ...args] = affectedRuntimeArgvUnderBun;
     assert(executable);
     const child = spawn(executable, args, {
       cwd: f.repo,
@@ -131,19 +129,20 @@ test('監視プロセスだけが強制終了されたら、実行部が理由�
         output += data.toString();
       });
     }
-    // 残ったprepareが標準出力を持ち続けるため、closeではなく、終了と標準エラーの終わりを待つ。
     const exited = new Promise<number | null>((done) => {
       child.once('exit', done);
     });
     const drained = new Promise<void>((done) => {
       child.stderr.once('end', done);
     });
-    let command: number | undefined;
+    let prepareLeftWithoutMonitor: number | undefined;
     try {
-      const observed = await waitForPids(trace, () => `prepareへ到達しません: ${output}`);
-      command = observed.child;
-      // 強制終了された監視プロセスは、診断を表示できない。
-      process.kill(observed.parent, 'SIGKILL');
+      const { child: prepare, parent: monitor } = await waitForPids(
+        trace,
+        () => `prepareへ到達しません: ${output}`,
+      );
+      prepareLeftWithoutMonitor = prepare;
+      process.kill(monitor, 'SIGKILL');
       expect(await exited, output).toBe(1);
       await drained;
       expect(
@@ -151,9 +150,8 @@ test('監視プロセスだけが強制終了されたら、実行部が理由�
         output,
       ).toEqual(['rein未完了: 検査失敗または取消: SIGKILL']);
     } finally {
-      // 監視プロセスを失ったprepareは残る。
-      if (command !== undefined) {
-        forceKill(command);
+      if (prepareLeftWithoutMonitor !== undefined) {
+        forceKill(prepareLeftWithoutMonitor);
       }
       child.kill('SIGKILL');
     }
@@ -170,7 +168,7 @@ test('失敗を許す実行の途中で監視プロセスが強制終了され�
   const waiting = `require('node:fs').writeFileSync(process.env.CANCEL_TRACE, JSON.stringify({ child: process.pid, parent: process.ppid })); setInterval(() => {}, 1000);`;
   const listenersBeforeRun = process.listeners('SIGTERM');
   const failed = runCommand([process.execPath, '-e', waiting], {
-    env: cleanRecorderEnv({ ...process.env, CANCEL_TRACE: trace }),
+    env: envWithoutOuterRecorder({ ...process.env, CANCEL_TRACE: trace }),
     stdout: 'ignore',
     allowFailure: true,
   }).then(

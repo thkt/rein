@@ -20,8 +20,7 @@ import { expectFailure, expectSuccess } from './support/command-exit.ts';
 
 useGeneratedSkill();
 
-// 受け取った引数を1行で表示し、RECORD_EXITの値で終了する。lintやformatterの代わりである。
-const recorder =
+const argsPrintingCommandSource =
   "console.log('ARGS:' + JSON.stringify(process.argv.slice(2))); process.exit(Number(process.env.RECORD_EXIT ?? 0));\n";
 
 const changedFiles = {
@@ -35,13 +34,12 @@ const changedFiles = {
       check: 'bun test ./test',
       'lint:feedback':
         'bun scripts/rein/runtime.mjs changed --ext .ts,.tsx -- bun tools/record-args.ts --max-warnings 0',
-      // check:affectedとchangedを、1つのscriptから順に呼ぶ。
       'feedback:both': 'bun run check:affected && bun run lint:feedback',
       'lint:head':
         'bun scripts/rein/runtime.mjs changed --base HEAD --ext .tsx -- bun tools/record-args.ts',
     },
   }),
-  'tools/record-args.ts': recorder,
+  'tools/record-args.ts': argsPrintingCommandSource,
   'src/removed.ts': 'export const removed = 1;\n',
   'src/renamed.ts': 'export const renamed = 1;\n',
   'src/Case.ts': 'export const cased = 1;\n',
@@ -53,8 +51,7 @@ async function write(f: Fixture, path: string, body: string) {
   await writeFile(join(f.repo, path), body);
 }
 
-// 補助が実行したコマンドの引数。実行しなければundefinedを返す。
-function recorded(output: string): string[] | undefined {
+function executedArgs(output: string): string[] | undefined {
   const line = output.split('\n').find((text) => text.startsWith('ARGS:'));
   if (line === undefined) {
     return undefined;
@@ -64,7 +61,7 @@ function recorded(output: string): string[] | undefined {
   return args;
 }
 
-const changedTypeScriptPaths = [
+const uncommittedTypeScriptPaths = [
   './-notes.ts',
   'src/case.ts',
   'src/input.ts',
@@ -87,13 +84,11 @@ function changed(f: Fixture, args: string[], env: NodeJS.ProcessEnv = {}) {
   );
 }
 
-// mainに導入を取り込んだ後の作業ブランチで、commit・staged・unstaged・未追跡・削除・改名の変更を作る。
-async function worked(f: Fixture) {
+async function installOnMainThenChangeWorkBranchInEveryWay(f: Fixture) {
   installed(f);
   git(f.repo, 'checkout', '-b', 'work');
   await write(f, 'src/committed.ts', 'export const committed = 1;\n');
   commitFixture(f.repo, 'committed');
-  // mainだけが進んだ変更は、作業ブランチの変更ではない。
   git(f.repo, 'checkout', '-q', 'main');
   await write(f, 'src/main-only.ts', 'export const mainOnly = 1;\n');
   commitFixture(f.repo, 'main only');
@@ -105,21 +100,20 @@ async function worked(f: Fixture) {
   await write(f, 'docs/guide.md', '# changed\n');
   await rm(join(f.repo, 'src/removed.ts'));
   git(f.repo, 'mv', 'src/renamed.ts', 'src/moved.ts');
-  // 大文字と小文字だけを変える改名。区別しないファイルシステムでは、改名前のパスも実在するように見える。
   git(f.repo, 'mv', 'src/Case.ts', 'src/case.ts');
   await write(f, '-notes.ts', 'export const notes = 1;\n');
-  // gitは、ファイルでないパスも変更として返す。壊れたsymlinkと、ディレクトリへのsymlinkは渡さない。
   await symlink('missing.ts', join(f.repo, 'src/broken.ts'));
   await symlink('../docs', join(f.repo, 'src/linked.ts'));
 }
 
 test('分岐点以降に変更した実在するファイルを、指定したコマンドの引数に足して実行する', async () => {
   await fixture(changedFiles, async (f) => {
-    await worked(f);
-    const result = expectSuccess(changed(f, []));
-    // 削除したファイル、改名前のパス、mainだけが進んだ変更は渡さない。空白と非ASCIIのパスは1つの引数で渡す。
-    // -で始まる名前は、コマンドがオプションとして読まないよう./を付ける。パスは名前の順に並べる。
-    expect(recorded(result.output), result.output).toEqual([
+    await installOnMainThenChangeWorkBranchInEveryWay(f);
+    const launchedWithoutPackageScript = expectSuccess(changed(f, []));
+    expect(
+      executedArgs(launchedWithoutPackageScript.output),
+      launchedWithoutPackageScript.output,
+    ).toEqual([
       './-notes.ts',
       'docs/guide.md',
       'src/case.ts',
@@ -129,27 +123,28 @@ test('分岐点以降に変更した実在するファイルを、指定した�
       'src/staged.tsx',
       'src/新しい file.ts',
     ]);
-    // package scriptを通さずに起動したら、起動したコマンドを再実行として案内する。
-    expectOutputToContain(result, '再実行: bun ', 'runtime.mjs changed -- ');
-    expectOutputNotToContain(result, '再実行: bun run', '比較元:');
+    expectOutputToContain(launchedWithoutPackageScript, '再実行: bun ', 'runtime.mjs changed -- ');
+    expectOutputNotToContain(launchedWithoutPackageScript, '再実行: bun run', '比較元:');
   });
 }, 60000);
 
 test('--extで拡張子を絞り、package scriptから呼んでも同じファイルを渡す', async () => {
   await fixture(changedFiles, async (f) => {
-    await worked(f);
-    // 拡張子は、先頭の.を省いても同じに読む。
-    const narrowed = expectSuccess(changed(f, ['--ext', 'tsx']));
-    expect(recorded(narrowed.output), narrowed.output).toEqual(['src/staged.tsx']);
+    await installOnMainThenChangeWorkBranchInEveryWay(f);
+    const withoutLeadingDot = expectSuccess(changed(f, ['--ext', 'tsx']));
+    expect(executedArgs(withoutLeadingDot.output), withoutLeadingDot.output).toEqual([
+      'src/staged.tsx',
+    ]);
     const assigned = expectSuccess(changed(f, ['--ext=.tsx']));
-    expect(recorded(assigned.output), assigned.output).toEqual(['src/staged.tsx']);
-    // --extを複数書いたら、すべての拡張子を対象にする。
-    const repeated = expectSuccess(changed(f, ['--ext', '.md', '--ext', '.tsx']));
-    expect(recorded(repeated.output), repeated.output).toEqual(['docs/guide.md', 'src/staged.tsx']);
+    expect(executedArgs(assigned.output), assigned.output).toEqual(['src/staged.tsx']);
+    const withTwoExtOptions = expectSuccess(changed(f, ['--ext', '.md', '--ext', '.tsx']));
+    expect(executedArgs(withTwoExtOptions.output), withTwoExtOptions.output).toEqual([
+      'docs/guide.md',
+      'src/staged.tsx',
+    ]);
 
     const script = expectSuccess(run(f, ['run', 'lint:feedback']));
-    // コマンドの引数の後に、変更したファイルを足す。
-    expect(recorded(script.output), script.output).toEqual([
+    expect(executedArgs(script.output), script.output).toEqual([
       '--max-warnings',
       '0',
       './-notes.ts',
@@ -164,10 +159,9 @@ test('--extで拡張子を絞り、package scriptから呼んでも同じファ�
   });
 }, 60000);
 
-test('Node.jsで起動しても、変更したファイルをコマンドへ渡す', async () => {
+test('Vitestのrepoと同じく実行部をNode.jsで起動しても、変更したファイルをコマンドへ渡す', async () => {
   await fixture(changedFiles, async (f) => {
-    await worked(f);
-    // Vitestのrepoは、実行部をNode.jsで起動する。
+    await installOnMainThenChangeWorkBranchInEveryWay(f);
     const result = spawnSync(
       'node',
       [
@@ -183,10 +177,9 @@ test('Node.jsで起動しても、変更したファイルをコマンドへ渡�
     );
     const output = result.stdout + result.stderr;
     expect(result.status, output).toBe(0);
-    expect(recorded(output), output).toEqual(['src/staged.tsx']);
+    expect(executedArgs(output), output).toEqual(['src/staged.tsx']);
 
-    // --baseの読み方と診断は、Node.jsのparseArgsでも同じである。
-    const node = (options: string[]) => {
+    const changedParsedByNodeParseArgs = (options: string[]) => {
       const spawned = spawnSync(
         'node',
         [
@@ -201,12 +194,14 @@ test('Node.jsで起動しても、変更したファイルをコマンドへ渡�
       );
       return { code: spawned.status, output: spawned.stdout + spawned.stderr };
     };
-    const overridden = expectSuccess(node(['--base', 'HEAD', '--ext', '.ts']));
+    const overridden = expectSuccess(
+      changedParsedByNodeParseArgs(['--base', 'HEAD', '--ext', '.ts']),
+    );
     expect(overridden.output).toContain('比較元: HEAD（実行時の指定）');
-    expect(recorded(overridden.output), overridden.output).toEqual(changedTypeScriptPaths);
-    const valueless = expectFailure(node(['--base']));
+    expect(executedArgs(overridden.output), overridden.output).toEqual(uncommittedTypeScriptPaths);
+    const valueless = expectFailure(changedParsedByNodeParseArgs(['--base']));
     expect(valueless.output).toContain('--baseには参照を指定してください: --base');
-    expect(recorded(valueless.output), valueless.output).toBeUndefined();
+    expect(executedArgs(valueless.output), valueless.output).toBeUndefined();
   });
 }, 60000);
 
@@ -226,7 +221,6 @@ test('変更したファイルが21件以上なら、実行の表示には先頭
 
 test('パスの長さの合計が1回に渡せる上限を超えれば、分けて実行し、すべてのファイルを順に1回ずつ渡す', async () => {
   await installedFixture(changedFiles, async (f) => {
-    // パスの長さの合計が、1回に渡す上限の10万バイトを超える数。
     const names = Array.from(
       { length: 3000 },
       (_, index) => `generated/${String(index).padStart(4, '0')}-${'x'.repeat(40)}.ts`,
@@ -237,26 +231,25 @@ test('パスの長さの合計が1回に渡せる上限を超えれば、分け�
     const runs = result.output
       .split('\n')
       .filter((line) => line.startsWith('ARGS:'))
-      .map((line) => recorded(line) ?? []);
+      .map((line) => executedArgs(line) ?? []);
     expect(runs.length).toBeGreaterThan(1);
     expect(runs.flat()).toEqual(names);
-    // 実行の表示は回ごとに1行である。
-    const shown = result.output.split('\n').filter((line) => line.startsWith('実行: '));
-    expect(shown).toHaveLength(runs.length);
+    const executionDisplayLines = result.output
+      .split('\n')
+      .filter((line) => line.startsWith('実行: '));
+    expect(executionDisplayLines).toHaveLength(runs.length);
   });
 }, 60000);
 
 test('対象のファイルが0件なら、コマンドを実行せず終了0にする', async () => {
   await installedFixture(changedFiles, async (f) => {
-    // 変更がない。
     const clean = expectSuccess(changed(f, []));
-    expect(recorded(clean.output), clean.output).toBeUndefined();
+    expect(executedArgs(clean.output), clean.output).toBeUndefined();
     expect(clean.output).toContain('変更したファイルがありません。コマンドを実行しません');
-    // 対象が0件のときは、どの比較元で0件だったかを、指定がなくても表示する。
-    expect(clean.output).toContain('比較元: main（.rein.jsonのbase）\n');
+    const unspecifiedBaseShownBecauseNothingIsTargeted = '比較元: main（.rein.jsonのbase）\n';
+    expect(clean.output).toContain(unspecifiedBaseShownBecauseNothingIsTargeted);
 
-    // scriptの名前の後に足した--baseは、--の後ろへ付いてコマンドへ渡る。比較元にならなかったことが、表示で分かる。
-    const appended = run(f, [
+    const withBaseAppendedAfterScriptName = run(f, [
       'scripts/rein/runtime.mjs',
       'changed',
       '--',
@@ -265,22 +258,30 @@ test('対象のファイルが0件なら、コマンドを実行せず終了0に
       '--base',
       'HEAD',
     ]);
-    expect(appended.code, appended.output).toBe(0);
-    expect(recorded(appended.output), appended.output).toBeUndefined();
-    expect(appended.output).toContain('比較元: main（.rein.jsonのbase）\n');
+    expect(withBaseAppendedAfterScriptName.code, withBaseAppendedAfterScriptName.output).toBe(0);
+    expect(
+      executedArgs(withBaseAppendedAfterScriptName.output),
+      withBaseAppendedAfterScriptName.output,
+    ).toBeUndefined();
+    expect(withBaseAppendedAfterScriptName.output).toContain(
+      unspecifiedBaseShownBecauseNothingIsTargeted,
+    );
 
-    // 変更はあるが、拡張子に当たらない。全件を対象にしない。
     await write(f, 'docs/guide.md', '# changed\n');
-    const unmatched = expectSuccess(changed(f, ['--ext', '.ts']));
-    expect(recorded(unmatched.output), unmatched.output).toBeUndefined();
-    expect(unmatched.output).toContain('変更したファイルがありません。コマンドを実行しません');
+    const withOnlyChangesOutsideExt = expectSuccess(changed(f, ['--ext', '.ts']));
+    expect(
+      executedArgs(withOnlyChangesOutsideExt.output),
+      withOnlyChangesOutsideExt.output,
+    ).toBeUndefined();
+    expect(withOnlyChangesOutsideExt.output).toContain(
+      '変更したファイルがありません。コマンドを実行しません',
+    );
   });
 }, 60000);
 
 test('--baseで比較元を指定すれば、その実行だけ、指定した参照からの変更を渡す', async () => {
   await fixture(changedFiles, async (f) => {
-    await worked(f);
-    // HEADを比較元にすると、作業ブランチでcommitした変更は渡さない。
+    await installOnMainThenChangeWorkBranchInEveryWay(f);
     const uncommitted = [
       './-notes.ts',
       'docs/guide.md',
@@ -291,32 +292,35 @@ test('--baseで比較元を指定すれば、その実行だけ、指定した�
       'src/新しい file.ts',
     ];
     const overridden = expectSuccess(changed(f, ['--base', 'HEAD']));
-    expect(recorded(overridden.output), overridden.output).toEqual(uncommitted);
+    expect(executedArgs(overridden.output), overridden.output).toEqual(uncommitted);
     expect(overridden.output).toContain('比較元: HEAD（実行時の指定）');
-    // 起動したコマンドをそのまま案内するので、再実行も同じ比較元になる。
-    expect(overridden.output).toContain('runtime.mjs changed --base HEAD -- ');
+    const launchedCommandShownAsRerunKeepingSameBase = 'runtime.mjs changed --base HEAD -- ';
+    expect(overridden.output).toContain(launchedCommandShownAsRerunKeepingSameBase);
     const assigned = expectSuccess(changed(f, ['--base=HEAD']));
-    expect(recorded(assigned.output), assigned.output).toEqual(uncommitted);
-    // changedを呼ばないscriptの名前を引き継いだ環境では、その名前を案内しない。scriptから起動したシェルがこれに当たる。
+    expect(executedArgs(assigned.output), assigned.output).toEqual(uncommitted);
     const inherited = expectSuccess(
       changed(f, ['--base', 'HEAD'], { npm_lifecycle_event: 'check' }),
     );
-    expect(inherited.output).toContain('runtime.mjs changed --base HEAD -- ');
+    expect(inherited.output).toContain(launchedCommandShownAsRerunKeepingSameBase);
     expect(inherited.output).not.toContain('再実行: bun run');
-    // --baseを複数書いたら、最後の指定を使う。
-    const last = expectSuccess(changed(f, ['--base', 'no-such-ref', '--base', 'HEAD']));
-    expect(recorded(last.output), last.output).toEqual(uncommitted);
+    const usingLastOfTwoBaseOptions = expectSuccess(
+      changed(f, ['--base', 'no-such-ref', '--base', 'HEAD']),
+    );
+    expect(
+      executedArgs(usingLastOfTwoBaseOptions.output),
+      usingLastOfTwoBaseOptions.output,
+    ).toEqual(uncommitted);
 
     const narrowed = expectSuccess(changed(f, ['--ext', '.ts', '--base', 'HEAD']));
-    expect(recorded(narrowed.output), narrowed.output).toEqual(changedTypeScriptPaths);
+    expect(executedArgs(narrowed.output), narrowed.output).toEqual(uncommittedTypeScriptPaths);
 
-    // scriptに書いた--baseは、script名の案内で再実行しても同じ比較元になる。
-    const script = expectSuccess(run(f, ['run', 'lint:head']));
-    expect(recorded(script.output), script.output).toEqual(['src/staged.tsx']);
-    expect(script.output).toContain('再実行: bun run lint:head');
+    const fromScriptWritingBase = expectSuccess(run(f, ['run', 'lint:head']));
+    expect(executedArgs(fromScriptWritingBase.output), fromScriptWritingBase.output).toEqual([
+      'src/staged.tsx',
+    ]);
+    expect(fromScriptWritingBase.output).toContain('再実行: bun run lint:head');
 
-    // --の後の--baseは、実行するコマンドの引数であり、比較元にしない。
-    const passed = run(f, [
+    const withBaseAfterDoubleDashAsCommandArg = run(f, [
       'scripts/rein/runtime.mjs',
       'changed',
       '--ext',
@@ -327,8 +331,14 @@ test('--baseで比較元を指定すれば、その実行だけ、指定した�
       '--base',
       'no-such-ref',
     ]);
-    expect(passed.code, passed.output).toBe(0);
-    expect(recorded(passed.output), passed.output).toEqual([
+    expect(
+      withBaseAfterDoubleDashAsCommandArg.code,
+      withBaseAfterDoubleDashAsCommandArg.output,
+    ).toBe(0);
+    expect(
+      executedArgs(withBaseAfterDoubleDashAsCommandArg.output),
+      withBaseAfterDoubleDashAsCommandArg.output,
+    ).toEqual([
       '--base',
       'no-such-ref',
       './-notes.ts',
@@ -338,7 +348,7 @@ test('--baseで比較元を指定すれば、その実行だけ、指定した�
       'src/moved.ts',
       'src/新しい file.ts',
     ]);
-    expect(passed.output).not.toContain('比較元:');
+    expect(withBaseAfterDoubleDashAsCommandArg.output).not.toContain('比較元:');
   });
 }, 60000);
 
@@ -354,38 +364,37 @@ test('.rein.jsonのbaseより、--baseに指定した参照を比較元にする
       '.rein.jsonのbaseをGitのcommitとして読めません: no-such-ref',
     );
     const overridden = expectSuccess(changed(f, ['--ext', '.ts', '--base', 'HEAD']));
-    expect(recorded(overridden.output), overridden.output).toEqual(['src/input.ts']);
+    expect(executedArgs(overridden.output), overridden.output).toEqual(['src/input.ts']);
   });
 }, 60000);
 
 test('REIN_BASEで比較元を指定すれば、changedはその参照からの変更を渡す', async () => {
   await fixture(changedFiles, async (f) => {
-    await worked(f);
+    await installOnMainThenChangeWorkBranchInEveryWay(f);
     const specified = expectSuccess(changed(f, ['--ext', '.ts'], { REIN_BASE: 'HEAD' }));
-    // HEADを比較元にすると、作業ブランチでcommitした変更は渡さない。
-    expect(recorded(specified.output), specified.output).toEqual(changedTypeScriptPaths);
+    expect(executedArgs(specified.output), specified.output).toEqual(uncommittedTypeScriptPaths);
     expect(specified.output).toContain('比較元: HEAD（REIN_BASEの指定）');
-    // 案内のとおりに再実行すると、同じ比較元を使う。
     expect(specified.output).toMatch(/再実行: REIN_BASE=HEAD bun \S+runtime\.mjs changed /);
 
     const script = expectSuccess(run(f, ['run', 'lint:feedback'], { REIN_BASE: 'HEAD' }));
     expect(script.output).toContain('再実行: REIN_BASE=HEAD bun run lint:feedback');
 
-    // --の前の--baseは、REIN_BASEより優先する。
-    const overridden = changed(f, ['--ext', '.tsx', '--base', 'HEAD'], {
+    const baseOptionOverridingReinBase = changed(f, ['--ext', '.tsx', '--base', 'HEAD'], {
       REIN_BASE: 'no-such-ref',
     });
-    expect(overridden.code, overridden.output).toBe(0);
-    expect(recorded(overridden.output), overridden.output).toEqual(['src/staged.tsx']);
-    expect(overridden.output).toContain('比較元: HEAD（実行時の指定）');
-    // --baseが比較元になった実行の案内は、使わなかった環境変数の指定を含めない。
-    expect(overridden.output).not.toContain('再実行: REIN_BASE=');
+    expect(baseOptionOverridingReinBase.code, baseOptionOverridingReinBase.output).toBe(0);
+    expect(
+      executedArgs(baseOptionOverridingReinBase.output),
+      baseOptionOverridingReinBase.output,
+    ).toEqual(['src/staged.tsx']);
+    expect(baseOptionOverridingReinBase.output).toContain('比較元: HEAD（実行時の指定）');
+    expect(baseOptionOverridingReinBase.output).not.toContain('再実行: REIN_BASE=');
 
-    // 前後の空白は、参照に含めない。
-    const padded = expectSuccess(changed(f, ['--ext', '.tsx'], { REIN_BASE: ' HEAD ' }));
-    expect(padded.output).toContain('比較元: HEAD（REIN_BASEの指定）');
+    const withSpacePaddedReinBase = expectSuccess(
+      changed(f, ['--ext', '.tsx'], { REIN_BASE: ' HEAD ' }),
+    );
+    expect(withSpacePaddedReinBase.output).toContain('比較元: HEAD（REIN_BASEの指定）');
 
-    // 指定は、この実行の比較元である。起動するコマンドへ引き継がない。入れ子の実行が、別のrepoで同じ参照を読むためである。
     const inherited = run(
       f,
       [
@@ -401,7 +410,10 @@ test('REIN_BASEで比較元を指定すれば、changedはその参照からの�
       { REIN_BASE: 'HEAD' },
     );
     expect(inherited.code, inherited.output).toBe(0);
-    expect(inherited.output).toContain('INHERITED=none');
+    expect(
+      inherited.output,
+      'REIN_BASEはこの実行の比較元である。入れ子の実行が別のrepoで同じ参照を読まないよう、起動するコマンドへ引き継がない',
+    ).toContain('INHERITED=none');
   });
 }, 60000);
 
@@ -416,7 +428,7 @@ for (const { value, diagnostic } of [
     await installedFixture(changedFiles, async (f) => {
       await write(f, 'src/input.ts', 'export const value = 2;\n');
       const result = expectFailure(changed(f, [], { REIN_BASE: value }));
-      expect(recorded(result.output), result.output).toBeUndefined();
+      expect(executedArgs(result.output), result.output).toBeUndefined();
       expect(result.output).toContain(diagnostic);
     });
   }, 60000);
@@ -430,20 +442,24 @@ test('REIN_BASEを付けて起動したscriptの中のcheck:affectedとchanged�
     await write(f, 'src/input.ts', 'export const value = 2;\n');
     const result = expectSuccess(run(f, ['run', 'feedback:both'], { REIN_BASE: 'HEAD' }));
     expect(result.output.match(/^比較元: HEAD（REIN_BASEの指定）$/gm)).toHaveLength(2);
-    // commitした変更は、どちらの操作の対象にもならない。
-    expect(result.output).not.toContain('src/committed.ts');
-    expect(recorded(result.output), result.output).toEqual(['--max-warnings', '0', 'src/input.ts']);
+    expect(result.output, 'commitした変更は、どちらの操作の対象にもならない').not.toContain(
+      'src/committed.ts',
+    );
+    expect(executedArgs(result.output), result.output).toEqual([
+      '--max-warnings',
+      '0',
+      'src/input.ts',
+    ]);
   });
 }, 60000);
 
-test('--baseに指定した参照から変更がなければ、commitした変更があってもコマンドを実行しない', async () => {
+test('--baseに指定した参照から変更がなければ、commitした変更があってもコマンドを実行せず、どの比較元で0件だったかを表示する', async () => {
   await installedFixture(changedFiles, async (f) => {
     git(f.repo, 'checkout', '-b', 'work');
     await write(f, 'src/committed.ts', 'export const committed = 1;\n');
     commitFixture(f.repo, 'committed');
     const result = expectSuccess(changed(f, ['--base', 'HEAD']));
-    expect(recorded(result.output), result.output).toBeUndefined();
-    // 対象が0件でも、どの比較元で0件だったかを表示する。
+    expect(executedArgs(result.output), result.output).toBeUndefined();
     expect(result.output).toContain('比較元: HEAD（実行時の指定）');
     expect(result.output).toContain('変更したファイルがありません。コマンドを実行しません');
   });
@@ -453,7 +469,7 @@ test('--baseに指定した参照をcommitとして読めなければ、コマ�
   await installedFixture(changedFiles, async (f) => {
     await write(f, 'src/input.ts', 'export const value = 2;\n');
     const result = expectFailure(changed(f, ['--base', 'no-such-ref']));
-    expect(recorded(result.output), result.output).toBeUndefined();
+    expect(executedArgs(result.output), result.output).toBeUndefined();
     expect(result.output).toContain(
       '--baseに指定した参照をGitのcommitとして読めません: no-such-ref',
     );
@@ -462,18 +478,20 @@ test('--baseに指定した参照をcommitとして読めなければ、コマ�
 
 test('--baseに指定した参照とHEADに分岐点がなければ、コマンドを実行せず、参照を示して非ゼロ終了する', async () => {
   await installedFixture(changedFiles, async (f) => {
-    // 履歴を共有しないbranch。浅いcloneでも同じ状態になる。
-    git(f.repo, 'checkout', '-q', '--orphan', 'unrelated');
+    const branchSharingNoHistoryAsInShallowClone = 'unrelated';
+    git(f.repo, 'checkout', '-q', '--orphan', branchSharingNoHistoryAsInShallowClone);
     commitFixture(f.repo, 'unrelated');
     git(f.repo, 'checkout', '-q', 'main');
     await write(f, 'src/input.ts', 'export const value = 2;\n');
-    const result = expectFailure(changed(f, ['--base', 'unrelated']));
-    expect(recorded(result.output), result.output).toBeUndefined();
+    const result = expectFailure(changed(f, ['--base', branchSharingNoHistoryAsInShallowClone]));
+    expect(executedArgs(result.output), result.output).toBeUndefined();
     expect(result.output).toContain(
       '--baseに指定した参照とHEADの分岐点を求められません: unrelated',
     );
-    const specified = expectFailure(changed(f, [], { REIN_BASE: 'unrelated' }));
-    expect(recorded(specified.output), specified.output).toBeUndefined();
+    const specified = expectFailure(
+      changed(f, [], { REIN_BASE: branchSharingNoHistoryAsInShallowClone }),
+    );
+    expect(executedArgs(specified.output), specified.output).toBeUndefined();
     expect(specified.output).toContain(
       'REIN_BASEに指定した参照とHEADの分岐点を求められません: unrelated',
     );
@@ -485,9 +503,7 @@ test('lintとformatのscriptがあっても、起動したscriptの名前を再�
     check: 'bun test ./test',
     'lint:feedback': 'bun scripts/rein/runtime.mjs changed -- bun tools/record-args.ts lint',
     'format:feedback': 'bun scripts/rein/runtime.mjs changed -- bun tools/record-args.ts format',
-    // 補助と関係のない、同じ名前のscript。
     'check:changed': 'echo unrelated',
-    // 実行部のパスを引用して書いたscript。
     'lint:quoted': 'bun "scripts/rein/runtime.mjs" changed -- bun tools/record-args.ts quoted',
   };
   const both = {
@@ -503,13 +519,12 @@ test('lintとformatのscriptがあっても、起動したscriptの名前を再�
   await installedFixture(both, async (f) => {
     await write(f, 'src/input.ts', 'export const value = 2;\n');
     const format = expectSuccess(run(f, ['run', 'format:feedback']));
-    expect(recorded(format.output), format.output).toEqual(['format', 'src/input.ts']);
+    expect(executedArgs(format.output), format.output).toEqual(['format', 'src/input.ts']);
     expect(format.output).toContain('再実行: bun run format:feedback');
     const quoted = expectSuccess(run(f, ['run', 'lint:quoted']));
     expect(quoted.output).toContain('再実行: bun run lint:quoted');
 
-    // scriptを通さずに起動したら、どのscriptの名前も案内しない。空白を含む引数は引用する。
-    const direct = run(f, [
+    const launchedWithoutPackageScript = run(f, [
       'scripts/rein/runtime.mjs',
       'changed',
       '--',
@@ -517,11 +532,11 @@ test('lintとformatのscriptがあっても、起動したscriptの名前を再�
       'tools/record-args.ts',
       'two words',
     ]);
-    expect(direct.code, direct.output).toBe(0);
-    expect(direct.output).toMatch(
+    expect(launchedWithoutPackageScript.code, launchedWithoutPackageScript.output).toBe(0);
+    expect(launchedWithoutPackageScript.output).toMatch(
       /再実行: bun \S+runtime\.mjs changed -- \S+ tools\/record-args\.ts 'two words'\n/,
     );
-    expect(direct.output).not.toContain('再実行: bun run');
+    expect(launchedWithoutPackageScript.output).not.toContain('再実行: bun run');
   });
 }, 60000);
 
@@ -529,16 +544,16 @@ test('コマンドが非ゼロ終了したら、その終了コードを表示�
   await installedFixture(changedFiles, async (f) => {
     await write(f, 'src/input.ts', 'export const value = 2;\n');
     const result = expectFailure(changed(f, [], { RECORD_EXIT: '3' }));
-    expect(recorded(result.output), result.output).toEqual(['src/input.ts']);
-    // 失敗の理由を示す行は、コマンドの終了コードを示す1行だけである。
-    expect(
-      result.output.split('\n').filter((line) => line.includes('未完了')),
-      result.output,
-    ).toEqual(['rein未完了: 検査失敗または取消: 3']);
+    expect(executedArgs(result.output), result.output).toEqual(['src/input.ts']);
+    const failureReasonLines = result.output.split('\n').filter((line) => line.includes('未完了'));
+    expect(failureReasonLines, result.output).toEqual(['rein未完了: 検査失敗または取消: 3']);
   });
 }, 60000);
 
-for (const { args, diagnostic } of [
+const extMatchingNoPathIsNotSuccessWithZeroTargets =
+  'どのパスにも当たらない拡張子の指定を、対象0件の成功にしない';
+
+for (const { args, diagnostic, because } of [
   {
     args: ['changed'],
     diagnostic:
@@ -569,31 +584,34 @@ for (const { args, diagnostic } of [
     args: ['changed', '--base', '--ext', '.ts', '--', 'true'],
     diagnostic: '--baseには参照を指定してください: --base --ext .ts',
   },
-  // --extの値がないときは、--baseがあっても--baseの診断にしない。
   {
     args: ['changed', '--base', 'HEAD', '--ext', '--', 'true'],
     diagnostic:
       'changedの指定は--ext <拡張子>と--base <参照>と--git-rootだけです: --base HEAD --ext',
+    because: '--extの値がないときは、--baseがあっても--baseの診断にしない',
   },
   {
     args: ['changed', '--base=', '--', 'true'],
     diagnostic: '--baseには参照を指定してください: --base=',
   },
-  // どのパスにも当たらない拡張子の指定を、対象0件の成功にしない。
   {
     args: ['changed', '--ext', ',', '--', 'true'],
     diagnostic: '--extには拡張子をカンマ区切りで指定してください: ,',
+    because: extMatchingNoPathIsNotSuccessWithZeroTargets,
   },
   {
     args: ['changed', '--ext', '*.ts', '--', 'true'],
     diagnostic: '--extには拡張子をカンマ区切りで指定してください: *.ts',
+    because: extMatchingNoPathIsNotSuccessWithZeroTargets,
   },
   {
     args: ['changed', '--ext', 'ts tsx', '--', 'true'],
     diagnostic: '--extには拡張子をカンマ区切りで指定してください: ts tsx',
+    because: extMatchingNoPathIsNotSuccessWithZeroTargets,
   },
 ]) {
-  test(`changedの引数が「${args.slice(1).join(' ')}」なら、診断を表示して止まる`, async () => {
+  const reason = because === undefined ? '' : `。${because}`;
+  test(`changedの引数が「${args.slice(1).join(' ')}」なら、診断を表示して止まる${reason}`, async () => {
     await installedFixture(changedFiles, async (f) => {
       await write(f, 'src/input.ts', 'export const value = 2;\n');
       const result = expectFailure(run(f, ['scripts/rein/runtime.mjs', ...args]));

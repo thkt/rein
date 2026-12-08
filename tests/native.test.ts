@@ -1,7 +1,7 @@
 import {
   applyFeedback,
-  observations,
-  traceFile,
+  tracedExecutionsInWrittenOrder,
+  feedbackTraceFile,
   config as batchConfig,
   files as batchFiles,
   run as runFeedback,
@@ -9,7 +9,7 @@ import {
 import { expect, test } from 'bun:test';
 import { writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import { commitFixture, failedLine, fixture, git, header } from './support/runner-affected.ts';
+import { commitFixture, bunFailedLine, fixture, git, header } from './support/runner-affected.ts';
 import type { Fixture } from './support/runner-affected.ts';
 import { expectFailure, expectSuccess } from './support/command-exit.ts';
 import { useGeneratedSkill } from './support/rein-skill.ts';
@@ -21,7 +21,7 @@ function run(f: Fixture, args: string[], env: NodeJS.ProcessEnv = {}) {
     f,
     args,
     {
-      FEEDBACK_TRACE: traceFile(f),
+      FEEDBACK_TRACE: feedbackTraceFile(f),
       FEEDBACK_LOAD_BRANCH: '0',
       ...env,
     },
@@ -71,24 +71,26 @@ export function observe(name: string) {
 async function installed(f: Fixture) {
   expectSuccess(applyFeedback(f, 'bun run check:affected', run));
   commitFixture(f.repo, 'configured');
-  await writeFile(traceFile(f), '');
+  await writeFile(feedbackTraceFile(f), '');
 }
 
-// seedは最初の全件実行で記録を作るための変更、changedはその後に関連選択を確かめる変更である。
 const importedInput = {
   path: 'src/imported.ts',
-  seed: 'export const value = 1;\n// seed\n',
-  changed: 'export const value = 2;\n',
+  contentForRecordingFullRun: 'export const value = 1;\n// seed\n',
+  contentForRelatedSelection: 'export const value = 2;\n',
 };
 const childInput = {
   path: 'src/child.ts',
-  seed: 'export const value = 1;\n// seed\n',
-  changed: 'export const value = 2;\n',
+  contentForRecordingFullRun: 'export const value = 1;\n// seed\n',
+  contentForRelatedSelection: 'export const value = 2;\n',
 };
-const fileInput = { path: 'data/value.json', seed: '{"value":1}\n ', changed: '{"value":2}\n' };
+const fileInput = {
+  path: 'data/value.json',
+  contentForRecordingFullRun: '{"value":1}\n ',
+  contentForRelatedSelection: '{"value":2}\n',
+};
 
 const plain = {};
-// Bunは色付きの出力で、--changedの選択の診断にも色を付ける。
 const colored = { FORCE_COLOR: '1', NO_COLOR: undefined };
 
 for (const { name, inputs, env, selected, selection } of [
@@ -132,16 +134,21 @@ for (const { name, inputs, env, selected, selection } of [
     await fixture(files, async (f) => {
       await installed(f);
       for (const input of inputs) {
-        await writeFile(join(f.repo, input.path), input.seed);
+        await writeFile(join(f.repo, input.path), input.contentForRecordingFullRun);
       }
       expectSuccess(run(f, ['run', 'check:affected'], env));
-      expect((await observations(f)).toSorted()).toEqual(['child', 'file', 'import', 'unrelated']);
-      await writeFile(traceFile(f), '');
+      expect((await tracedExecutionsInWrittenOrder(f)).toSorted()).toEqual([
+        'child',
+        'file',
+        'import',
+        'unrelated',
+      ]);
+      await writeFile(feedbackTraceFile(f), '');
       for (const input of inputs) {
-        await writeFile(join(f.repo, input.path), input.changed);
+        await writeFile(join(f.repo, input.path), input.contentForRelatedSelection);
       }
       const result = expectSuccess(run(f, ['run', 'check:affected'], env));
-      expect((await observations(f)).toSorted(), result.output).toEqual(selected);
+      expect((await tracedExecutionsInWrittenOrder(f)).toSorted(), result.output).toEqual(selected);
       expect(result.output).toContain('quality候補: 4');
       expect(result.output).toContain(selection);
       expect(result.output).not.toContain('quality全件の理由:');
@@ -165,14 +172,19 @@ test('依存記録にも明示依存にもない入力の変更は、全quality�
       await installed(f);
       await writeFile(join(f.repo, 'data/value.json'), '{"value":1}\n ');
       expectSuccess(run(f, ['run', 'check:affected']));
-      expect((await observations(f)).toSorted()).toEqual(['child', 'file', 'import', 'unrelated']);
+      expect((await tracedExecutionsInWrittenOrder(f)).toSorted()).toEqual([
+        'child',
+        'file',
+        'import',
+        'unrelated',
+      ]);
       await writeFile(join(f.repo, 'data/value.json'), '{"value":3}\n');
       expect(git(f.repo, 'diff', '--name-only')).toBe('data/value.json');
-      await writeFile(traceFile(f), '');
+      await writeFile(feedbackTraceFile(f), '');
 
       const failed = expectFailure(run(f, ['run', 'check:affected']));
-      expect(failed.output).toContain(failedLine('file'));
-      expect((await observations(f)).toSorted(), failed.output).toEqual([
+      expect(failed.output).toContain(bunFailedLine('file'));
+      expect((await tracedExecutionsInWrittenOrder(f)).toSorted(), failed.output).toEqual([
         'child',
         'file',
         'import',
@@ -183,7 +195,6 @@ test('依存記録にも明示依存にもない入力の変更は、全quality�
   );
 }, 60000);
 
-// importは1回目のBunの--changedで、fileは明示依存として2回目の実行で選ばれる。
 test('2回に分けて実行した関連qualityがすべてskipされると、成功にしない', async () => {
   await fixture(
     {
@@ -201,11 +212,11 @@ test('2回に分けて実行した関連qualityがすべてskipされると、�
       await installed(f);
       await writeFile(join(f.repo, 'src/imported.ts'), 'export const value = 2;\n');
       expectSuccess(run(f, ['run', 'check:affected']));
-      await writeFile(traceFile(f), '');
+      await writeFile(feedbackTraceFile(f), '');
       await writeFile(join(f.repo, 'src/imported.ts'), 'export const value = 4;\n');
       const skipped = expectFailure(run(f, ['run', 'check:affected']));
       expect(skipped.output).toContain('未実行: 選択したテストがすべてskipされています');
-      expect(await observations(f)).toEqual([]);
+      expect(await tracedExecutionsInWrittenOrder(f)).toEqual([]);
     },
   );
 }, 60000);
@@ -223,14 +234,14 @@ test('依存記録に変更した入力が載っていなくても、その入�
       await installed(f);
       await writeFile(join(f.repo, 'src/imported.ts'), 'export const value = 1;\n// seed\n');
       expectSuccess(run(f, ['run', 'check:affected']));
-      expect((await observations(f)).toSorted()).toEqual([
+      expect((await tracedExecutionsInWrittenOrder(f)).toSorted()).toEqual([
         'child',
         'file',
         'import',
         'native-only',
         'unrelated',
       ]);
-      await writeFile(traceFile(f), '');
+      await writeFile(feedbackTraceFile(f), '');
       await writeFile(join(f.repo, 'src/imported.ts'), 'export const value = 2;\n');
       expect(git(f.repo, 'diff', '--name-only')).toBe('src/imported.ts');
       const native = run(f, [
@@ -244,10 +255,13 @@ test('依存記録に変更した入力が載っていなくても、その入�
         './test/unrelated.test.ts',
       ]);
       expect(native.code, native.output).toBe(0);
-      expect((await observations(f)).toSorted()).toEqual(['import', 'native-only']);
-      await writeFile(traceFile(f), '');
+      expect((await tracedExecutionsInWrittenOrder(f)).toSorted()).toEqual([
+        'import',
+        'native-only',
+      ]);
+      await writeFile(feedbackTraceFile(f), '');
       const affected = expectSuccess(run(f, ['run', 'check:affected']));
-      expect((await observations(f)).toSorted(), affected.output).toEqual([
+      expect((await tracedExecutionsInWrittenOrder(f)).toSorted(), affected.output).toEqual([
         'file',
         'import',
         'native-only',

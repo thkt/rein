@@ -75,20 +75,20 @@ for (const [manager, runner] of [
         const classified = runScript('check:classification');
         expect(classified).toContain(`再実行: ${manager} run check:classification`);
         expect(classified).not.toContain(`再実行: ${otherManager} run`);
-        // npmは、--の後に書いた引数だけをscriptへ渡す。案内のとおりに呼ぶと、パスの一覧が出る。
-        const listing = `${manager} run check:classification${manager === 'npm' ? ' --' : ''} --json`;
+        const guidedListing = `${manager} run check:classification${manager === 'npm' ? ' --' : ''} --json`;
         expect(classified).toContain(
-          `分類: all 3件、quality 2件、assurance 1件（パスの一覧: ${listing}）`,
+          `分類: all 3件、quality 2件、assurance 1件（パスの一覧: ${guidedListing}）`,
         );
-        const listed = spawnSync('/bin/sh', ['-c', listing], {
+        const listedAsGuided = spawnSync('/bin/sh', ['-c', guidedListing], {
           cwd: f.repo,
           encoding: 'utf8',
           timeout: 30000,
           env: baseEnv(f),
         });
-        expect(listed.status, listed.stdout + listed.stderr).toBe(0);
-        // package managerは、JSONの前に、起動したscriptを標準出力へ表示する。
-        expect(JSON.parse(listed.stdout.slice(listed.stdout.indexOf('{')))).toMatchObject({
+        expect(listedAsGuided.status, listedAsGuided.stdout + listedAsGuided.stderr).toBe(0);
+        expect(
+          JSON.parse(listedAsGuided.stdout.slice(listedAsGuided.stdout.indexOf('{'))),
+        ).toMatchObject({
           assurance: ['test/assurance.test.ts'],
         });
         const affected = runScript('check:affected');
@@ -129,8 +129,8 @@ test('prepared', () => {
 `,
     },
     async (f) => {
-      const log = join(f.signals, 'prepare.log');
-      const ready = join(f.signals, 'ready');
+      const log = join(f.signalsOutsideRepo, 'prepare.log');
+      const ready = join(f.signalsOutsideRepo, 'ready');
       const env = { PREPARE_LOG: log, PREPARE_READY: ready };
       await writeFile(log, '');
       apply(f);
@@ -154,19 +154,17 @@ test('prepared', () => {
       expectOutputNotToContain(failed, 'PREPARED_QUALITY', 'QUALITY_B');
       expect(await readFile(log, 'utf8')).toBe('prepare\n');
 
-      // 準備の失敗の後も、次の実行は準備からやり直す。
-      const repaired = expectSuccess(await feedback('0'));
-      expectOutputToContain(repaired, 'PREPARED_QUALITY', 'QUALITY_B');
+      const preparedAgainAfterFailure = expectSuccess(await feedback('0'));
+      expectOutputToContain(preparedAgainAfterFailure, 'PREPARED_QUALITY', 'QUALITY_B');
       expect(await readFile(log, 'utf8')).toBe('prepare\ntest\n');
     },
   );
 });
 
-test('生成入口は新規qualityを収集し、未知入力を既知依存と混ぜても全qualityへ広げる', async () => {
+test('生成入口は、最初の全件実行で依存記録を作った後に、新規qualityを収集し、未知入力を既知依存と混ぜても全qualityへ広げる', async () => {
   await fixture(files, async (f) => {
     apply(f);
     commitFixture(f.repo, 'configured');
-    // 最初の全件実行で依存記録を作る。
     await writeFile(join(f.repo, 'src/input.ts'), 'export const value = 2;\n');
     expectSuccess(run(f, ['run', 'check:affected']));
     await writeFile(
@@ -181,107 +179,112 @@ test('生成入口は新規qualityを収集し、未知入力を既知依存と�
   });
 });
 
-// diagnosticは、出力のうち1行に一致する正規表現である。行の末尾まで一致させ、余分な表示がないことも確かめる。
-for (const { scenario, command, source, diagnostic } of [
+for (const { scenario, command, source, wholeDiagnosticLine, because } of [
   {
     scenario: '失敗',
     command: 'check:classification',
     source: "console.error('COLLECTION_FAILURE'); process.exit(7);\n",
-    diagnostic: /^COLLECTION_FAILURE$[\s\S]*^rein未完了: 検査失敗または取消: 7$/m,
+    wholeDiagnosticLine: /^COLLECTION_FAILURE$[\s\S]*^rein未完了: 検査失敗または取消: 7$/m,
   },
   {
     scenario: '失敗',
     command: 'check:affected',
     source: "console.error('COLLECTION_FAILURE'); process.exit(7);\n",
-    diagnostic: /^COLLECTION_FAILURE$[\s\S]*^rein未完了: 検査失敗または取消: 7$/m,
+    wholeDiagnosticLine: /^COLLECTION_FAILURE$[\s\S]*^rein未完了: 検査失敗または取消: 7$/m,
   },
   {
     scenario: 'JSONでない出力',
     command: 'check:classification',
     source: "console.log('not JSON');\n",
-    diagnostic:
+    wholeDiagnosticLine:
       /^rein未完了: 収集用コマンドの標準出力をJSONとして読めません。標準出力にはJSONの文字列配列だけを出し、診断は標準エラーへ出してください。理由: .+。標準出力の先頭: "not JSON\\n"$/m,
   },
   {
     scenario: '空の出力',
     command: 'check:classification',
     source: '\n',
-    diagnostic:
+    wholeDiagnosticLine:
       /^rein未完了: 収集用コマンドの標準出力をJSONとして読めません。.+。標準出力の先頭: ""$/m,
   },
   {
-    // 標準出力は、先頭と末尾の200文字だけを表示する。理由も200文字までにする。
     scenario: '長い出力',
+    because: '標準出力は、先頭と末尾の200文字だけを表示する。理由も200文字までにする',
     command: 'check:classification',
     source: "console.log('x'.repeat(200) + 'MIDDLE'.repeat(100) + 'y'.repeat(199));\n",
-    diagnostic:
+    wholeDiagnosticLine:
       /^rein未完了: 収集用コマンドの標準出力をJSONとして読めません。標準出力にはJSONの文字列配列だけを出し、診断は標準エラーへ出してください。理由: [^\n]{1,200}。標準出力の先頭: "x{200}"。標準出力の末尾: "y{199}\\n"$/m,
   },
   {
-    // 改行を含めてちょうど200文字の出力は、先頭だけで全体が見えるので、末尾を示さない。
     scenario: 'ちょうど200文字の出力',
+    because: '改行を含めてちょうど200文字の出力は、先頭だけで全体が見えるので、末尾を示さない',
     command: 'check:classification',
     source: "console.log('x'.repeat(199));\n",
-    diagnostic:
+    wholeDiagnosticLine:
       /^rein未完了: 収集用コマンドの標準出力をJSONとして読めません。.+。標準出力の先頭: "x{199}\\n"$/m,
   },
   {
     scenario: '201文字の出力',
     command: 'check:classification',
     source: "console.log('x'.repeat(200));\n",
-    diagnostic:
+    wholeDiagnosticLine:
       /^rein未完了: 収集用コマンドの標準出力をJSONとして読めません。.+。標準出力の先頭: "x{200}"。標準出力の末尾: "x{199}\\n"$/m,
   },
   {
-    // Bunの理由の文は、読めなかった文字を含む。色付きの警告のエスケープ文字も、診断の行を崩さない。
     scenario: '制御文字で始まる出力',
+    because:
+      'Bunの理由の文は、読めなかった文字を含む。色付きの警告のエスケープ文字も、診断の行を崩さない',
     command: 'check:classification',
     source: "console.log('\\u001b[33mwarn\\u001b[0m');\n",
-    diagnostic: /^rein未完了: 収集用コマンドの標準出力をJSONとして読めません。[^\p{Cc}]+$/mu,
+    wholeDiagnosticLine:
+      /^rein未完了: 収集用コマンドの標準出力をJSONとして読めません。[^\p{Cc}]+$/mu,
   },
   {
     scenario: 'repoの外を指すパス',
     command: 'check:classification',
     source: `console.log('["test/a.test.ts","test/b.test.ts","test/assurance.test.ts","../outside.test.ts"]');\n`,
-    diagnostic: /^rein未完了: repo相対パスが必要です: \.\.\/outside\.test\.ts$/m,
+    wholeDiagnosticLine: /^rein未完了: repo相対パスが必要です: \.\.\/outside\.test\.ts$/m,
   },
   {
-    // JSONとして読めても、空でない文字列だけの配列でなければ、混ざった出力とは別の診断にする。
     scenario: '配列でないJSON',
+    because:
+      'JSONとして読めても、空でない文字列だけの配列でなければ、混ざった出力とは別の診断にする',
     command: 'check:classification',
     source: "console.log('{}');\n",
-    diagnostic:
+    wholeDiagnosticLine:
       /^rein未完了: 収集用コマンドの標準出力はJSONですが、空でない文字列だけの配列ではありません。標準出力の先頭: "\{\}\\n"$/m,
   },
   {
     scenario: '空の文字列を含む配列',
     command: 'check:classification',
     source: `console.log('[""]');\n`,
-    diagnostic:
+    wholeDiagnosticLine:
       /^rein未完了: 収集用コマンドの標準出力はJSONですが、空でない文字列だけの配列ではありません。標準出力の先頭: "\[\\"\\"\]\\n"$/m,
   },
   {
     scenario: '重複したパス',
     command: 'check:classification',
     source: `console.log('["test/a.test.ts","test/b.test.ts","test/assurance.test.ts","test/a.test.ts"]');\n`,
-    diagnostic: /^rein未完了: 収集結果が重複しています$/m,
+    wholeDiagnosticLine: /^rein未完了: 収集結果が重複しています$/m,
   },
 ]) {
-  test(`導入後の収集が${scenario}なら、${command}を成功扱いしない`, async () => {
+  const reason = because === undefined ? '' : `（${because}）`;
+  test(`導入後の収集が${scenario}なら、${command}を成功扱いしない${reason}`, async () => {
     await fixture(files, async (f) => {
       apply(f);
       await writeFile(join(f.repo, 'scripts/collect.ts'), source);
       const before = await snapshot(f.repo);
       const result = expectFailure(run(f, ['run', command]));
-      expect(result.output).toMatch(diagnostic);
+      expect(result.output).toMatch(wholeDiagnosticLine);
       expectOutputNotToContain(result, 'QUALITY_A', 'ASSURANCE_RAN');
       expect(await snapshot(f.repo)).toEqual(before);
     });
   });
 }
 
-// allowSkippedの既定はtrueである。全件が未実行なら、許可していても成功にしない。
-for (const allowSkipped of [undefined, false]) {
+for (const { allowSkipped, setting } of [
+  { allowSkipped: undefined, setting: '既定のtrue' },
+  { allowSkipped: false, setting: 'false' },
+]) {
   const mixedCode = allowSkipped === false ? 1 : 0;
   const forbidden = '許可されていないskipがあります';
   const mixedDiagnostic = allowSkipped === false ? forbidden : '選択したqualityが成功しました';
@@ -289,7 +292,7 @@ for (const allowSkipped of [undefined, false]) {
     allowSkipped === false ? forbidden : '未実行: 選択したテストがすべてskipされています';
   for (const kind of ['skip', 'todo']) {
     const unexecuted = header + `test.${kind}('unexecuted', () => expect(1).toBe(2));\n`;
-    test(`Bun生成入口はallowSkipped=${String(allowSkipped)}で、${kind}を含む実行と全件の未実行を区別する`, async () => {
+    test(`Bun生成入口はallowSkipped=${setting}で、${kind}を含む実行と全件の未実行を区別し、全件の未実行は許可していても成功にしない`, async () => {
       await fixture(
         {
           ...files,
@@ -341,7 +344,6 @@ test('明示依存の入力とquality自身を同時に変更しても、変更�
     expect(mixed.output).toContain('CHANGED_QUALITY_B');
     expect(mixed.output).not.toContain('ASSURANCE_RAN');
     expect(mixed.code, mixed.output).toBe(1);
-    // テストが失敗した理由を示す行は、1回だけ表示する。
     expect(
       mixed.output.split('\n').filter((line) => line.includes('未完了')),
       mixed.output,
@@ -352,7 +354,6 @@ test('明示依存の入力とquality自身を同時に変更しても、変更�
   });
 }, 60000);
 
-// bはdata/value.jsonがあることを確かめる。data/value.jsonはbへ、改名先のdata/moved.jsonはaへ明示依存で対応する。
 const oldPathFiles = {
   ...files,
   '.rein.json': JSON.stringify({
@@ -383,7 +384,6 @@ for (const [action, oldPath] of [
         await unlink(join(f.repo, 'data/value.json'));
       } else {
         await rename(join(f.repo, 'data/value.json'), join(f.repo, 'data/moved.json'));
-        // 改名先も既知の入力にし、未知入力による全件実行で旧パスの欠落を隠さない。
         git(f.repo, 'add', 'data/value.json', 'data/moved.json');
       }
       const affected = run(f, ['run', 'check:feedback']);
@@ -401,23 +401,24 @@ test('未commitの設定Bで取得した記録を、設定Aへ戻して部分選
   await fixture(files, async (f) => {
     apply(f);
     commitFixture(f.repo, 'configuration A');
-    // 設定Bでは、bもassuranceである。
-    const alternate = {
+    const configurationBWhereBIsAlsoAssurance = {
       ...config,
       assurance: [...config.assurance, 'test/b.test.ts'],
     };
-    await writeFile(join(f.repo, '.rein.json'), JSON.stringify(alternate));
+    await writeFile(
+      join(f.repo, '.rein.json'),
+      JSON.stringify(configurationBWhereBIsAlsoAssurance),
+    );
     await writeFile(join(f.repo, 'src/input.ts'), 'export const value = 2;\n');
     const recordedWithB = expectSuccess(run(f, ['run', 'check:affected']));
     expect(recordedWithB.output).toContain('QUALITY_A');
     expectOutputNotToContain(recordedWithB, 'QUALITY_B', 'ASSURANCE_RAN');
-    // Gitの差分から設定変更が消えても、記録時の設定との不一致は残る。
     await writeFile(join(f.repo, '.rein.json'), files['.rein.json']);
     expect(git(f.repo, 'diff', '--name-only')).toBe('src/input.ts');
-    const restored = expectSuccess(run(f, ['run', 'check:feedback']));
-    expectOutputToContain(restored, 'QUALITY_A', 'QUALITY_B');
-    expect(restored.output).not.toContain('ASSURANCE_RAN');
-    expect(restored.output).toContain('quality全件の理由:');
+    const restoredToAWithRecordStillFromB = expectSuccess(run(f, ['run', 'check:feedback']));
+    expectOutputToContain(restoredToAWithRecordStillFromB, 'QUALITY_A', 'QUALITY_B');
+    expect(restoredToAWithRecordStillFromB.output).not.toContain('ASSURANCE_RAN');
+    expect(restoredToAWithRecordStillFromB.output).toContain('quality全件の理由:');
   });
 }, 60000);
 
@@ -441,10 +442,9 @@ test('bunArgsの--no-env-fileを生成入口でも保ち、外側のBunによる
     },
     async (f) => {
       const env = { [sentinel]: undefined };
-      // 保護引数がなければ、Bunがfixtureの.envを読むことを先に確認する。
-      const unprotected = run(f, ['test', './test/b.test.ts'], env);
-      expect(unprotected.code, unprotected.output).toBe(1);
-      expect(unprotected.output).toContain('fixture_only_no_secret');
+      const unprotectedBunReadingEnv = run(f, ['test', './test/b.test.ts'], env);
+      expect(unprotectedBunReadingEnv.code, unprotectedBunReadingEnv.output).toBe(1);
+      expect(unprotectedBunReadingEnv.output).toContain('fixture_only_no_secret');
       apply(f, ['--no-env-file']);
       commitFixture(f.repo, 'protected entrypoints');
       await writeFile(join(f.repo, 'src/input.ts'), 'export const value = 2;\n');

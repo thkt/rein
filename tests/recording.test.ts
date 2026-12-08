@@ -23,10 +23,10 @@ const base = {
   'scripts/collect.ts': files['scripts/collect.ts'],
 };
 
-// 比較先をASCIIエスケープで書き、実値と期待値が同時に文字化けして通ることを防ぐ。
-const expectJapanese = "expect(value).toBe('\\u65e5\\u672c\\u8a9e\\ud83c\\udf38');";
+const expectJapaneseViaMojibakeProofEscapes =
+  "expect(value).toBe('\\u65e5\\u672c\\u8a9e\\ud83c\\udf38');";
 const json = '{"value":"日本語🌸","count":7,"nested":{"enabled":true}}\n';
-const expectJson = `${expectJapanese} expect(data.count).toBe(7); expect(data.nested.enabled).toBe(true);`;
+const expectJson = `${expectJapaneseViaMojibakeProofEscapes} expect(data.count).toBe(7); expect(data.nested.enabled).toBe(true);`;
 
 test('依存を記録する実行でも、UnicodeとJSONを読むテストの結果を変えず、読んだファイルの変更でそのテストだけを選ぶ', async () => {
   await installedFixture(
@@ -35,7 +35,7 @@ test('依存を記録する実行でも、UnicodeとJSONを読むテストの結
       'src/text.ts': "export const value = '日本語🌸';\n",
       'data/value.json': json,
       'test/text.test.ts': `${header}import { value } from '../src/text.ts';
-test('text', () => { console.log('RAN_TEXT'); ${expectJapanese} });\n`,
+test('text', () => { console.log('RAN_TEXT'); ${expectJapaneseViaMojibakeProofEscapes} });\n`,
       'data/settings.toml': 'name = "feedback"\n',
       'test/toml.test.ts': `${header}import settings from '../data/settings.toml';
 test('toml', () => { console.log('RAN_TOML'); expect(settings.name).toBe('feedback'); });\n`,
@@ -69,14 +69,16 @@ test('json dynamic extensionless', () => { console.log('RAN_JSON_DYNAMIC_EXTENSI
       const tomlChanged = expectSuccess(run(f, ['run', 'check:affected']));
       expectPartialQuality(tomlChanged, 5, ['RAN_TOML'], ['RAN_TEXT']);
 
-      // JSONの変更は残したまま、もう1つのファイルを変える。戻すと記録のhashと食い違い、全件になる。
       await writeFile(
         join(f.repo, 'src/text.ts'),
         "export const value = '日本語🌸';\n// changed\n",
       );
-      const textChanged = expectSuccess(run(f, ['run', 'check:affected']));
-      expectOutputToContain(textChanged, 'RAN_TEXT', 'quality選択: 6');
-      expect(textChanged.output).not.toContain('quality全件の理由:');
+      const textChangedKeepingJsonChange = expectSuccess(run(f, ['run', 'check:affected']));
+      expectOutputToContain(textChangedKeepingJsonChange, 'RAN_TEXT', 'quality選択: 6');
+      expect(
+        textChangedKeepingJsonChange.output,
+        'JSONの変更を戻していれば、記録のhashと食い違って全件になる',
+      ).not.toContain('quality全件の理由:');
     },
   );
 });
@@ -114,7 +116,6 @@ const { inspect } = await import('./boundary.ts');
 const value = await inspect(process.argv[2]);
 console.log(JSON.stringify({ value, reads }));
 `,
-      // メタデータの参照は読み込みとして観測されない対照、同期と非同期の読み込みは観測される対照である。
       'test/observation.test.ts': `${header}import { spawnSync } from 'node:child_process';
 function observe(mode) {
   const child = spawnSync(process.execPath, ['--no-env-file', 'observe.ts', mode], {
@@ -124,16 +125,16 @@ function observe(mode) {
   return JSON.parse(child.stdout);
 }
 const state = import.meta.dir + '/state.txt';
-test('metadata', () => {
+test('metadata lookup is the control not observed as a read', () => {
   expect(observe('metadata')).toEqual({ value: { present: true }, reads: [] });
 });
-test('read sync', () => {
+test('sync read is a control observed as a read', () => {
   expect(observe('read-sync')).toEqual({
     value: 'fixture only, no credential\\n',
     reads: [{ api: 'node:fs.readFileSync', path: state }],
   });
 });
-test('read async', () => {
+test('async read is a control observed as a read', () => {
   expect(observe('read-async')).toEqual({
     value: 'fixture only, no credential\\n',
     reads: [{ api: 'node:fs/promises.readFile', path: state }],
@@ -195,7 +196,7 @@ test('detached', async () => {
     async (f) => {
       await writeFile(join(f.repo, 'seed.txt'), 'seed\n');
       const result = run(f, ['run', 'check:affected'], {
-        DETACHED_MARKER: join(f.signals, 'detached.txt'),
+        DETACHED_MARKER: join(f.signalsOutsideRepo, 'detached.txt'),
       });
       expect(result.code, result.output).toBe(0);
       expect(result.output).toContain('RAN_DETACHED');
@@ -256,18 +257,17 @@ test('qualityがassuranceのテストファイルをimportしていても成功�
   );
 });
 
-const importedQualities = {
+const importedQualitiesReachedOnlyThroughRecords = {
   ...base,
   'src/late.ts': 'export const late = 1;\n',
   'src/deep.ts': 'export const helper = 1;\n',
-  // Bunの--changedが静的なimportから届く先を選ぶため、依存記録だけで届く形にパスを組み立てて読み込む。
   'test/helper.test.ts': `${header}export const { helper } = await import('../src/' + (process.env.UNSET ?? 'deep') + '.ts');\ntest('helper', () => expect(helper).toBe(1));\n`,
   'test/user.test.ts': `${header}const { helper } = await import('./' + (process.env.UNSET ?? 'helper') + '.test.ts');\nconst { late } = await import('../src/' + (process.env.UNSET ?? 'late') + '.ts');\ntest('user', () => { console.log('RAN_USER'); expect(helper + late).toBe(2); });\n`,
   'test/plain.test.ts': `${header}test('plain', () => { console.log('RAN_PLAIN'); expect(1).toBe(1); });\n`,
 };
 
 test('qualityが別のqualityのテストファイルをimportしていても、その後に読むモジュールの変更でimportした側を選ぶ', async () => {
-  await installedFixture(importedQualities, async (f) => {
+  await installedFixture(importedQualitiesReachedOnlyThroughRecords, async (f) => {
     await recordEveryQuality(f, 'quality選択: 3');
 
     await writeFile(join(f.repo, 'src/late.ts'), 'export const late = 1;\n// changed\n');
@@ -276,10 +276,9 @@ test('qualityが別のqualityのテストファイルをimportしていても、
   });
 });
 
-// importされたテストファイルと、その先のモジュールの変更は、importされた側とimportした側の両方を選ぶ。
 for (const path of ['src/deep.ts', 'test/helper.test.ts']) {
   test(`importされたテストファイルが読む${path}の変更で、importされた側とimportした側の両方を選ぶ`, async () => {
-    await installedFixture(importedQualities, async (f) => {
+    await installedFixture(importedQualitiesReachedOnlyThroughRecords, async (f) => {
       await recordEveryQuality(f, 'quality選択: 3');
       await appendFile(join(f.repo, path), '// changed\n');
       const both = expectSuccess(run(f, ['run', 'check:affected']));

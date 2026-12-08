@@ -5,18 +5,18 @@ import { run, type Fixture } from './rein-batch.ts';
 import { expectSuccess } from './command-exit.ts';
 import { expectOutputToContain, expectOutputNotToContain } from './command-output.ts';
 
-/** 影響先のない一時ファイルで全qualityを実行して依存記録を作り、変更のない状態へ戻す。 */
 export async function recordEveryQuality(
   f: Fixture,
   expectedOutput?: string,
   env?: NodeJS.ProcessEnv,
 ) {
-  await writeFile(join(f.repo, 'seed.txt'), 'seed\n');
+  const untrackedFileNoTestImports = join(f.repo, 'seed.txt');
+  await writeFile(untrackedFileNoTestImports, 'seed\n');
   const result = expectSuccess(run(f, ['run', 'check:affected'], env));
   if (expectedOutput !== undefined) {
     expect(result.output).toContain(expectedOutput);
   }
-  await rm(join(f.repo, 'seed.txt'));
+  await rm(untrackedFileNoTestImports);
 }
 
 export function expectPartialQuality(
