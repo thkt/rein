@@ -57,16 +57,21 @@ const input = fc.record({
     reached: fc.option(fc.tuple(...candidates.map(() => optionalQualitySubset)), {
       nil: undefined,
     }),
-    always: optionalQualitySubset,
+    alwaysSelected: optionalQualitySubset,
     unrecorded: optionalQualitySubset,
-    reachesAssurance: fc.option(fc.subarray(candidates), { nil: undefined }),
+    reachingOnlyAssurance: fc.option(fc.subarray(candidates), { nil: undefined }),
     omittedWhenFullRunKnown: fc.boolean(),
   }),
 });
 
 type Input = typeof input extends fc.Arbitrary<infer Value> ? Value : never;
 
-function reachability({ reached, always, unrecorded, reachesAssurance }: Input['reach']) {
+function reachability({
+  reached,
+  alwaysSelected,
+  unrecorded,
+  reachingOnlyAssurance,
+}: Input['reach']) {
   return {
     ...(reached === undefined
       ? {}
@@ -78,9 +83,11 @@ function reachability({ reached, always, unrecorded, reachesAssurance }: Input['
             }),
           ),
         }),
-    ...(always === undefined ? {} : { always }),
+    ...(alwaysSelected === undefined ? {} : { alwaysSelected }),
     ...(unrecorded === undefined ? {} : { unrecorded }),
-    ...(reachesAssurance === undefined ? {} : { reachesAssurance: new Set(reachesAssurance) }),
+    ...(reachingOnlyAssurance === undefined
+      ? {}
+      : { reachingOnlyAssurance: new Set(reachingOnlyAssurance) }),
   };
 }
 
@@ -109,13 +116,15 @@ function expectedOf(generated: Input) {
   const returned = !(fullRunKnown && reach.omittedWhenFullRunKnown);
   const reachedBy = (path: string) =>
     returned ? (reach.reached?.[candidates.indexOf(path)] ?? []) : [];
-  const always = returned ? (reach.always ?? reach.unrecorded ?? []) : [];
+  const always = returned ? (reach.alwaysSelected ?? reach.unrecorded ?? []) : [];
   const reachedQuality = (path: string) =>
     [...direct(path), ...reachedBy(path)].filter((file) => quality.includes(file));
   const exempt = (path: string) =>
     declared(path) ||
     (assurance.includes(path) && explicit(path).length === 0) ||
-    (explicit(path).length === 0 && returned && (reach.reachesAssurance ?? []).includes(path)) ||
+    (explicit(path).length === 0 &&
+      returned &&
+      (reach.reachingOnlyAssurance ?? []).includes(path)) ||
     verified.includes(path);
   const unreached = changed.filter((path) => reachedQuality(path).length === 0);
   const chosen = new Set([...changed.flatMap(reachedQuality), ...always, ...failing]);
@@ -164,7 +173,7 @@ test('変更が届くqualityはすべて選ばれ、届く先の分からない�
             },
             run: commandRunner('', ''),
             verified: new Set(generated.verified),
-            full: false,
+            fullRunRequested: false,
           },
           {
             ...(generated.fullRunReason === undefined

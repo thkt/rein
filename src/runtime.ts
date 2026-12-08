@@ -20,7 +20,12 @@ import type { PackageManager } from './installed.ts';
 import { localFailedQuality } from './records.ts';
 import { runBunTests } from './bun.ts';
 import { runVitestTests } from './vitest.ts';
-import { commandRunner, ReportedFailure, reportedExitCode, runMonitor } from './command.ts';
+import {
+  commandRunner,
+  FailureAlreadyReported,
+  reportedFailureExitCode,
+  runMonitor,
+} from './command.ts';
 import { changesOutsideImprovement } from './mutation.ts';
 import { openVerified } from './verified.ts';
 import { mutation } from './mutator.ts';
@@ -239,7 +244,7 @@ async function runOnChanged(root: string, args: string[]) {
     // oxlint-disable-next-line no-await-in-loop
     await run([...command, ...batch], {
       ...(gitRoot ? { cwd: gitRootPath } : {}),
-      display: [...command, ...shown, ...(rest > 0 ? [`…ほか${rest}件`] : [])],
+      displayedArgv: [...command, ...shown, ...(rest > 0 ? [`…ほか${rest}件`] : [])],
     });
   }
 }
@@ -296,7 +301,7 @@ async function affected(root: string, args: string[]) {
       changes,
       run,
       verified: verified.unchanged,
-      full,
+      fullRunRequested: full,
     },
     retry,
   );
@@ -433,9 +438,9 @@ try {
     await operations[operation](process.cwd(), args);
   }
 } catch (error) {
-  if (!(error instanceof ReportedFailure)) {
+  if (!(error instanceof FailureAlreadyReported)) {
     console.error(`rein未完了: ${errorMessage(error)}`);
   }
   // 監視プロセスは、診断を表示したことを、終了コードで起動した側へ伝える。
-  process.exitCode = process.argv[2] === 'execute-child' ? reportedExitCode : 1;
+  process.exitCode = process.argv[2] === 'execute-child' ? reportedFailureExitCode : 1;
 }

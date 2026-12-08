@@ -3,10 +3,10 @@ import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import {
-  ReportedFailure,
+  FailureAlreadyReported,
   commandRunner,
   countLiveMembers,
-  graceMs,
+  pipeCloseWaitMs,
   signalProcessGroup,
 } from '../src/command.ts';
 import { runWithPipedStdout, runnerHeader } from './support/command-runner.ts';
@@ -22,7 +22,7 @@ test('コマンドが0以外の終了コードで終わると、その終了コ�
       env: cleanRecorderEnv(process.env),
       stdout: 'ignore',
     }).catch((error: unknown) => error);
-    expect(failed).toBeInstanceOf(ReportedFailure);
+    expect(failed).toBeInstanceOf(FailureAlreadyReported);
     expect(written.mock.calls.map(([chunk]) => String(chunk)).join('')).toContain(
       '検査失敗または取消: 3\n',
     );
@@ -58,7 +58,7 @@ test('失敗を許さない実行でコマンドがシグナルで終わると�
     { signal: 'SIGTERM', allowFailure: true },
   ] as const) {
     const killed = await runKilledBy(signal, allowFailure);
-    expect(killed.failed).toBeInstanceOf(ReportedFailure);
+    expect(killed.failed).toBeInstanceOf(FailureAlreadyReported);
     expect(killed.stderr).toContain(`検査失敗または取消: ${signal}\n`);
     expect(killed.stderr).not.toContain(`コマンドが${signal}で終わりました`);
   }
@@ -145,7 +145,7 @@ test('既定の標準出力の行き先が端末でなく、読む側が詰ま�
   const output = await runWithPipedStdout(
     [process.execPath, '-e', exitWhenStdoutBlocked],
     cleanRecorderEnv(process.env),
-    { readStdoutAfterMs: 3 * graceMs },
+    { readStdoutAfterMs: 3 * pipeCloseWaitMs },
   );
   const writtenBytes = Number(/written: (\d+)\n/.exec(output.stderr)?.[1]);
   expect(writtenBytes).toBeGreaterThan(0);

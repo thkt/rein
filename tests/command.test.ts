@@ -1,9 +1,9 @@
 import { afterEach, expect, spyOn, test } from 'bun:test';
 import { existsSync, readFileSync } from 'node:fs';
-import { mkdtemp, realpath, rm } from 'node:fs/promises';
+import { mkdtemp, realpath, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
-import { ReportedFailure, commandRunner, graceMs } from '../src/command.ts';
+import { FailureAlreadyReported, commandRunner, pipeCloseWaitMs } from '../src/command.ts';
 import { runWithPipedStdout, runnerHeader } from './support/command-runner.ts';
 import { alive } from './support/rein-cancellation.ts';
 import { cleanRecorderEnv } from './support/runner-affected.ts';
@@ -135,7 +135,7 @@ test('終わったコマンドの標準エラーを孫が開いたままでも�
         { env, stdout: 'ignore' },
       ).catch((error: unknown) => error);
     });
-    expect(failed).toBeInstanceOf(ReportedFailure);
+    expect(failed).toBeInstanceOf(FailureAlreadyReported);
     // 監視プロセスの診断が、コマンドの終了コードを示す。
     expect(written).toContain('検査失敗または取消: 3\n');
     expect(pids.grandchildren()).toHaveLength(1);
@@ -167,7 +167,7 @@ test('既定の標準出力の行き先が端末でないとき、終わった�
     const output = await runWithPipedStdout(
       [process.execPath, '-e', spawnStdoutWritingGrandchild(grandchildBytes)],
       env,
-      { readStdoutAfterMs: 3 * graceMs },
+      { readStdoutAfterMs: 3 * pipeCloseWaitMs },
     );
     expect(output.code).toBe(0);
     expect(diagnosedPipes(output.stderr)).toEqual(['標準出力']);
@@ -236,3 +236,24 @@ setInterval(() => {}, 1000);`;
     await rm(dir, { recursive: true, force: true });
   }
 }, 30000);
+
+test('BUN_OPTIONSで指定したpreloadは、実行するコマンドでだけ動き、監視プロセスでは動かない', async () => {
+  const dir = await mkdtemp(join(await realpath(tmpdir()), 'command-preload-'));
+  try {
+    const preloadedPids = join(dir, 'preloaded-pids');
+    const preload = join(dir, 'preload.ts');
+    await writeFile(
+      preload,
+      `require('node:fs').appendFileSync(${JSON.stringify(preloadedPids)}, process.pid + '\\n');\n`,
+    );
+    const command = join(dir, 'command.ts');
+    await writeFile(command, '');
+    await run([process.execPath, command], {
+      env: { ...cleanRecorderEnv(), BUN_OPTIONS: `--preload=${preload}` },
+      stdout: 'ignore',
+    });
+    expect(readFileSync(preloadedPids, 'utf8').trim().split('\n')).toHaveLength(1);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});

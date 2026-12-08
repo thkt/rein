@@ -10,12 +10,8 @@ import { createRequire } from 'node:module';
 import { isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-// Bun 1.4.5のplugin()で読み込むモジュールをテストごとに記録します。
-// onLoadはundefined返却を拒否するため、コードをUTF-8文字列とloaderで返します。
-
 const recordDirVariable = 'REIN_RECORD_DIR';
 const recordTopVariable = 'REIN_RECORD_TOP';
-// テストファイルを起動した側が決めた持ち主です。子のbunは環境変数で引き継ぎます。
 const recordOwnerVariable = 'REIN_RECORD_TEST';
 
 const recordedPattern = /^(?!.*[\\/]node_modules[\\/]).*\.(?:[cm]?[jt]sx?)$/;
@@ -196,14 +192,12 @@ async function assertReplaced(onRead: ReadListener) {
 
 async function register(recordDir: string, top: string) {
   mkdirSync(recordDir, { recursive: true });
-  // 後からテストがnode:fsをmockしても、記録器の読み書きを製品のI/O観測へ混ぜません。
-  const readModule = readFileSync;
-  const appendRecord = appendFileSync;
-  // 起動したテストファイルが決めた持ち主を子のbunが受け取った場合は、子が読むテストファイルで持ち主を変えません。
-  const inherited = process.env[recordOwnerVariable];
+  const unmockedReadFileSync = readFileSync;
+  const unmockedAppendFileSync = appendFileSync;
+  const ownerSetByParentProcess = process.env[recordOwnerVariable];
   const recordFile = join(recordDir, `${process.pid}.jsonl`);
   const written = new Set<string>();
-  let owner = inherited;
+  let owner = ownerSetByParentProcess;
 
   const record = (path: string, kind: InputKind = 'module') => {
     if (
@@ -216,7 +210,7 @@ async function register(recordDir: string, top: string) {
     const line = JSON.stringify([owner, path, kind]);
     if (!written.has(line)) {
       written.add(line);
-      appendRecord(recordFile, `${line}\n`);
+      unmockedAppendFileSync(recordFile, `${line}\n`);
     }
   };
   const recordRead = (name: string, args: unknown[]) => {
@@ -227,8 +221,7 @@ async function register(recordDir: string, top: string) {
   };
 
   let inTestRunner = false;
-  // JSONとTOMLはonLoadを通らない。テストではafterAll、通常の子Bunではexitで記録する。
-  const recordCachedData = (requireOwner: boolean) => {
+  const recordRequiredJsonAndToml = (requireOwner: boolean) => {
     if (requireOwner && owner === undefined) {
       throw new Error(
         `No record owner for the running test file / 依存記録の持ち主を決められません: Bun.main=${Bun.main}, Bun ${Bun.version}`,
@@ -241,17 +234,16 @@ async function register(recordDir: string, top: string) {
     }
   };
   try {
-    afterAll(() => recordCachedData(true));
+    afterAll(() => recordRequiredJsonAndToml(true));
     inTestRunner = true;
   } catch (error) {
-    // 同じpreloadを使う通常の子Bunにはテストのライフサイクルがありません。
-    if (
-      !(error instanceof Error) ||
-      !error.message.startsWith('Cannot use afterAll() outside of the test runner.')
-    ) {
+    const outsideTestRunner =
+      error instanceof Error &&
+      error.message.startsWith('Cannot use afterAll() outside of the test runner.');
+    if (!outsideTestRunner) {
       throw error;
     }
-    process.on('exit', () => recordCachedData(false));
+    process.on('exit', () => recordRequiredJsonAndToml(false));
   }
 
   await assertReplaced(recordRead);
@@ -261,15 +253,14 @@ async function register(recordDir: string, top: string) {
     setup(build) {
       build.onLoad({ filter: recordedPattern }, (args) => {
         const path = args.path;
-        // Bun 1.4.5のbun testでは、Bun.mainが実行中のテストファイルを指します。文書にない挙動で、記録のテストが確かめます。
-        // テストがimportする別のテストファイルは、持ち主にしません。
-        if (inherited === undefined && inTestRunner && path === Bun.main) {
+        const isRunningTestFile = path === Bun.main;
+        if (ownerSetByParentProcess === undefined && inTestRunner && isRunningTestFile) {
           owner = path;
           process.env[recordOwnerVariable] = path;
         }
         record(path);
         const loader = moduleLoader(path);
-        return { contents: readModule(path, 'utf8'), loader };
+        return { contents: unmockedReadFileSync(path, 'utf8'), loader };
       });
     },
   });

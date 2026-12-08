@@ -7,38 +7,32 @@ import type { Run } from './command.ts';
 import { matchesAny, isAssurance, mappedTests, mutantsRecordFile } from './config.ts';
 import type { FeedbackConfig } from './config.ts';
 
-/** runnerがqualityを選んで実行するための入力。 */
-export type TestContext = {
+export type QualityRunInput = {
   root: string;
   config: FeedbackConfig;
   quality: string[];
   changes: AffectedChanges;
   run: Run;
   verified: Set<string>;
-  // 実行時に全qualityの実行を指定したか。指定は、変更とBunの依存記録の有無によらず全件にする。
-  full: boolean;
+  fullRunRequested: boolean;
 };
 
 type Change = { path: string; targets: string[] };
-// alwaysを省くと未記録のqualityを選ぶ。Vitestはパッケージ外の変更から届くqualityも含めて指定する。
-// reachesAssuranceは、qualityに届かず、読み込めるassuranceのテストに届く変更です。届く先を調べられるrunnerだけが返します。
 type Reachability = {
   reached?: Map<string, string[]>;
-  always?: string[];
+  alwaysSelected?: string[];
   unrecorded?: string[];
-  reachesAssurance?: Set<string>;
+  reachingOnlyAssurance?: Set<string>;
 };
 type Source = {
-  // 変更によらず全qualityを実行する理由。依存記録を使えない場合などに渡す。
   fullRunReason?: string;
   failing?: Set<string>;
-  // 照会を省いたときはundefinedを返し、到達先なしの判定もしません。
   reach: (changes: Change[], fullRunKnown: boolean) => Promise<Reachability | undefined>;
 };
 
 type Selection = Awaited<ReturnType<typeof selectQuality>>;
 
-function classifyInputs({ root, quality, changes, config, verified }: TestContext) {
+function classifyInputs({ root, quality, changes, config, verified }: QualityRunInput) {
   const declared = new Set<string>();
   const inputs: string[] = [];
   const deleted: string[] = [];
@@ -63,9 +57,9 @@ function classifyInputs({ root, quality, changes, config, verified }: TestContex
   return { requests, inputs, deleted, declared, onlyMutants };
 }
 
-export async function selectQuality(ctx: TestContext, source: Source) {
+export async function selectQuality(ctx: QualityRunInput, source: Source) {
   const { config, quality, changes: affected, verified } = ctx;
-  if (ctx.full) {
+  if (ctx.fullRunRequested) {
     const reasons = {
       inputs: new Array<string>(),
       deleted: new Array<string>(),
@@ -84,9 +78,7 @@ export async function selectQuality(ctx: TestContext, source: Source) {
     };
   }
   const { requests, inputs, deleted, declared, onlyMutants } = classifyInputs(ctx);
-  // qualityに届かなかった変更に、宣言された変更、assuranceのテストファイル、assuranceにしか届かない変更があったか。
-  // qualityに届いた変更は、宣言やassuranceであっても選択に使います。
-  const exempt = {
+  const exemptWhenUnreached = {
     ignored: new Array<string>(),
     mutantsRecord: new Array<string>(),
     assurance: new Array<string>(),
@@ -94,15 +86,20 @@ export async function selectQuality(ctx: TestContext, source: Source) {
     verified: new Array<string>(),
   };
   if (onlyMutants && !source.failing?.size) {
-    exempt.mutantsRecord.push(mutantsRecordFile);
-    return { kind: 'exempt' as const, ...exempt };
+    exemptWhenUnreached.mutantsRecord.push(mutantsRecordFile);
+    return { kind: 'exempt' as const, ...exemptWhenUnreached };
   }
   const fullRun = new Set([...inputs, ...deleted]);
   const reachability = await source.reach(requests, fullRun.size > 0);
-  const { unrecorded = [], always = unrecorded, reached, reachesAssurance } = reachability ?? {};
-  const selected = new Set([...always, ...(source.failing ?? [])]);
+  const reachQueried = reachability !== undefined;
+  const {
+    unrecorded = [],
+    alwaysSelected = unrecorded,
+    reached,
+    reachingOnlyAssurance,
+  } = reachability ?? {};
+  const selected = new Set([...alwaysSelected, ...(source.failing ?? [])]);
   const runnerTargets = (path: string) => reached?.get(path) ?? [];
-  // 全件実行の理由になった変更は、選ぶ先が空でも理由に重ねません。
   const record = source.fullRunReason;
   const reasons = {
     inputs,
@@ -110,36 +107,39 @@ export async function selectQuality(ctx: TestContext, source: Source) {
     unreached: new Array<string>(),
     untracked: new Array<string>(),
     ...(record === undefined ? {} : { record }),
-    reachConfirmed: record === undefined && reachability !== undefined && unrecorded.length === 0,
+    reachConfirmed: record === undefined && reachQueried && unrecorded.length === 0,
   };
 
   const untracked = new Set(affected.untracked);
   const reasonOf = (path: string) => {
     const mapped = mappedTests(path, config).length > 0;
     if (!mapped && isAssurance(path, config)) {
-      return exempt.assurance;
+      return exemptWhenUnreached.assurance;
     }
     if (declared.has(path)) {
-      return path === mutantsRecordFile ? exempt.mutantsRecord : exempt.ignored;
+      return path === mutantsRecordFile
+        ? exemptWhenUnreached.mutantsRecord
+        : exemptWhenUnreached.ignored;
     }
-    if (!mapped && reachesAssurance?.has(path)) {
-      return exempt.assuranceReach;
+    if (!mapped && reachingOnlyAssurance?.has(path)) {
+      return exemptWhenUnreached.assuranceReach;
     }
     if (verified.has(path)) {
-      return exempt.verified;
+      return exemptWhenUnreached.verified;
     }
     return untracked.has(path) ? reasons.untracked : reasons.unreached;
   };
   for (const { path, targets } of requests) {
     const files = [...targets, ...runnerTargets(path)];
-    if (files.length === 0 && reachability !== undefined && !fullRun.has(path)) {
+    const alreadyFullRunReason = fullRun.has(path);
+    if (files.length === 0 && reachQueried && !alreadyFullRunReason) {
       reasonOf(path).push(path);
     }
     files.forEach((file) => selected.add(file));
   }
   const details = {
-    assuranceReach: exempt.assuranceReach,
-    verified: exempt.verified,
+    assuranceReach: exemptWhenUnreached.assuranceReach,
+    verified: exemptWhenUnreached.verified,
     ignoredButUsed: requests
       .filter(
         ({ path, targets }) =>
@@ -160,8 +160,8 @@ export async function selectQuality(ctx: TestContext, source: Source) {
   if (files.length > 0) {
     return { kind: 'some' as const, files, ...details };
   }
-  return Object.values(exempt).some((paths) => paths.length > 0)
-    ? { kind: 'exempt' as const, ...exempt }
+  return Object.values(exemptWhenUnreached).some((paths) => paths.length > 0)
+    ? { kind: 'exempt' as const, ...exemptWhenUnreached }
     : { kind: 'none' as const };
 }
 

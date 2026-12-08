@@ -3,7 +3,7 @@ import { resolve } from 'node:path';
 
 const runnerScript = `import { commandRunner } from ${JSON.stringify(resolve(import.meta.dir, '../../src/command.ts'))};
 const run = commandRunner(${JSON.stringify(resolve(import.meta.dir, '../../src/runtime.ts'))}, 'runner');
-await run(JSON.parse(process.env.RUNNER_ARGV), { display: ['command'] });
+await run(JSON.parse(process.env.RUNNER_ARGV), { displayedArgv: ['command'] });
 `;
 
 export const runnerHeader = '実行: command; 再実行: runner\n';

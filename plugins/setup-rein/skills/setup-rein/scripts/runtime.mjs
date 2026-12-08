@@ -520,19 +520,17 @@ function scanPaths(prefix, read, accept, mode = "leaves") {
   return paths;
 }
 function filesUnder(root, prefix, mode) {
-  return scanPaths(prefix, (dir) => {
-    const directory = mode === "mutation" ? dir.slice(0, -1) : dir;
-    return readdirSync(join7(root, directory), { withFileTypes: true });
-  }, (entry) => !excluded(entry.name, mode !== "collect" && entry.isDirectory()) && (entry.isDirectory() || (mode === "mutation" ? bunTestPattern.test(entry.name) : entry.isFile())));
+  return scanPaths(prefix, (dir) => readdirSync(join7(root, dir), { withFileTypes: true }), (entry) => !excluded(entry.name, mode !== "collect" && entry.isDirectory()) && (entry.isDirectory() || (mode === "mutation" ? bunTestPattern.test(entry.name) : entry.isFile())));
 }
-function mismatchDiagnostic(root, config, collected, globbed) {
+function mismatchDiagnostic(root, config, collected, scannedMatchingTestGlobs) {
   const inCollected = new Set(collected);
-  const inGlobbed = new Set(globbed);
+  const inScanned = new Set(scannedMatchingTestGlobs);
   const missing = [];
   const unmatched = [];
   const unlisted = [];
-  for (const path of collected.filter((candidate) => !inGlobbed.has(candidate))) {
-    if (!tryRead(() => lstatSync(join7(root, path), { throwIfNoEntry: false }))) {
+  for (const path of collected.filter((candidate) => !inScanned.has(candidate))) {
+    const entryExists = tryRead(() => lstatSync(join7(root, path), { throwIfNoEntry: false }));
+    if (!entryExists) {
       missing.push(path);
     } else if (matchesAny(path, config.testGlobs)) {
       unlisted.push(path);
@@ -552,14 +550,14 @@ function mismatchDiagnostic(root, config, collected, globbed) {
     lines.push("直し方: 上のパスがテストなら、.rein.jsonのtestGlobsへ、そのパスに当たるglobを足してください。globに当たるテストは、同じファイルのassuranceへ登録しなければqualityになります。" + (config.collect === undefined ? "テストでなければ、拡張子の前が.test・_test・.spec・_specにならない名前へ変えてください" : "テストでなければ、収集用コマンドの出力から外してください"));
   }
   describe("収集にあってtestGlobsに当たるが、探索で見つからない（シンボリックリンク、ディレクトリ、node_modules・.gitの下、表記の違いなど）", unlisted);
-  describe("testGlobsに当たって収集にない", globbed.filter((path) => !inCollected.has(path)));
+  describe("testGlobsに当たって収集にない", scannedMatchingTestGlobs.filter((path) => !inCollected.has(path)));
   return lines.join(`
 `);
 }
-var shownOutput = 200;
+var shownOutputChars = 200;
 function outputEnds(stdout) {
-  const head = `標準出力の先頭: ${JSON.stringify(stdout.slice(0, shownOutput))}`;
-  return stdout.length > shownOutput ? `${head}。標準出力の末尾: ${JSON.stringify(stdout.slice(-shownOutput))}` : head;
+  const head = `標準出力の先頭: ${JSON.stringify(stdout.slice(0, shownOutputChars))}`;
+  return stdout.length > shownOutputChars ? `${head}。標準出力の末尾: ${JSON.stringify(stdout.slice(-shownOutputChars))}` : head;
 }
 async function collectedTests(root, command, run) {
   const { stdout } = await run(command, { cwd: root, stdout: "capture" });
@@ -567,8 +565,8 @@ async function collectedTests(root, command, run) {
   try {
     collected = JSON.parse(stdout);
   } catch (error) {
-    const reason = errorMessage(error).replaceAll(/\p{Cc}+/gu, " ").slice(0, shownOutput);
-    assert5.fail(`収集用コマンドの標準出力をJSONとして読めません。標準出力にはJSONの文字列配列だけを出し、診断は標準エラーへ出してください。理由: ${reason}。${outputEnds(stdout)}`);
+    const oneLineReason = errorMessage(error).replaceAll(/\p{Cc}+/gu, " ").slice(0, shownOutputChars);
+    assert5.fail(`収集用コマンドの標準出力をJSONとして読めません。標準出力にはJSONの文字列配列だけを出し、診断は標準エラーへ出してください。理由: ${oneLineReason}。${outputEnds(stdout)}`);
   }
   if (!isStringArray(collected)) {
     assert5.fail(`収集用コマンドの標準出力はJSONですが、空でない文字列だけの配列ではありません。${outputEnds(stdout)}`);
@@ -596,7 +594,8 @@ async function classification(root, config, run) {
   const expected = files.filter((path) => matchesAny(path, config.testGlobs)).sort();
   const inExpected = new Set(expected);
   const actual = builtin ? files.filter((file) => bunTestPattern.test(file)) : await collectedTests(root, collect, run);
-  if (actual.length !== expected.length || !actual.every((path) => inExpected.has(path))) {
+  const sameSet = actual.length === expected.length && actual.every((path) => inExpected.has(path));
+  if (!sameSet) {
     assert5.fail(mismatchDiagnostic(root, config, actual, expected));
   }
   const assurance = new Set(config.assurance);
@@ -770,7 +769,8 @@ function changedDuringRun(before, after) {
       continue;
     }
     changed.add(path);
-    if (was !== undefined && now !== undefined && was !== "missing" && now !== "missing") {
+    const contentEditOnly = was !== undefined && now !== undefined && was !== "missing" && now !== "missing";
+    if (contentEditOnly) {
       continue;
     }
     let parent = posix2.dirname(path);
@@ -798,10 +798,10 @@ function snapshot(root, paths, ancestorLockfiles) {
     return value;
   };
   const contents = diffHashes(workspace, paths);
-  const runtime = fileURLToPath(import.meta.url);
+  const bundledRuntime = fileURLToPath(import.meta.url);
   const files = [
-    runtime,
-    join8(dirname4(runtime), "record-modules.ts"),
+    bundledRuntime,
+    join8(dirname4(bundledRuntime), "record-modules.ts"),
     ".rein.json",
     "bunfig.toml",
     "package.json",
@@ -858,7 +858,10 @@ function openRecords(root, current, testFiles) {
       }
       const entries = new Map(seed);
       const during = changedAfterRun === undefined ? undefined : changedDuringRun(contents, diffHashes(workspace, changedAfterRun));
-      const savedEntry = ({ inputs, failed }) => {
+      const savedEntry = ({
+        inputs,
+        failed
+      }) => {
         const paths = [...inputs].sort();
         if (!settled || during === undefined || paths.some(during)) {
           return;
@@ -867,10 +870,10 @@ function openRecords(root, current, testFiles) {
         return hashed && { basis, inputs: hashed, ...failed ? { failed: true } : {} };
       };
       for (const [file, update] of updates) {
-        if (update === "keep") {
+        if (update === "keepPrevious") {
           continue;
         }
-        const entry = update === "drop" ? undefined : savedEntry(update);
+        const entry = update === "dropRecord" ? undefined : savedEntry(update);
         if (entry === undefined) {
           entries.delete(file);
         } else {
@@ -928,7 +931,7 @@ function classifyInputs({ root, quality, changes, config, verified }) {
 }
 async function selectQuality(ctx, source) {
   const { config, quality, changes: affected, verified } = ctx;
-  if (ctx.full) {
+  if (ctx.fullRunRequested) {
     const reasons = {
       inputs: new Array,
       deleted: new Array,
@@ -947,7 +950,7 @@ async function selectQuality(ctx, source) {
     };
   }
   const { requests, inputs, deleted, declared, onlyMutants } = classifyInputs(ctx);
-  const exempt = {
+  const exemptWhenUnreached = {
     ignored: new Array,
     mutantsRecord: new Array,
     assurance: new Array,
@@ -955,13 +958,19 @@ async function selectQuality(ctx, source) {
     verified: new Array
   };
   if (onlyMutants && !source.failing?.size) {
-    exempt.mutantsRecord.push(mutantsRecordFile);
-    return { kind: "exempt", ...exempt };
+    exemptWhenUnreached.mutantsRecord.push(mutantsRecordFile);
+    return { kind: "exempt", ...exemptWhenUnreached };
   }
   const fullRun = new Set([...inputs, ...deleted]);
   const reachability = await source.reach(requests, fullRun.size > 0);
-  const { unrecorded = [], always = unrecorded, reached, reachesAssurance } = reachability ?? {};
-  const selected = new Set([...always, ...source.failing ?? []]);
+  const reachQueried = reachability !== undefined;
+  const {
+    unrecorded = [],
+    alwaysSelected = unrecorded,
+    reached,
+    reachingOnlyAssurance
+  } = reachability ?? {};
+  const selected = new Set([...alwaysSelected, ...source.failing ?? []]);
   const runnerTargets = (path) => reached?.get(path) ?? [];
   const record = source.fullRunReason;
   const reasons = {
@@ -970,35 +979,36 @@ async function selectQuality(ctx, source) {
     unreached: new Array,
     untracked: new Array,
     ...record === undefined ? {} : { record },
-    reachConfirmed: record === undefined && reachability !== undefined && unrecorded.length === 0
+    reachConfirmed: record === undefined && reachQueried && unrecorded.length === 0
   };
   const untracked = new Set(affected.untracked);
   const reasonOf = (path) => {
     const mapped = mappedTests(path, config).length > 0;
     if (!mapped && isAssurance(path, config)) {
-      return exempt.assurance;
+      return exemptWhenUnreached.assurance;
     }
     if (declared.has(path)) {
-      return path === mutantsRecordFile ? exempt.mutantsRecord : exempt.ignored;
+      return path === mutantsRecordFile ? exemptWhenUnreached.mutantsRecord : exemptWhenUnreached.ignored;
     }
-    if (!mapped && reachesAssurance?.has(path)) {
-      return exempt.assuranceReach;
+    if (!mapped && reachingOnlyAssurance?.has(path)) {
+      return exemptWhenUnreached.assuranceReach;
     }
     if (verified.has(path)) {
-      return exempt.verified;
+      return exemptWhenUnreached.verified;
     }
     return untracked.has(path) ? reasons.untracked : reasons.unreached;
   };
   for (const { path, targets } of requests) {
     const files = [...targets, ...runnerTargets(path)];
-    if (files.length === 0 && reachability !== undefined && !fullRun.has(path)) {
+    const alreadyFullRunReason = fullRun.has(path);
+    if (files.length === 0 && reachQueried && !alreadyFullRunReason) {
       reasonOf(path).push(path);
     }
     files.forEach((file) => selected.add(file));
   }
   const details = {
-    assuranceReach: exempt.assuranceReach,
-    verified: exempt.verified,
+    assuranceReach: exemptWhenUnreached.assuranceReach,
+    verified: exemptWhenUnreached.verified,
     ignoredButUsed: requests.filter(({ path, targets }) => matchesAny(path, config.ignoredChanges) && (targets.length > 0 || runnerTargets(path).length > 0 || !declared.has(path) && !isBuiltInFullRunInput(path, affected, config))).map(({ path }) => path)
   };
   if (fullRun.size + reasons.unreached.length + reasons.untracked.length > 0 || record !== undefined) {
@@ -1008,7 +1018,7 @@ async function selectQuality(ctx, source) {
   if (files.length > 0) {
     return { kind: "some", files, ...details };
   }
-  return Object.values(exempt).some((paths) => paths.length > 0) ? { kind: "exempt", ...exempt } : { kind: "none" };
+  return Object.values(exemptWhenUnreached).some((paths) => paths.length > 0) ? { kind: "exempt", ...exemptWhenUnreached } : { kind: "none" };
 }
 var fullRunGlobs = [
   "package.json",
@@ -1153,8 +1163,8 @@ function batchRecorder({ root, config }, previous) {
     const candidates = new Set(files);
     const { allowSkipped } = config;
     const read = async (strict) => readBunReport(await readFile(path, "utf8"), root, candidates, strict);
-    const empty = code === 0 && partial && !existsSync6(path) && recorded.size === 0 && /^--changed: (?:\d+ changed files?, but no test files are affected|no changed files, nothing to run)\r?$/m.test(stripVTControlCharacters(stderr));
-    const results = empty ? new Map : await (code === 0 ? read(allowSkipped) : read().catch(() => {
+    const bunFoundNoAffectedTests = code === 0 && partial && !existsSync6(path) && recorded.size === 0 && /^--changed: (?:\d+ changed files?, but no test files are affected|no changed files, nothing to run)\r?$/m.test(stripVTControlCharacters(stderr));
+    const results = bunFoundNoAffectedTests ? new Map : await (code === 0 ? read(allowSkipped) : read().catch(() => {
       return;
     }));
     if (results === undefined) {
@@ -1171,17 +1181,17 @@ function batchRecorder({ root, config }, previous) {
     const update = (file) => {
       const modules = recorded.get(file);
       if (modules === undefined) {
-        return "keep";
+        return "keepPrevious";
       }
       const result = results.get(file);
       if (!result || result.failed) {
         const inputs = previous.get(file)?.union(modules);
         if (inputs === undefined && !result?.failed) {
-          return "drop";
+          return "dropRecord";
         }
         return { inputs: inputs ?? modules, failed: true };
       }
-      return result.passed > 0 && (allowSkipped || result.skipped === 0) ? { inputs: modules, failed: false } : "drop";
+      return result.passed > 0 && (allowSkipped || result.skipped === 0) ? { inputs: modules, failed: false } : "dropRecord";
     };
     candidates.forEach((file) => states.set(file, update(file)));
     return true;
@@ -1204,14 +1214,14 @@ function selectBunQuality(ctx, previous, { fullRunReason, failing = new Set } = 
     fullRunReason,
     failing,
     async reach(changes) {
-      const mapped = new Set(changes.flatMap(({ targets }) => targets));
+      const directlyMapped = new Set(changes.flatMap(({ targets }) => targets));
       const reached = new Map(changes.map(({ path }) => [path, new Array]));
       for (const file of ctx.quality) {
         for (const path of previous.get(file)?.intersection(reached) ?? []) {
           reached.get(path)?.push(file);
         }
       }
-      const unrecorded = ctx.quality.filter((file) => !previous.has(file) && !mapped.has(file));
+      const unrecorded = ctx.quality.filter((file) => !previous.has(file) && !directlyMapped.has(file));
       return { reached, unrecorded };
     }
   });
@@ -1243,7 +1253,7 @@ async function runBunTests(ctx, retry) {
     const runBatch = async (files, index) => {
       const partial = index === 0 && ready.kind === "some" && mergeBaseCommit !== undefined;
       for (const file of files) {
-        states.set(file, "drop");
+        states.set(file, "dropRecord");
       }
       const batchDir = join10(dir, String(index));
       const report = join10(batchDir, "results.xml");
@@ -1282,15 +1292,16 @@ async function runBunTests(ctx, retry) {
     try {
       await runBatch(retry ?? quality, retry ? 1 : 0);
       if (!retry && ready.kind === "some") {
-        const remaining = ready.files.filter((file) => states.get(file) === "keep");
+        const remaining = ready.files.filter((file) => states.get(file) === "keepPrevious");
         if (remaining.length > 0) {
           await runBatch(remaining, 1);
         }
       }
-      const results = [...states.values()].filter((update) => update !== "keep");
-      console.log(`quality選択: ${results.length}件（Bunの実行結果と補完依存の和集合）`);
-      assert8(results.length > 0, "候補0件: 関連テストがありません");
-      assert8(results.some((update) => update !== "drop"), "未実行: 選択したテストがすべてskipされています");
+      const executed = [...states.values()].filter((update) => update !== "keepPrevious");
+      console.log(`quality選択: ${executed.length}件（Bunの実行結果と補完依存の和集合）`);
+      assert8(executed.length > 0, "候補0件: 関連テストがありません");
+      const allSkipped = executed.every((update) => update === "dropRecord");
+      assert8(!allSkipped, "未実行: 選択したテストがすべてskipされています");
       settled = true;
     } finally {
       try {
@@ -1345,13 +1356,13 @@ async function reachByVitest(context, { root, config, quality, changes: { otherC
     reached.set(path, await targetsFor([path], path));
   }
   const unloadable = new Set(assuranceOnly.size ? await query([runtimePath], false) : []);
-  const reachesAssurance = new Set([...assuranceOnly].filter(([, evidence]) => evidence === true || evidence.some((file) => !unloadable.has(file))).map(([path]) => path));
+  const reachingOnlyAssurance = new Set([...assuranceOnly].filter(([, evidence]) => evidence === true || evidence.some((file) => !unloadable.has(file))).map(([path]) => path));
   const outsideTargets = outside.length ? await targetsFor(outside) : [];
   return {
     reached,
-    always: [...unrecordedQuality, ...outsideTargets],
+    alwaysSelected: [...unrecordedQuality, ...outsideTargets],
     unrecorded: unrecordedQuality,
-    reachesAssurance
+    reachingOnlyAssurance
   };
 }
 async function selectVitest(ctx, apiPath) {
@@ -1459,16 +1470,16 @@ function sendToParent(message) {
   });
 }
 
-class ReportedFailure extends Error {
+class FailureAlreadyReported extends Error {
 }
-var reportedExitCode = 79;
+var reportedFailureExitCode = 79;
 var cancellationSignals = [
   "SIGINT",
   "SIGTERM",
   "SIGHUP"
 ];
-var killAfterMs = 1000;
-var graceMs = 1000;
+var sigkillAfterCancelMs = 1000;
+var pipeCloseWaitMs = 1000;
 function commandRunner(runtime, retryCommand) {
   return async (argv, options = {}) => {
     assert10(argv[0], "実行コマンドがありません");
@@ -1477,18 +1488,18 @@ function commandRunner(runtime, retryCommand) {
       env = process.env,
       stdout = "inherit",
       allowFailure = false,
-      display = argv
+      displayedArgv = argv
     } = options;
     const log = stdout === "inherit" ? console.log : console.error;
     const operation = stdout === "capture" ? "収集" : "実行";
-    log(`${operation}: ${display.join(" ")}; 再実行: ${retryCommand}`);
-    const startupEnv = { ...env };
-    delete startupEnv.BUN_OPTIONS;
-    delete startupEnv.NODE_OPTIONS;
+    log(`${operation}: ${displayedArgv.join(" ")}; 再実行: ${retryCommand}`);
+    const monitorEnvWithoutPreloads = { ...env };
+    delete monitorEnvWithoutPreloads.BUN_OPTIONS;
+    delete monitorEnvWithoutPreloads.NODE_OPTIONS;
     return superviseCommand(process.execPath, [...process.versions.bun ? ["--no-env-file"] : [], runtime, "execute-child"], {
       stdio: ["inherit", stdout === "capture" ? "pipe" : stdout, "pipe", "ipc"],
       cwd,
-      env: startupEnv
+      env: monitorEnvWithoutPreloads
     }, {
       message: {
         argv,
@@ -1498,6 +1509,12 @@ function commandRunner(runtime, retryCommand) {
       }
     });
   };
+}
+function keepMonitoringAfterParentPipeCloses() {
+  process.exitCode = 1;
+  if (process.connected) {
+    process.disconnect?.();
+  }
 }
 async function runMonitor() {
   assert10(process.connected && typeof process.send === "function", "内部の検査監視には親とのIPC接続が必要です");
@@ -1519,12 +1536,7 @@ async function runMonitor() {
   assert10(typeof relayStdout === "boolean");
   assert10(Array.isArray(argv) && argv.length > 0 && argv.every((arg) => typeof arg === "string"));
   const environment = stringRecord(env);
-  process.stderr.on("error", () => {
-    process.exitCode = 1;
-    if (process.connected) {
-      process.disconnect?.();
-    }
-  });
+  process.stderr.on("error", keepMonitoringAfterParentPipeCloses);
   const [command, ...args] = argv;
   assert10(command, "実行コマンドがありません");
   await superviseCommand(command, args, {
@@ -1542,8 +1554,8 @@ function commandResult(result, failure, cancelledBy, output, allowFailure, child
   }
   const failed = allowFailure ? cancellationSignals.some((signal) => signal === result.signal) : result.code !== 0;
   if (cancelledBy !== undefined || failed) {
-    if (childReports && result.code === reportedExitCode) {
-      throw new ReportedFailure("監視プロセスが診断を表示しました");
+    if (childReports && result.code === reportedFailureExitCode) {
+      throw new FailureAlreadyReported("監視プロセスが診断を表示しました");
     }
     const reason = cancelledBy ?? result.signal ?? result.code;
     assert10.fail(`検査失敗または取消: ${reason}`);
@@ -1604,6 +1616,7 @@ function relay(output) {
   output.pipe(process.stdout, { end: false });
 }
 var relayDrainLimitBytes = 1024 * 1024;
+var keptStderrChars = 4096;
 function drainRelay(output) {
   output.unpipe(process.stdout);
   let drainedBytes = 0;
@@ -1623,14 +1636,14 @@ function drainRelay(output) {
 async function superviseCommand(executable, args, options, command) {
   const monitorsParent = !("message" in command);
   assert10(!monitorsParent || process.connected, "検査の開始前に親との接続が切れました");
-  let failure;
+  let firstFailure;
   const stop = (child, signal) => {
     if (child.pid === undefined) {
       return;
     }
     const sent = signal === "SIGHUP" && monitorsParent ? "SIGTERM" : signal;
     const signalFailure = signalProcessGroup(child.pid, sent);
-    failure ??= signalFailure;
+    firstFailure ??= signalFailure;
   };
   let active;
   let cancelledBy;
@@ -1650,7 +1663,7 @@ async function superviseCommand(executable, args, options, command) {
     cancelledBy ??= signal;
     stop(child, signal);
     if (first && monitorsParent) {
-      killTimer = setTimeout(() => stop(child, "SIGKILL"), killAfterMs);
+      killTimer = setTimeout(() => stop(child, "SIGKILL"), sigkillAfterCancelMs);
       killTimer.unref();
     }
   };
@@ -1658,7 +1671,7 @@ async function superviseCommand(executable, args, options, command) {
   const collect = (chunk) => {
     stdoutBytes += Buffer.byteLength(chunk);
     if (stdoutBytes > 64 * 1024 * 1024) {
-      failure ??= { error: new Error("テスト収集の出力が64MiBを超えました") };
+      firstFailure ??= { error: new Error("テスト収集の出力が64MiBを超えました") };
       cancel("SIGTERM");
     } else {
       stdout += chunk;
@@ -1666,7 +1679,7 @@ async function superviseCommand(executable, args, options, command) {
   };
   const sent = (error) => {
     if (error) {
-      failure ??= { error };
+      firstFailure ??= { error };
       cancel("SIGKILL");
     }
   };
@@ -1697,11 +1710,11 @@ async function superviseCommand(executable, args, options, command) {
             ["標準エラー", child.stderr]
           ]) {
             if (pipe !== null && !pipe.readableEnded && !pipe.destroyed) {
-              console.error(`出力のpipe: 終了したプロセスの${name}のpipeを、別のプロセスが${graceMs}ミリ秒たっても開いたままのため、閉じるのを待たずに終えます`);
+              console.error(`出力のpipe: 終了したプロセスの${name}のpipeを、別のプロセスが${pipeCloseWaitMs}ミリ秒たっても開いたままのため、閉じるのを待たずに終えます`);
             }
             pipe?.destroy();
           }
-        }, graceMs);
+        }, pipeCloseWaitMs);
       });
       assert10(child.stderr);
       child.stderr.setEncoding("utf8");
@@ -1709,7 +1722,7 @@ async function superviseCommand(executable, args, options, command) {
         if (!process.stderr.destroyed) {
           process.stderr.write(chunk);
         }
-        stderr += chunk.slice(0, Math.max(0, 4096 - stderr.length));
+        stderr += chunk.slice(0, Math.max(0, keptStderrChars - stderr.length));
       });
       if (relayed !== null) {
         relay(relayed);
@@ -1731,7 +1744,7 @@ async function superviseCommand(executable, args, options, command) {
         child.send(command.message, sent);
       }
     });
-    const output = commandResult(result, failure ?? reportFailure, cancelledBy, { stdout, stderr }, monitorsParent && command.allowFailure, !monitorsParent, reported);
+    const output = commandResult(result, firstFailure ?? reportFailure, cancelledBy, { stdout, stderr }, monitorsParent && command.allowFailure, !monitorsParent, reported);
     if (monitorsParent && process.connected) {
       await sendToParent({ code: output.code, signal: output.signal });
     }
@@ -2240,7 +2253,7 @@ async function runOnChanged(root, args) {
     const rest = batch.length - shown.length;
     await run([...command, ...batch], {
       ...gitRoot ? { cwd: gitRootPath } : {},
-      display: [...command, ...shown, ...rest > 0 ? [`…ほか${rest}件`] : []]
+      displayedArgv: [...command, ...shown, ...rest > 0 ? [`…ほか${rest}件`] : []]
     });
   }
 }
@@ -2285,7 +2298,7 @@ async function affected(root, args) {
     changes,
     run,
     verified: verified.unchanged,
-    full
+    fullRunRequested: full
   }, retry);
   assert13(outcome.kind !== "none", "変更なし: テストを実行しません");
   if (outcome.kind === "ran") {
@@ -2376,8 +2389,8 @@ try {
     await operations[operation](process.cwd(), args);
   }
 } catch (error) {
-  if (!(error instanceof ReportedFailure)) {
+  if (!(error instanceof FailureAlreadyReported)) {
     console.error(`rein未完了: ${errorMessage(error)}`);
   }
-  process.exitCode = process.argv[2] === "execute-child" ? reportedExitCode : 1;
+  process.exitCode = process.argv[2] === "execute-child" ? reportedFailureExitCode : 1;
 }

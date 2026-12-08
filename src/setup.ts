@@ -19,11 +19,10 @@ import {
 } from './installed.ts';
 import type { PackageManager } from './installed.ts';
 import { readBunSuites } from './bun-report.ts';
-import { commandRunner, ReportedFailure } from './command.ts';
+import { commandRunner, FailureAlreadyReported } from './command.ts';
 import { testTargets } from './test-targets.ts';
 import { errorMessage, hasErrorCode, shellQuote, versionAtLeast } from './values.ts';
 
-// build.tsが生成時にdefineで埋め込みます。このファイルは生成したsetup.mjsから実行します。
 declare const minimumBun: string;
 declare const mutatorVersion: string;
 
@@ -65,7 +64,6 @@ function addDevDependencies(
     packageManager === 'pnpm' && existsSync(join(root, 'pnpm-workspace.yaml'))
       ? ['--workspace-root']
       : [];
-  // pnpmの引数: https://pnpm.io/cli/add#--save-dev--d--d と #--save-exact--e--e
   const args = [
     ...{
       bun: ['add', '--dev', '--exact'],
@@ -104,8 +102,7 @@ function needsMutator(config: FeedbackConfig, inspected: ManagedInspection) {
   return declared.every((version) => version === undefined);
 }
 
-// 0.2.1までの導入がcheck:affectedを接続していた名前。test:*の一括実行に混ざるため改名した。
-const legacyAffected = 'test:affected';
+const affectedScriptNameUntil021 = 'test:affected';
 const affectedScript = `${runtimePath} affected`;
 
 function reconcileCommands(
@@ -136,7 +133,7 @@ function reconcileCommands(
     const command = `${prefix} ${runtimePath} ${operation}`;
     propose(name, [scripts[name], legacy].find((value) => value?.includes(command)) ?? command);
   }
-  connect('check:affected', 'affected', scripts[legacyAffected]);
+  connect('check:affected', 'affected', scripts[affectedScriptNameUntil021]);
   connect('check:classification', 'classification');
   if (config.mutation) {
     connect('mutation', 'mutation');
@@ -209,31 +206,25 @@ function planGeneratedFiles(
 const renameDiff = (name: string, from: string, to: string) =>
   console.log(`改名前のscriptは変更しません。差分: ${name}: ${from} → ${to}`);
 
-/**
- * 改名前の名前が残る導入先へ、消す名前と、その名前を呼ぶscriptの書き換えを示す。
- * test:affectedを消した後に残った呼出しも示す。
- */
 function reportRenameDiffs(scripts: Record<string, string>) {
-  const legacy = scripts[legacyAffected];
+  const legacy = scripts[affectedScriptNameUntil021];
   if (legacy !== undefined) {
-    // 生成するコマンドを含まないtest:affectedは、導入先が独自に定義したscriptである。
-    if (!legacy.includes(affectedScript)) {
+    const definedByTheRepoItself = !legacy.includes(affectedScript);
+    if (definedByTheRepoItself) {
       return;
     }
-    renameDiff(legacyAffected, legacy, '(削除。check:affectedへ改名)');
+    renameDiff(affectedScriptNameUntil021, legacy, '(削除。check:affectedへ改名)');
     for (const hook of ['pre', 'post']) {
-      const value = scripts[`${hook}${legacyAffected}`];
+      const value = scripts[`${hook}${affectedScriptNameUntil021}`];
       if (value !== undefined) {
-        renameDiff(`${hook}${legacyAffected}`, value, `(${hook}check:affectedへ改名)`);
+        renameDiff(`${hook}${affectedScriptNameUntil021}`, value, `(${hook}check:affectedへ改名)`);
       }
     }
   }
-  // test:affected:unitのような別の名前は置き換えない。
-  const call = /(?<![\w:-])test:affected(?![\w:-])/g;
+  const callOfExactLegacyName = /(?<![\w:-])test:affected(?![\w:-])/g;
   for (const [name, value] of Object.entries(scripts)) {
-    const renamed = value.replace(call, 'check:affected');
-    // check:affectedの値は、接続先との差分が別に示す。
-    if (name !== legacyAffected && name !== 'check:affected' && renamed !== value) {
+    const renamed = value.replace(callOfExactLegacyName, 'check:affected');
+    if (name !== affectedScriptNameUntil021 && name !== 'check:affected' && renamed !== value) {
       renameDiff(name, value, renamed);
     }
   }
@@ -364,8 +355,8 @@ function parseOptions(args: string[]) {
     if (key === '--update') {
       supplied.push('true');
     } else {
-      // コマンド・パッケージ名・絶対パスは-で始まらないため、-で始まる次の語は値ではなく次の引数として読む。
-      supplied.push(args[i + 1]?.startsWith('-') ? '' : (args[++i] ?? ''));
+      const nextIsAnotherOption = args[i + 1]?.startsWith('-');
+      supplied.push(nextIsAnotherOption ? '' : (args[++i] ?? ''));
     }
   }
   return values;
@@ -435,7 +426,6 @@ async function setup(argv: string[]) {
   assert(isAbsolute(root), '--repoにpackage.jsonがあるディレクトリの絶対パスが必要です');
   assert(separator < 0 || definition.options.includes('--'), `${operation}では--を指定できません`);
   gitRoot(root);
-  // macOSの/tmpなどのリンクを含むパスも、gitが返すパスと同じ解決済みの形で扱う。
   const repo = realpathSync(root);
   assert(
     existsSync(join(repo, 'package.json')),
@@ -451,8 +441,7 @@ try {
   );
   await setup(process.argv.slice(2));
 } catch (error) {
-  // 収集や比較のコマンドの失敗は、実行部の監視プロセスが診断を表示している。
-  if (!(error instanceof ReportedFailure)) {
+  if (!(error instanceof FailureAlreadyReported)) {
     console.error(`setup-rein未完了: ${errorMessage(error)}`);
   }
   process.exitCode = 1;
