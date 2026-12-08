@@ -18,7 +18,8 @@ import {
   seededFixture,
 } from './support/rein-batch.ts';
 import type { Fixture } from './support/rein-batch.ts';
-import { assertObject } from '../src/values.ts';
+import assert from 'node:assert/strict';
+import { isRecord } from './support/json.ts';
 import {
   baseEnv,
   commitFixture,
@@ -163,8 +164,8 @@ test('補完するqualityが読み込み中に失敗したら、実行対象外�
 
 async function recordedTests(f: Fixture) {
   const records: unknown = JSON.parse(await readFile(internalRecordFile(f.repo), 'utf8'));
-  assertObject(records);
-  assertObject(records.tests);
+  assert(isRecord(records));
+  assert(isRecord(records.tests));
   return Object.keys(records.tests).toSorted();
 }
 
@@ -731,7 +732,7 @@ test('Bunは依存記録のある状態で全件の実行で確かめた中身�
     git(f.repo, 'checkout', '-b', 'feature');
     const path = join(f.repo, 'package.json');
     const manifest: unknown = JSON.parse(await readFile(path, 'utf8'));
-    assertObject(manifest);
+    assert(isRecord(manifest));
     await writeFile(path, JSON.stringify({ ...manifest, description: 'changed' }, null, 2));
     commitFixture(f.repo, 'package.jsonを変える');
 

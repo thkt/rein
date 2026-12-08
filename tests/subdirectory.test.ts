@@ -25,8 +25,6 @@ import { expectFailure, expectSuccess } from './support/command-exit.ts';
 
 useGeneratedSkill();
 
-const cliFilesWithPackageManagerBun = cliFiles;
-
 function underScriptlessGitRoot(files: Record<string, string>, directory = 'workspace') {
   return {
     'package.json': '{"private":true}\n',
@@ -395,7 +393,7 @@ test('祖先のpackage.jsonのpackageManagerから名前を読めなければ、
 test('packageにpackageManagerかlockfileがあれば、祖先のlockfileを判定に使わない', async () => {
   await fixture(
     {
-      ...underScriptlessGitRoot(cliFilesWithPackageManagerBun),
+      ...underScriptlessGitRoot(cliFiles),
       'pnpm-lock.yaml': "lockfileVersion: '9.0'\n",
     },
     async (f) => {
@@ -423,7 +421,7 @@ test('packageにpackageManagerかlockfileがあれば、祖先のlockfileを判�
 
 test('Bunは祖先のlockfileの変更で全qualityを実行し、lockfileの内容が違う時点の依存記録を使わない', async () => {
   const files = {
-    ...underScriptlessGitRoot(cliFilesWithPackageManagerBun),
+    ...underScriptlessGitRoot(cliFiles),
     'bun.lock': '{}\n',
   };
   await fixture(files, async (f) => {
@@ -467,7 +465,7 @@ test('Gitのルートより近い祖先のlockfileの変更と削除でも、全
 });
 
 test('workspaceのルートにはじめてできた、git addする前の祖先のlockfileでも、全qualityを実行する', async () => {
-  await fixture(underScriptlessGitRoot(cliFilesWithPackageManagerBun), async (f) => {
+  await fixture(underScriptlessGitRoot(cliFiles), async (f) => {
     configuredWorkspace(f, 'bun');
     await writeFile(join(f.repo, 'bun.lock'), '{}\n');
     const result = expectSuccess(run(inWorkspace(f), ['run', 'check:affected']));
@@ -478,7 +476,7 @@ test('workspaceのルートにはじめてできた、git addする前の祖先�
 test('いちばん近いlockfileより遠い祖先のlockfileは、別のworkspaceのものなので、外の変更として扱う', async () => {
   await fixture(
     {
-      ...underScriptlessGitRoot(cliFilesWithPackageManagerBun, 'apps/web'),
+      ...underScriptlessGitRoot(cliFiles, 'apps/web'),
       'apps/bun.lock': '{}\n',
       'bun.lock': '{}\n',
     },
@@ -494,7 +492,7 @@ test('いちばん近いlockfileより遠い祖先のlockfileは、別のworkspa
 test('導入時に判定したpackage managerと違うlockfileが祖先にあっても、その変更は外の変更として扱う', async () => {
   await fixture(
     {
-      ...underScriptlessGitRoot(cliFilesWithPackageManagerBun),
+      ...underScriptlessGitRoot(cliFiles),
       'pnpm-lock.yaml': "lockfileVersion: '9.0'\n",
     },
     async (f) => {

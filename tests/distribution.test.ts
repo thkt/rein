@@ -5,7 +5,12 @@ import { join, relative, resolve } from 'node:path';
 import { isRecord } from './support/json.ts';
 import releasePinsKeptApartFromBuilds from './fixtures/distribution-0.6.3.json';
 import { files, header, installedFixture, run } from './support/rein-batch.ts';
-import { git, internalRecordFile } from './support/runner-affected.ts';
+import {
+  bunFailedLine,
+  bunPassedLine,
+  git,
+  internalRecordFile,
+} from './support/runner-affected.ts';
 import { useGeneratedSkill } from './support/rein-skill.ts';
 
 useGeneratedSkill();
@@ -82,10 +87,10 @@ test('release checksum', () => {
         const second = run(f, ['run', 'check:affected']);
         expect(second.code, second.output).toBe(changed ? 1 : 0);
         expect(second.output).toContain(
-          changed ? '(fail) release checksum' : '(pass) release checksum',
+          changed ? bunFailedLine('release checksum') : bunPassedLine('release checksum'),
         );
         expect(second.output).not.toContain('依存記録が古いため採用しません');
-        expect(second.output).not.toContain('(pass) b');
+        expect(second.output).not.toContain(bunPassedLine('b'));
       }
     },
   );

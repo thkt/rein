@@ -13,7 +13,8 @@ import {
   run,
   seededFixture,
 } from './support/rein-batch.ts';
-import { assertObject } from '../src/values.ts';
+import assert from 'node:assert/strict';
+import { isRecord } from './support/json.ts';
 import { bunFailedLine, bunPassedLine } from './support/runner-affected.ts';
 import { expectFailure, expectSuccess } from './support/command-exit.ts';
 import { useGeneratedSkill } from './support/rein-skill.ts';
@@ -156,8 +157,8 @@ test('一部が完了してから失敗したら、落ちたqualityは前の記�
       expect(failed.output).toContain(bunPassedLine('a'));
       expect(failed.output).toContain(bunFailedLine('b'));
       const records: unknown = JSON.parse(await readFile(internalRecordFile(f.repo), 'utf8'));
-      assertObject(records);
-      assertObject(records.tests);
+      assert(isRecord(records));
+      assert(isRecord(records.tests));
       expect(Object.keys(records.tests).toSorted()).toEqual([
         'test/a.test.ts',
         'test/b.test.ts',

@@ -6,7 +6,8 @@ import { mutatorVersion, skillSetup as setup, useGeneratedSkill } from './suppor
 import { baseEnv, commitFixture, fixture, git } from './support/runner-affected.ts';
 import type { Fixture } from './support/runner-affected.ts';
 import { expectFailure, expectSuccess } from './support/command-exit.ts';
-import { assertObject } from '../src/values.ts';
+import assert from 'node:assert/strict';
+import { isRecord } from './support/json.ts';
 
 useGeneratedSkill();
 
@@ -927,7 +928,7 @@ test('Vitestは確かめた中身の記録の基点が今と違えば、同じ�
     await commitOnBranch(f, changeOrphan(f));
     expect((await affected(f)).ran).toEqual(allQuality);
     const saved: unknown = JSON.parse(await Bun.file(verifiedFile(f)).text());
-    assertObject(saved);
+    assert(isRecord(saved));
     await writeFile(verifiedFile(f), JSON.stringify({ ...saved, basis: 'other' }));
 
     const second = await affected(f);
@@ -956,7 +957,7 @@ test('Vitestは確かめた中身の記録の形が不正なら記録なしと�
 async function describePackage(f: Fixture, description: string) {
   const path = join(f.repo, 'package.json');
   const manifest: unknown = JSON.parse(await Bun.file(path).text());
-  assertObject(manifest);
+  assert(isRecord(manifest));
   await writeFile(path, JSON.stringify({ ...manifest, description }, null, 2));
 }
 
