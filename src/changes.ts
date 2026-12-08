@@ -2,18 +2,18 @@ import assert from 'node:assert/strict';
 import { existsSync } from 'node:fs';
 import { join } from 'node:path';
 import type { FeedbackConfig } from './config.ts';
-import { changesSince, defaultBase, gitOutput, resolveCommit, untrackedAmong } from './git.ts';
+import { changesSince, defaultBase, gitOutput, isUntracked, resolveCommit } from './git.ts';
 import type { PackageManager } from './installed.ts';
 import { nearestLockfiles } from './lockfiles.ts';
 
-/** affectedが比較元から求めた変更。パスはどれもrootからの相対パスである。 */
 export type AffectedChanges = Awaited<ReturnType<typeof affectedChanges>>;
 
-/**
- * 差分を取る比較元。subjectは診断に書く参照の出どころ、refはその参照、commitは参照が指すcommitである。
- * runtimeは、実行時に指定した比較元だけが持つ、表示に添える出どころである。
- */
-export type ComparisonBase = { subject: string; ref: string; commit: string; runtime?: string };
+export type ComparisonBase = {
+  diagnosticSubject: string;
+  ref: string;
+  commit: string;
+  runtimeDisplayLabel?: string;
+};
 
 export const baseVariable = 'REIN_BASE';
 
@@ -55,10 +55,12 @@ export function runtimeFull(): boolean {
   return true;
 }
 
-// subjectは診断に書く参照の出どころ、runtimeは表示に添える出どころである。
 const runtimeSources = {
-  option: { subject: '--baseに指定した参照', runtime: '実行時の指定' },
-  environment: { subject: `${baseVariable}に指定した参照`, runtime: `${baseVariable}の指定` },
+  option: { diagnosticSubject: '--baseに指定した参照', runtimeDisplayLabel: '実行時の指定' },
+  environment: {
+    diagnosticSubject: `${baseVariable}に指定した参照`,
+    runtimeDisplayLabel: `${baseVariable}の指定`,
+  },
 };
 
 export function comparisonBase(
@@ -69,42 +71,43 @@ export function comparisonBase(
   const ref = runtime?.ref ?? config.base;
   if (ref !== undefined) {
     const source =
-      runtime === undefined ? { subject: '.rein.jsonのbase' } : runtimeSources[runtime.from];
-    return { ...source, ref, commit: resolveCommit(root, ref, source.subject) };
+      runtime === undefined
+        ? { diagnosticSubject: '.rein.jsonのbase' }
+        : runtimeSources[runtime.from];
+    return { ...source, ref, commit: resolveCommit(root, ref, source.diagnosticSubject) };
   }
   const found = defaultBase(root);
   if (found.base === null) {
     return undecidable(root, found.reason);
   }
-  return { subject: '既定の比較元', ref: found.base, commit: found.commit };
+  return { diagnosticSubject: '既定の比較元', ref: found.base, commit: found.commit };
 }
 
 export async function affectedChanges(root: string, base: ComparisonBase, manager: PackageManager) {
-  const { comparison, changed, outside, untracked, top } = await changesSince(root, base);
+  const { mergeBaseCommit, changedInRoot, changedOutsideRoot, untracked, gitRootPath } =
+    await changesSince(root, base);
   const { directory, files } = nearestLockfiles(
     root,
-    top,
-    (owner, path) => owner === manager && (outside.includes(path) || existsSync(join(root, path))),
+    gitRootPath,
+    (owner, path) =>
+      owner === manager && (changedOutsideRoot.includes(path) || existsSync(join(root, path))),
   );
   const lockfile = directory === root ? undefined : files[0]?.path;
-  const lockfileChanges =
+  const changedAncestorLockfiles =
     lockfile !== undefined &&
-    (outside.includes(lockfile) || (await untrackedAmong(root, [lockfile])).length > 0)
+    (changedOutsideRoot.includes(lockfile) || (await isUntracked(root, lockfile)))
       ? [lockfile]
       : [];
-  const ancestorLockfiles =
+  const existingAncestorLockfiles =
     lockfile !== undefined && existsSync(join(root, lockfile)) ? [lockfile] : [];
   return {
-    // 比較元とHEADの分岐点のcommit。
-    comparison,
-    // rootの中の変更と、変更した祖先のlockfile。
-    changed: [...changed, ...lockfileChanges],
-    // rootの外にある変更。祖先のlockfileは含めない。Vitestだけが、importでつながるテストの選択に使う。
-    outside: outside.filter((path) => !lockfileChanges.includes(path)),
+    mergeBaseCommit,
+    changedInRootAndAncestorLockfiles: [...changedInRoot, ...changedAncestorLockfiles],
+    otherChangedOutsideRoot: changedOutsideRoot.filter(
+      (path) => !changedAncestorLockfiles.includes(path),
+    ),
     untracked,
-    // 変更した祖先のlockfile。記録や依存グラフによらず、全qualityを実行する理由にする。
-    lockfileChanges,
-    // rootにlockfileがない構成で使う、実在する祖先のlockfile。Bunの依存記録の基点に含める。
-    ancestorLockfiles,
+    changedAncestorLockfiles,
+    existingAncestorLockfiles,
   };
 }

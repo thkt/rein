@@ -32,7 +32,10 @@ type DependencyRecords =
   | { kind: 'rejected'; reason: string; error?: unknown }
   | { kind: 'valid'; entries: Map<string, Entry> };
 
-type RecordChanges = Pick<AffectedChanges, 'changed' | 'outside' | 'ancestorLockfiles'>;
+type RecordChanges = Pick<
+  AffectedChanges,
+  'changedInRootAndAncestorLockfiles' | 'otherChangedOutsideRoot' | 'existingAncestorLockfiles'
+>;
 type RecordedReads = Record<keyof RecordedInputs, Iterable<string>>;
 // keep は以前の値を保持し、drop は削除する。入力集合はバッチの結果を採用できるときだけ保存する。
 export type FileUpdate = 'keep' | 'drop' | { inputs: Set<string>; failed: boolean };
@@ -293,14 +296,14 @@ export function openRecords(root: string, current: RecordChanges, testFiles: str
   const loaded = readDependencyRecords(root);
   const { workspace, contents, hash, basis } = snapshot(
     root,
-    [...current.changed, ...current.outside],
-    current.ancestorLockfiles,
+    [...current.changedInRootAndAncestorLockfiles, ...current.otherChangedOutsideRoot],
+    current.existingAncestorLockfiles,
   );
   const seed = loaded.kind === 'valid' ? loaded.entries : new Map<string, Entry>();
   const sources = loaded.kind === 'missing' ? worktreeEntries(root, workspace.top) : [seed];
   const previous = new Map<string, Set<string>>();
   const failing = new Set<string>();
-  const inDiff = new Set(current.changed);
+  const inDiff = new Set(current.changedInRootAndAncestorLockfiles);
   let stale = 0;
   for (const file of new Set(testFiles)) {
     const found = sources.flatMap((entries) => entries.get(file) ?? []);

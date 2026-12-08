@@ -340,15 +340,19 @@ test('check:affectedは--base以外の引数を読まず、--base=<参照>の形
     );
     expect(last.output).toContain('比較元: HEAD（実行時の指定）');
 
-    // commitの文で指す参照も、commitとして読む。
-    const message = expectSuccess(run(f, ['run', 'check:affected', '--base', ':/configured']));
-    expect(message.output).toContain('比較元: :/configured（実行時の指定）');
-
     // Bunのrepoでは、引き継いだnpm_config_baseと、読まない引数があっても止めない。
     const inherited = run(f, ['run', 'check:affected', 'src/imported.ts'], {
       npm_config_base: 'true',
     });
     expect(inherited.code, inherited.output).toBe(0);
+  });
+}, 60000);
+
+test('--baseは、commitの文で指す参照（:/<文>）もcommitとして読む', async () => {
+  await installedFixture(selection, async (f) => {
+    await writeFile(join(f.repo, 'src/imported.ts'), 'export const value = 2;\n');
+    const result = expectSuccess(run(f, ['run', 'check:affected', '--base', ':/configured']));
+    expect(result.output).toContain('比較元: :/configured（実行時の指定）');
   });
 }, 60000);
 

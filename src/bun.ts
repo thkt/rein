@@ -88,13 +88,13 @@ function batchRecorder(
   return { states, apply };
 }
 
-async function changedAfterRun(root: string, comparison: string) {
+async function changedAfterRun(root: string, mergeBaseCommit: string) {
   try {
-    const [{ changed, outside }, untracked] = await Promise.all([
-      changesSince(root, comparison),
+    const [{ changedInRoot, changedOutsideRoot }, untracked] = await Promise.all([
+      changesSince(root, mergeBaseCommit),
       untrackedOutsideRoot(root),
     ]);
-    return [...changed, ...outside, ...untracked];
+    return [...changedInRoot, ...changedOutsideRoot, ...untracked];
   } catch {
     return undefined;
   }
@@ -126,12 +126,15 @@ export function selectBunQuality(
 
 export async function runBunTests(ctx: TestContext, retry?: string[]) {
   const { root, quality, config, run } = ctx;
-  const { comparison } = ctx.changes;
+  const { mergeBaseCommit } = ctx.changes;
   const records = openRecords(
     root,
     {
       ...ctx.changes,
-      outside: [...ctx.changes.outside, ...(await untrackedOutsideRoot(root))],
+      otherChangedOutsideRoot: [
+        ...ctx.changes.otherChangedOutsideRoot,
+        ...(await untrackedOutsideRoot(root)),
+      ],
     },
     quality,
   );
@@ -152,7 +155,7 @@ export async function runBunTests(ctx: TestContext, retry?: string[]) {
     const { states, apply } = batchRecorder({ root, config }, previous);
     let settled = false;
     const runBatch = async (files: string[], index: 0 | 1) => {
-      const partial = index === 0 && ready.kind === 'some' && comparison !== undefined;
+      const partial = index === 0 && ready.kind === 'some' && mergeBaseCommit !== undefined;
       for (const file of files) {
         states.set(file, 'drop');
       }
@@ -171,7 +174,7 @@ export async function runBunTests(ctx: TestContext, retry?: string[]) {
         '--reporter=junit',
         '--reporter-outfile',
         report,
-        ...(partial ? [`--changed=${comparison}`] : []),
+        ...(partial ? [`--changed=${mergeBaseCommit}`] : []),
       ];
       const outcome = await run(argv, {
         env: recorder.recorderEnv(process.env, recordDir, recorderFile, records.top),
@@ -213,7 +216,7 @@ export async function runBunTests(ctx: TestContext, retry?: string[]) {
     } finally {
       try {
         if (!retry || settled) {
-          records.save(states, await changedAfterRun(root, comparison), settled);
+          records.save(states, await changedAfterRun(root, mergeBaseCommit), settled);
         }
       } finally {
         await rm(dir, { recursive: true, force: true });

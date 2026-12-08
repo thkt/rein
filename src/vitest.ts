@@ -26,7 +26,7 @@ function vitestAPI(value: unknown): asserts value is VitestAPI {
 // 変更ごとの届くテストを、importのつながりと依存記録で照会します。
 async function reachByVitest(
   context: Vitest,
-  { root, config, quality, changes: { outside } }: TestContext,
+  { root, config, quality, changes: { otherChangedOutsideRoot: outside } }: TestContext,
   inside: string[],
 ) {
   const reached = new Map<string, string[]>();
@@ -106,7 +106,7 @@ async function selectVitest(ctx: TestContext, apiPath: string) {
       const inside = changes
         .map(({ path }) => path)
         .filter((path) => !quality.includes(path) && !isFullRunInput(path, ctx.changes, config));
-      const pending = [...inside, ...ctx.changes.outside];
+      const pending = [...inside, ...ctx.changes.otherChangedOutsideRoot];
       if (pending.length === 0) {
         return {};
       }

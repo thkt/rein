@@ -153,14 +153,14 @@ test('変更が届くqualityはすべて選ばれ、届く先の分からない�
             },
             quality,
             changes: {
-              comparison: 'base',
-              changed: generated.changed,
-              outside: generated.outside,
+              mergeBaseCommit: 'base',
+              changedInRootAndAncestorLockfiles: generated.changed,
+              otherChangedOutsideRoot: generated.outside,
               untracked: generated.untracked,
-              lockfileChanges: generated.changed.includes(ancestorLockfile)
+              changedAncestorLockfiles: generated.changed.includes(ancestorLockfile)
                 ? [ancestorLockfile]
                 : [],
-              ancestorLockfiles: [ancestorLockfile],
+              existingAncestorLockfiles: [ancestorLockfile],
             },
             run: commandRunner('', ''),
             verified: new Set(generated.verified),
