@@ -9,6 +9,7 @@ import type { Run } from './command.ts';
 import { isFile, mutantsRecordFile, repoPath } from './config.ts';
 import type { FeedbackConfig } from './config.ts';
 import { mutationPreloadPath, writePlaced } from './installed.ts';
+import { judgeInCopy, withoutGitLocation } from './mutation-copy.ts';
 import { vitestRunnerArgs } from './mutator-vitest.ts';
 import { recordsDirectory } from './records.ts';
 import {
@@ -30,7 +31,7 @@ type Item = Judged['item'];
 export type MutationReport = Record<'survived' | 'uncovered' | 'timedOut', Item[]> & {
   errors: (Item & { reason: string })[];
 };
-export type KeyReport = ReturnType<typeof singleVerdict>;
+export type KeyReport = ReturnType<typeof singleVerdict> & { unobserved?: string };
 
 const childProcessReason = 'possibly reached in a child process';
 const bunDefaultTimeoutMs = 5000;
@@ -194,6 +195,7 @@ function readJudged(directory: string, path: string) {
           : {}),
       },
       range,
+      source,
       outcome: verdicts.get(mutant.status) ?? {
         reason: `mutatorが判定を返しませんでした（${mutant.status}${typeof mutant.statusReason === 'string' ? `: ${mutant.statusReason}` : ''}）`,
       },
@@ -341,13 +343,55 @@ export async function mutation(
     assertUnrecorded(root, request.key);
   }
   await run(argv, { cwd: root, env: environment, stdout: 'ignore', allowFailure: true });
-  return mutationReport(
+  const judged = readJudged(files.report, path);
+  const report = await mutationReport(
     path,
     request.key,
-    readJudged(files.report, path),
+    judged,
     bun ? (candidates) => typeErrors(root, entry, candidates) : undefined,
   );
+  return copyVerdict(
+    report,
+    judged.find(({ item }) => item.key === request.key),
+    path,
+    { root, config, run, tests },
+  );
 }
+
+async function copyVerdict(
+  report: KeyReport | MutationReport,
+  found: Judged | undefined,
+  path: string,
+  target: { root: string; config: FeedbackConfig; run: Run; tests: string[] },
+): Promise<KeyReport | MutationReport> {
+  if (
+    !('verdict' in report) ||
+    found === undefined ||
+    !report.childProcess ||
+    (report.verdict !== 'survived' && report.verdict !== 'uncovered')
+  ) {
+    return report;
+  }
+  if (target.config.runner !== 'bun') {
+    return { ...report, unobserved: vitestUnobserved };
+  }
+  const { source, range } = found;
+  const judgment = await judgeInCopy({
+    ...target,
+    env: withoutGitLocation(inheritedEnvironment()),
+    path,
+    source,
+    mutated: source.slice(0, range.start) + found.item.replacement + source.slice(range.end),
+    testTimeoutMs: testTimeoutMs(target.config.testArgs),
+  });
+  if (judgment === 'unchanged') {
+    return report;
+  }
+  return judgment === 'killed' ? { ...report, verdict: 'killed' } : { ...report, ...judgment };
+}
+
+const vitestUnobserved =
+  'Vitestの導入先では、子プロセスで動く壊し方を既存のテストが拾っているかを判定しません';
 
 function unreadableRecords(detail: string) {
   return `${mutantsRecordFile}を読めません。{"<鍵>": {"reason": "<理由>"}}の形で書いてください（${detail}）`;

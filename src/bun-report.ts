@@ -109,3 +109,16 @@ export function readBunReport(
   }
   return results;
 }
+
+export function failedBunFiles(text: string, root: string) {
+  const { suites } = readBunSuites(text, root);
+  return [...suites]
+    .filter(
+      ([, suite]) =>
+        hasReportedFailure(suite) ||
+        testcasesInNestedSuites(suite).some(
+          (item) => elements(item, 'failure').length > 0 || elements(item, 'error').length > 0,
+        ),
+    )
+    .map(([owner]) => owner);
+}

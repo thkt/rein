@@ -1,0 +1,313 @@
+import { spawnSync } from 'node:child_process';
+import {
+  constants,
+  cpSync,
+  lstatSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  realpathSync,
+  renameSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs';
+import { tmpdir } from 'node:os';
+import { basename, dirname, join, relative } from 'node:path';
+import { isDeepStrictEqual } from 'node:util';
+import { failedBunFiles } from './bun-report.ts';
+import type { Run } from './command.ts';
+import type { FeedbackConfig } from './config.ts';
+import { recordsDirectory } from './records.ts';
+import { errorMessage, optionalObject, tryRead } from './values.ts';
+
+type CopyJudgment = 'killed' | 'unchanged' | { unobserved: string };
+
+type CopyRequest = {
+  root: string;
+  config: FeedbackConfig;
+  run: Run;
+  env: NodeJS.ProcessEnv;
+  tests: string[];
+  path: string;
+  source: string;
+  mutated: string;
+  testTimeoutMs: number;
+};
+
+type Head = { top: string; commit: string; branch: string | undefined };
+type Copy = { root: string; report: string };
+
+const gitLocationVariables = new Set([
+  'GIT_DIR',
+  'GIT_WORK_TREE',
+  'GIT_INDEX_FILE',
+  'GIT_COMMON_DIR',
+  'GIT_OBJECT_DIRECTORY',
+  'GIT_ALTERNATE_OBJECT_DIRECTORIES',
+  'GIT_PREFIX',
+]);
+const cancellationSignals = ['SIGINT', 'SIGTERM', 'SIGHUP'] as const;
+const limitFactor = 3;
+
+class Unobserved extends Error {}
+
+export function withoutGitLocation(env: NodeJS.ProcessEnv) {
+  return Object.fromEntries(
+    Object.entries(env).filter(([name]) => !gitLocationVariables.has(name)),
+  );
+}
+
+function git(cwd: string, env: NodeJS.ProcessEnv, args: string[]) {
+  const result = spawnSync('git', args, {
+    cwd,
+    env,
+    encoding: 'utf8',
+    maxBuffer: 256 * 1024 * 1024,
+  });
+  if (result.error !== undefined) {
+    throw result.error;
+  }
+  if (result.status !== 0) {
+    throw new Error(
+      `git ${args.join(' ')}が${result.signal ?? result.status}で終わりました: ${result.stderr.trim()}`,
+    );
+  }
+  return result.stdout;
+}
+
+function exists(path: string) {
+  return tryRead(() => lstatSync(path)) !== undefined;
+}
+
+function copyEntry(from: string, to: string) {
+  mkdirSync(dirname(to), { recursive: true });
+  cpSync(from, to, {
+    recursive: true,
+    verbatimSymlinks: true,
+    force: true,
+    mode: constants.COPYFILE_FICLONE,
+  });
+}
+
+function readHead(root: string, env: NodeJS.ProcessEnv): Head {
+  const top = tryRead(() => git(root, env, ['rev-parse', '--show-toplevel']).trim());
+  if (!top) {
+    throw new Unobserved('導入先のGitのrepoを読めないため、写しを作れません');
+  }
+  const commit = tryRead(() =>
+    git(root, env, ['rev-parse', '--verify', '--quiet', 'HEAD^{commit}']),
+  );
+  if (!commit?.trim()) {
+    throw new Unobserved('導入先のHEADにcommitがないため、写しを作れません');
+  }
+  const branch = tryRead(() => git(root, env, ['symbolic-ref', '--quiet', 'HEAD']))?.trim();
+  return {
+    top: realpathSync(top),
+    commit: commit.trim(),
+    branch: branch === '' ? undefined : branch,
+  };
+}
+
+function listed(top: string, env: NodeJS.ProcessEnv, args: string[]) {
+  return [
+    ...new Set(
+      git(top, env, ['ls-files', '-z', ...args])
+        .split('\0')
+        .filter(Boolean),
+    ),
+  ];
+}
+
+function makeCopy(head: Head, copyTop: string, env: NodeJS.ProcessEnv) {
+  const { top, commit, branch } = head;
+  git(top, env, ['clone', '--shared', '--no-checkout', '--quiet', top, copyTop]);
+  git(copyTop, env, ['remote', 'remove', 'origin']);
+  if (branch === undefined) {
+    git(copyTop, env, ['update-ref', '--no-deref', 'HEAD', commit]);
+  } else {
+    git(copyTop, env, ['update-ref', branch, commit]);
+    git(copyTop, env, ['symbolic-ref', 'HEAD', branch]);
+  }
+  for (const ref of git(copyTop, env, ['for-each-ref', '--format=%(refname)', 'refs/heads'])
+    .split('\n')
+    .filter((name) => name !== '' && name !== branch)) {
+    git(copyTop, env, ['update-ref', '-d', ref]);
+  }
+  for (const path of listed(top, env, ['-co', '--exclude-standard'])) {
+    if (exists(join(top, path))) {
+      copyEntry(join(top, path), join(copyTop, path));
+    }
+  }
+  git(copyTop, env, ['reset', '--quiet']);
+  for (const manifest of listed(top, env, ['-c'])) {
+    if (basename(manifest) !== 'package.json') {
+      continue;
+    }
+    const modules = join(dirname(manifest), 'node_modules');
+    if (exists(join(top, modules)) && !exists(join(copyTop, modules))) {
+      copyEntry(join(top, modules), join(copyTop, modules));
+    }
+  }
+}
+
+function failedFiles(copy: Copy) {
+  return tryRead(() => failedBunFiles(readFileSync(copy.report, 'utf8'), copy.root));
+}
+
+function listedFiles(files: string[] | undefined) {
+  return files && files.length > 0 ? `: ${files.join(', ')}` : '';
+}
+
+export async function judgeInCopy(request: CopyRequest): Promise<CopyJudgment> {
+  const { root, config, run, env } = request;
+  let cancelled: NodeJS.Signals | undefined;
+  const onSignal = (signal: NodeJS.Signals) => {
+    cancelled ??= signal;
+  };
+  const assertNotCancelled = () => {
+    if (cancelled !== undefined) {
+      throw new Error(`検査失敗または取消: ${cancelled}`);
+    }
+  };
+  for (const signal of cancellationSignals) {
+    process.on(signal, onSignal);
+  }
+  try {
+    const head = readHead(root, env);
+    const relativeRoot = relative(head.top, realpathSync(root));
+
+    const withCopy = async <T>(body: (copy: Copy) => Promise<T>) => {
+      const temp = realpathSync(mkdtempSync(join(tmpdir(), 'rein-mutation-')));
+      try {
+        const copyTop = join(temp, 'repo');
+        try {
+          makeCopy(head, copyTop, env);
+        } catch (error) {
+          assertNotCancelled();
+          throw new Unobserved(`写しを作れません（${errorMessage(error)}）`);
+        }
+        assertNotCancelled();
+        return await body({ root: join(copyTop, relativeRoot), report: join(temp, 'report.xml') });
+      } finally {
+        rmSync(temp, { recursive: true, force: true });
+      }
+    };
+
+    const testCommand = (files: string[]) => [
+      process.versions.bun ? process.execPath : 'bun',
+      ...config.bunArgs,
+      'test',
+      ...files.map((file) => `./${file}`),
+      ...config.testArgs,
+      `--parallel=${config.bunWorkers}`,
+      '--bail',
+      '--reporter=junit',
+      '--reporter-outfile',
+    ];
+
+    const runTests = async (copy: Copy, files: string[], timeoutMs?: number) => {
+      assertNotCancelled();
+      if (config.prepare.length > 0) {
+        const prepared = await run(config.prepare, {
+          cwd: copy.root,
+          env,
+          stdout: 'ignore',
+          allowFailure: true,
+        });
+        if (prepared.code !== 0) {
+          throw new Unobserved(`写しでprepareが${prepared.signal ?? prepared.code}で終わりました`);
+        }
+      }
+      rmSync(copy.report, { force: true });
+      const started = performance.now();
+      const result = await run([...testCommand(files), copy.report], {
+        cwd: copy.root,
+        env,
+        stdout: 'ignore',
+        allowFailure: true,
+        timeoutMs,
+      });
+      return { ...result, seconds: (performance.now() - started) / 1000 };
+    };
+
+    const baselineFile = join(recordsDirectory(root), 'mutator', 'copy-baseline.json');
+    const expected = {
+      head: head.commit,
+      prepare: config.prepare,
+      command: testCommand(request.tests),
+    };
+    const saved = optionalObject(baselineFile);
+    let seconds =
+      saved !== undefined &&
+      isDeepStrictEqual(
+        { head: saved.head, prepare: saved.prepare, command: saved.command },
+        expected,
+      ) &&
+      typeof saved.seconds === 'number' &&
+      saved.seconds >= 0
+        ? saved.seconds
+        : undefined;
+    if (seconds === undefined) {
+      seconds = await withCopy(async (copy) => {
+        const baseline = await runTests(copy, request.tests);
+        if (baseline.code !== 0) {
+          throw new Unobserved(
+            `壊していない写しでテストが${baseline.signal ?? baseline.code}で終わりました${listedFiles(failedFiles(copy))}`,
+          );
+        }
+        return baseline.seconds;
+      });
+      mkdirSync(dirname(baselineFile), { recursive: true });
+      const temporary = `${baselineFile}.${process.pid}.tmp`;
+      writeFileSync(temporary, `${JSON.stringify({ ...expected, seconds })}\n`);
+      renameSync(temporary, baselineFile);
+    }
+    const limitMs = Math.ceil(seconds * 1000 * limitFactor) + request.testTimeoutMs;
+    const overLimit = `時間の上限（${Math.ceil(limitMs / 1000)}秒）を超えたため止めました`;
+
+    return await withCopy(async (copy): Promise<CopyJudgment> => {
+      const target = join(copy.root, request.path);
+      writeFileSync(target, request.mutated);
+      const mutated = await runTests(copy, request.tests, limitMs);
+      if (mutated.timedOut) {
+        throw new Unobserved(`壊したコードのテストが${overLimit}`);
+      }
+      if (mutated.code === 0) {
+        return 'unchanged';
+      }
+      if (mutated.signal !== null) {
+        throw new Unobserved(`壊したコードのテストが${mutated.signal}で終わりました`);
+      }
+      const failed = failedFiles(copy);
+      if (failed === undefined) {
+        throw new Unobserved('壊したコードのテストのJUnitの報告を読めません');
+      }
+      if (failed.length === 0) {
+        throw new Unobserved(
+          `壊したコードのテストが${mutated.code}で終わりましたが、JUnitの報告に落ちたテストファイルがありません`,
+        );
+      }
+      const { source } = request;
+      writeFileSync(target, `${source}${source.endsWith('\n') ? '' : '\n'}// rein\n`);
+      const confirmed = await runTests(copy, failed, limitMs);
+      if (confirmed.timedOut) {
+        throw new Unobserved(`壊す前のコードでの確かめが${overLimit}${listedFiles(failed)}`);
+      }
+      if (confirmed.code !== 0) {
+        throw new Unobserved(
+          `壊す前のコードに1行のコメントを足しただけでも落ちるテストがあります${listedFiles(failedFiles(copy) ?? failed)}`,
+        );
+      }
+      return 'killed';
+    });
+  } catch (error) {
+    if (error instanceof Unobserved && cancelled === undefined) {
+      return { unobserved: error.message };
+    }
+    throw error;
+  } finally {
+    for (const signal of cancellationSignals) {
+      process.off(signal, onSignal);
+    }
+  }
+}
