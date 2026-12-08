@@ -8,12 +8,13 @@ function elements(node: Bun.XML.Node, name: string): Bun.XML.Node[] {
   );
 }
 
-// Bunはdescribeごとに入れ子のtestsuiteを出し、中のテストをその下に置きます。
-function testcases(node: Bun.XML.Node): Bun.XML.Node[] {
-  return [...elements(node, 'testcase'), ...elements(node, 'testsuite').flatMap(testcases)];
+function testcasesInNestedSuites(node: Bun.XML.Node): Bun.XML.Node[] {
+  return [
+    ...elements(node, 'testcase'),
+    ...elements(node, 'testsuite').flatMap(testcasesInNestedSuites),
+  ];
 }
 
-/** JUnitの件数の属性を読む。欠けているか、数字でなければ投げる。 */
 function junitCount(node: Bun.XML.Node, name: string, fallback?: string): number {
   const value = node.attributes[name] ?? fallback;
   assert(value !== undefined && /^\d+$/.test(value), `JUnitの${name}が不正です`);
@@ -44,7 +45,7 @@ function suiteResult(root: string, owner: string, suite: Bun.XML.Node) {
   const file = suite.attributes.file;
   const suiteTests = junitCount(suite, 'tests');
   const suiteSkipped = junitCount(suite, 'skipped');
-  const cases = testcases(suite);
+  const cases = testcasesInNestedSuites(suite);
   assert(cases.length === suiteTests, `JUnitのファイル別件数が一致しません: ${file}`);
   let skippedCases = 0;
   let failedCases = 0;

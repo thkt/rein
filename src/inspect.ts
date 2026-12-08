@@ -8,7 +8,6 @@ import { nearestLockfiles } from './lockfiles.ts';
 import type { PackageManager } from './installed.ts';
 import { optionalObject, isRecord, readObject, errorMessage, stringRecord } from './values.ts';
 
-/** rootを含むGit checkoutのルート。gitはリンクを解決したパスを返すため、比べる側も解決したパスを使う。 */
 export function gitRoot(root: string) {
   const top = gitOutput(root, ['rev-parse', '--show-toplevel']);
   assert(top !== undefined, '--repoはGit checkoutの中のディレクトリを指定してください');
@@ -22,7 +21,6 @@ type DetectedManager =
 
 const rejectedManager = (reason: string) => ({ packageManager: null, reason });
 
-/** rootの宣言とlockfileを優先する。どちらもなければいちばん近い祖先のlockfileと宣言を使う。 */
 export function detectPackageManager(
   root: string,
   top: string,
@@ -87,7 +85,6 @@ export function inspect(root: string) {
   const scripts = stringRecord(pkg.scripts ?? {});
   const devDependencies = stringRecord(pkg.devDependencies ?? {});
   const dependencies = stringRecord(pkg.dependencies ?? {});
-  // 設定はGitのルートにも置かれる。rootがその下なら、ルートの分は../で始まるパスになる。
   const top = gitRoot(root);
   const manager = detectPackageManager(root, top, pkg.packageManager);
   const inherited = manager.packageManager === null ? undefined : manager.inherited;
@@ -110,7 +107,6 @@ export function inspect(root: string) {
   const legacy = legacyConfigDiagnostic(root);
   return {
     packageManager: manager.packageManager,
-    // 祖先のlockfileで判定したときの、そのlockfileのパス。rootで判定したときはnullである。
     packageManagerFrom: inherited?.lockfiles ?? null,
     base: comparison.base,
     scripts,

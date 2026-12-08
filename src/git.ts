@@ -28,21 +28,17 @@ export function gitOutput(root: string, args: string[], env?: NodeJS.ProcessEnv)
   return result.status === 0 && result.error === undefined ? result.stdout.trim() : undefined;
 }
 
-/**
- * 参照をcommitのobject idへ解決する。subjectは、診断に書く参照の出どころである。
- * 解決できなければ、gitの示す理由を付けて失敗する。
- */
 export function resolveCommit(root: string, ref: string, subject: string): string {
   const unreadable = `${subject}をGitのcommitとして読めません: ${ref}`;
-  // -で始まる名前は、gitがオプションとして読む。
-  assert(!ref.startsWith('-'), unreadable);
+  const gitReadsAsOption = ref.startsWith('-');
+  assert(!gitReadsAsOption, unreadable);
   // :/<文>のような参照は、^{commit}を続けて書けない。object idへ解決してから、commitへたどる。
   let commit = ref;
   for (const suffix of ['', '^{commit}']) {
     const result = gitSync(root, ['rev-parse', '--verify', commit + suffix]);
     commit = result.status === 0 ? result.stdout.trim() : '';
-    // ^HEADのような除外の指定は、検証を通って^付きのidになる。object idだけを受け取る。
-    if (!/^[0-9a-f]{40,64}$/.test(commit)) {
+    const isObjectIdAlone = /^[0-9a-f]{40,64}$/.test(commit);
+    if (!isObjectIdAlone) {
       const reason = result.error?.message ?? result.stderr.trim();
       assert.fail(reason ? `${unreadable}（${reason}）` : unreadable);
     }
@@ -50,10 +46,8 @@ export function resolveCommit(root: string, ref: string, subject: string): strin
   return commit;
 }
 
-/** baseは比較元の候補で、commitはその指すcommit。決められない場合はnullで、reasonがその理由である。 */
 type DefaultBase = { base: string; commit: string } | { base: null; reason: string };
 
-/** origin/HEADの指す先を優先し、なければmainとmasterのうち1つだけある方を比較元の候補にする。 */
 export function defaultBase(root: string): DefaultBase {
   const verified = (ref: string) => gitOutput(root, ['rev-parse', '--verify', '--quiet', ref]);
   const remoteHead = gitOutput(root, [
@@ -63,7 +57,6 @@ export function defaultBase(root: string): DefaultBase {
     'refs/remotes/origin/HEAD',
   ]);
   if (remoteHead) {
-    // リモートで既定のブランチを改名した後にfetch --pruneすると、指す先のないorigin/HEADが残る。
     const commit = verified(`refs/remotes/${remoteHead}`);
     return commit
       ? { base: remoteHead, commit }
@@ -87,7 +80,6 @@ export function defaultBase(root: string): DefaultBase {
   return { base: null, reason: 'origin/HEADがなく、mainもmasterもありません' };
 }
 
-/** 比較元とHEADに分岐点がない。浅いcloneや、履歴を共有しないbranchがこれに当たる。 */
 class NoMergeBase extends Error {}
 
 function git(root: string, args: string[]): Promise<string> {

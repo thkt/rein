@@ -19,9 +19,8 @@ export function isStringArray(value: unknown): value is string[] {
   return Array.isArray(value) && value.every(nonblank);
 }
 
-/** nameは診断に書く、値の出どころである。設定のキーなどを渡す。 */
-export function assertStringArray(value: unknown, name: string): asserts value is string[] {
-  assert(isStringArray(value), `${name}は空でない文字列の配列で指定してください`);
+export function assertStringArray(value: unknown, source: string): asserts value is string[] {
+  assert(isStringArray(value), `${source}は空でない文字列の配列で指定してください`);
 }
 
 export function assertRepoRelativePath(path: string) {
@@ -72,7 +71,6 @@ export function optionalObject(path: string | number) {
   return tryRead(() => readObject(path));
 }
 
-/** 値がすべて文字列のオブジェクトであることを確かめ、その写しを返す。 */
 export function stringRecord(value: unknown): Record<string, string> {
   assertObject(value);
   const result: Record<string, string> = {};
@@ -83,7 +81,6 @@ export function stringRecord(value: unknown): Record<string, string> {
   return result;
 }
 
-/** name=value と name value の両方を、指定順に読む。欠けた値の扱いは各操作が決める。 */
 export function* optionValues(args: string[], ...names: string[]) {
   for (const [index, arg] of args.entries()) {
     const equals = arg.indexOf('=');
@@ -94,7 +91,6 @@ export function* optionValues(args: string[], ...names: string[]) {
   }
 }
 
-/** シェルへ貼っても1つの引数として読まれる形にする。記号を含まない引数はそのまま返す。 */
 export function shellQuote(argument: string) {
   return /^[\w./-]+$/.test(argument) ? argument : `'${argument.replaceAll("'", "'\\''")}'`;
 }
@@ -118,7 +114,6 @@ function parseVersion(text: string | undefined) {
     .map(Number);
 }
 
-/** 先頭のmajor.minor.patchを数値で比べる。読めないバージョンは満たさないと扱う。 */
 export function versionAtLeast(version: string | undefined, minimum: string) {
   const [actual, required] = [parseVersion(version), parseVersion(minimum)];
   if (!actual || !required) {

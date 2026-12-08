@@ -19,8 +19,8 @@ function nonblank(value) {
 function isStringArray(value) {
   return Array.isArray(value) && value.every(nonblank);
 }
-function assertStringArray(value, name) {
-  assert(isStringArray(value), `${name}は空でない文字列の配列で指定してください`);
+function assertStringArray(value, source) {
+  assert(isStringArray(value), `${source}は空でない文字列の配列で指定してください`);
 }
 function assertRepoRelativePath(path) {
   assert(!isAbsolute(path) && !path.split("/").includes("..") && !path.startsWith("./") && !path.includes("\\"), `repo相対パスが必要です: ${path}`);
@@ -124,12 +124,14 @@ function gitOutput(root, args, env) {
 }
 function resolveCommit(root, ref, subject) {
   const unreadable = `${subject}をGitのcommitとして読めません: ${ref}`;
-  assert2(!ref.startsWith("-"), unreadable);
+  const gitReadsAsOption = ref.startsWith("-");
+  assert2(!gitReadsAsOption, unreadable);
   let commit = ref;
   for (const suffix of ["", "^{commit}"]) {
     const result = gitSync(root, ["rev-parse", "--verify", commit + suffix]);
     commit = result.status === 0 ? result.stdout.trim() : "";
-    if (!/^[0-9a-f]{40,64}$/.test(commit)) {
+    const isObjectIdAlone = /^[0-9a-f]{40,64}$/.test(commit);
+    if (!isObjectIdAlone) {
       const reason = result.error?.message ?? result.stderr.trim();
       assert2.fail(reason ? `${unreadable}（${reason}）` : unreadable);
     }
@@ -363,7 +365,9 @@ function pathStat(path, use) {
   try {
     return statSync(path, { throwIfNoEntry: false });
   } catch (error) {
-    if (hasErrorCode(error, "ENOTDIR") || use === "candidate" && hasErrorCode(error, "ENAMETOOLONG")) {
+    const parentIsRegularFile = hasErrorCode(error, "ENOTDIR");
+    const candidatePathTooLong = use === "candidate" && hasErrorCode(error, "ENAMETOOLONG");
+    if (parentIsRegularFile || candidatePathTooLong) {
       return;
     }
     throw error;
@@ -429,8 +433,8 @@ import { existsSync as existsSync4 } from "node:fs";
 import { join as join6 } from "node:path";
 var baseVariable = "REIN_BASE";
 function undecidable(root, reason) {
-  const hasOrigin = gitOutput(root, ["remote", "get-url", "origin"]) !== undefined;
-  return assert4.fail(`比較元を決められません（${reason}）。差分を取る比較元を、.rein.jsonのbase` + (hasOrigin ? '（例: "origin/main"）か、git remote set-head origin --autoで決めてください' : '（例: "main"）で決めてください'));
+  const canSetOriginHead = gitOutput(root, ["remote", "get-url", "origin"]) !== undefined;
+  return assert4.fail(`比較元を決められません（${reason}）。差分を取る比較元を、.rein.jsonのbase` + (canSetOriginHead ? '（例: "origin/main"）か、git remote set-head origin --autoで決めてください' : '（例: "main"）で決めてください'));
 }
 function runtimeBase(option) {
   const variable = process.env[baseVariable];
@@ -1053,8 +1057,11 @@ import assert7 from "node:assert/strict";
 function elements(node, name) {
   return node.children.filter((child) => typeof child !== "string" && ("name" in child) && child.name === name);
 }
-function testcases(node) {
-  return [...elements(node, "testcase"), ...elements(node, "testsuite").flatMap(testcases)];
+function testcasesInNestedSuites(node) {
+  return [
+    ...elements(node, "testcase"),
+    ...elements(node, "testsuite").flatMap(testcasesInNestedSuites)
+  ];
 }
 function junitCount(node, name, fallback) {
   const value = node.attributes[name] ?? fallback;
@@ -1083,7 +1090,7 @@ function suiteResult(root, owner, suite) {
   const file = suite.attributes.file;
   const suiteTests = junitCount(suite, "tests");
   const suiteSkipped = junitCount(suite, "skipped");
-  const cases = testcases(suite);
+  const cases = testcasesInNestedSuites(suite);
   assert7(cases.length === suiteTests, `JUnitのファイル別件数が一致しません: ${file}`);
   let skippedCases = 0;
   let failedCases = 0;
@@ -1838,14 +1845,15 @@ function testTimeoutMs(testArgs) {
   return parsed;
 }
 function assertInstallOnlyBunfig(root) {
-  let installTable;
+  let lastHeaderIsInstall;
   for (const raw of existingText(join13(root, "bunfig.toml"))?.split(/\r?\n/) ?? []) {
     const line = raw.trim();
     const header = /^\[\[?\s*([^\]]+?)\s*\]\]?\s*(?:#.*)?$/.exec(line);
     if (header) {
-      installTable = /^install(?:\.|$)/.test(header[1] ?? "");
+      lastHeaderIsInstall = /^install(?:\.|$)/.test(header[1] ?? "");
     } else if (line !== "" && !line.startsWith("#")) {
-      assert12(installTable ?? line.startsWith("install."), "bunfig.tomlが[install]のほかの設定を持つため、壊し方を実行せずに止めます。mutationは導入先のbunfig.tomlを引き継がず、[install]だけのbunfig.tomlで動きます");
+      const isDottedInstallKey = line.startsWith("install.");
+      assert12(lastHeaderIsInstall ?? isDottedInstallKey, "bunfig.tomlが[install]のほかの設定を持つため、壊し方を実行せずに止めます。mutationは導入先のbunfig.tomlを引き継がず、[install]だけのbunfig.tomlで動きます");
     }
   }
 }

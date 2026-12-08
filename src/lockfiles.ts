@@ -10,7 +10,6 @@ const names = {
 };
 export const lockfileNames = packageManagers.map((manager) => names[manager]);
 
-/** rootではすべてのlockfileを調べ、祖先では最初に条件を満たしたディレクトリで止める。 */
 export function nearestLockfiles(
   root: string,
   top: string,
