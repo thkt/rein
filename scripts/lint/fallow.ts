@@ -3,8 +3,7 @@ import { spawnSync } from 'node:child_process';
 import { createRequire } from 'node:module';
 import { errorMessage, isRecord } from '../../src/values.ts';
 
-// 失敗時に見つかった問題だけを出す。healthの関数一覧などは反復の診断に要らない。
-function problems(analysis: string, report: Record<string, unknown>) {
+function foundProblemsOnly(analysis: string, report: Record<string, unknown>) {
   if (analysis === 'health') {
     return { findings: report.findings };
   }
@@ -17,7 +16,6 @@ function problems(analysis: string, report: Record<string, unknown>) {
 
 try {
   const analysis = process.argv[2] ?? '';
-  // 閾値と規則の有効・無効は.fallowrc.jsonに置く。
   const options = new Map([
     ['health', ['--complexity']],
     [
@@ -56,7 +54,7 @@ try {
     `Invalid fallow ${analysis} report (${result.signal ?? result.status})`,
   );
   if (result.status !== 0) {
-    console.log(JSON.stringify(problems(analysis, report), null, 2));
+    console.log(JSON.stringify(foundProblemsOnly(analysis, report), null, 2));
   }
   assert(result.status === 0, `fallow ${analysis} failed (${result.signal ?? result.status})`);
   assert(
