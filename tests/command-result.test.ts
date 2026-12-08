@@ -12,8 +12,7 @@ import {
 import { runWithPipedStdout, runnerHeader } from './support/command-runner.ts';
 import { envWithoutOuterRecorder } from './support/runner-affected.ts';
 
-const sourceRuntimeRunDirectlyByBunAsMonitor = resolve(import.meta.dir, '../src/runtime.ts');
-const run = commandRunner(sourceRuntimeRunDirectlyByBunAsMonitor, 'command-result.test.ts');
+const run = commandRunner(resolve(import.meta.dir, '../src/runtime.ts'), 'command-result.test.ts');
 
 test('コマンドが0以外の終了コードで終わると、その終了コードを示して失敗する', async () => {
   const written = spyOn(process.stderr, 'write');

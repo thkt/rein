@@ -101,10 +101,10 @@ test('a', async () => {
         expect(cancelled.aliveBefore).toEqual([true, true]);
         expect(cancelled.code, cancelled.output).toBe(code);
         if (how !== 'group SIGKILL') {
-          const cancellationReasonLinesFromNodeRuntime = cancelled.output
-            .split('\n')
-            .filter((line) => line.includes('未完了'));
-          expect(cancellationReasonLinesFromNodeRuntime, cancelled.output).toHaveLength(1);
+          expect(
+            cancelled.output.split('\n').filter((line) => line.includes('未完了')),
+            cancelled.output,
+          ).toHaveLength(1);
         }
         const repaired = expectSuccess(run(f, ['run', 'check:affected']));
         expect(repaired.output).toContain('quality選択: 2');
@@ -129,10 +129,10 @@ test('監視プロセスだけが強制終了されたら、診断を表示で�
         output += data.toString();
       });
     }
-    const exitedWhileLeftoverPrepareHoldsStdout = new Promise<number | null>((done) => {
+    const exited = new Promise<number | null>((done) => {
       child.once('exit', done);
     });
-    const stderrEndedWhileLeftoverPrepareHoldsStdout = new Promise<void>((done) => {
+    const drained = new Promise<void>((done) => {
       child.stderr.once('end', done);
     });
     let prepareLeftWithoutMonitor: number | undefined;
@@ -143,8 +143,8 @@ test('監視プロセスだけが強制終了されたら、診断を表示で�
       );
       prepareLeftWithoutMonitor = prepare;
       process.kill(monitor, 'SIGKILL');
-      expect(await exitedWhileLeftoverPrepareHoldsStdout, output).toBe(1);
-      await stderrEndedWhileLeftoverPrepareHoldsStdout;
+      expect(await exited, output).toBe(1);
+      await drained;
       expect(
         output.split('\n').filter((line) => line.includes('未完了')),
         output,

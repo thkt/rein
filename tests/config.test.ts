@@ -196,15 +196,8 @@ for (const { name, collected, operation, diagnostic } of [
 test('収集だけにあるパスを、実在しない・testGlobsに当たらない・探索で見つからないに分けて示す', async () => {
   await fixture({ ...files, 'other/c.test.ts': '' }, async (f) => {
     applyUncommitted(f);
-    const symlinksUnfollowedBySearch = {
-      'test/link.test.ts': '../other/c.test.ts',
-      'test/dangling.test.ts': '../other/nowhere.test.ts',
-    };
-    const placedAfterApplySoItsCollectionMatchesSearch = Object.entries(symlinksUnfollowedBySearch);
-    for (const [link, target] of placedAfterApplySoItsCollectionMatchesSearch) {
-      await symlink(target, join(f.repo, link));
-    }
-    const untraversablePathThroughRegularFile = 'test/a.test.ts/inner.test.ts';
+    await symlink('../other/c.test.ts', join(f.repo, 'test/link.test.ts'));
+    await symlink('../other/nowhere.test.ts', join(f.repo, 'test/dangling.test.ts'));
     const result = await runRuntimeDirectlyWithCollected(
       f,
       [
@@ -213,9 +206,10 @@ test('収集だけにあるパスを、実在しない・testGlobsに当たら�
         'test/b.test.ts',
         'test/nonexistent.test.ts',
         'other/gone.test.ts',
-        untraversablePathThroughRegularFile,
+        'test/a.test.ts/inner.test.ts',
         'other/c.test.ts',
-        ...Object.keys(symlinksUnfollowedBySearch),
+        'test/link.test.ts',
+        'test/dangling.test.ts',
       ],
       'classification',
     );
@@ -236,14 +230,6 @@ test('collect指定では、testGlobsの探索が隠しディレクトリをた�
     'test/assurance.test.ts',
     'test/b.test.ts',
   ];
-  const strayTestsUnderGitAndNodeModulesBelowSearchRoot = {
-    'test/fixtures/repo/.git/stray.test.ts': '',
-    'test/fixtures/repo/node_modules/pkg/stray.test.ts': '',
-  };
-  const strayTestsInSearchRootsUnderGitAndNodeModules = {
-    'vendor/.git/stray.test.ts': '',
-    'vendor/node_modules/stray.test.ts': '',
-  };
   await fixture(
     {
       ...files,
@@ -253,8 +239,10 @@ test('collect指定では、testGlobsの探索が隠しディレクトリをた�
       }),
       'scripts/collect.ts': `console.log(${JSON.stringify(JSON.stringify(collected))});\n`,
       'test/.hidden/c.test.ts': files['test/b.test.ts'],
-      ...strayTestsUnderGitAndNodeModulesBelowSearchRoot,
-      ...strayTestsInSearchRootsUnderGitAndNodeModules,
+      'test/fixtures/repo/.git/stray.test.ts': '',
+      'test/fixtures/repo/node_modules/pkg/stray.test.ts': '',
+      'vendor/.git/stray.test.ts': '',
+      'vendor/node_modules/stray.test.ts': '',
     },
     async (f) => {
       applyUncommitted(f);

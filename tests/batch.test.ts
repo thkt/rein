@@ -465,8 +465,12 @@ for (const { label, body } of [
       await writeFile(internalRecordFile(f.repo), body);
       await writeFile(join(f.repo, 'data/input.json'), '{"changed":true}\n');
       const result = expectSuccess(run(f, ['run', 'check:affected']));
-      const lineGivingTheRecordCauseOnlyOnce = `quality全件の理由: ${internalRecordFile(f.repo)} の形が不正なため、記録なしとして扱います`;
-      expect(result.stdout.split('\n'), result.output).toContain(lineGivingTheRecordCauseOnlyOnce);
+      expect(
+        result.stdout.split('\n').filter((line) => line.includes(internalRecordFile(f.repo))),
+        result.output,
+      ).toEqual([
+        `quality全件の理由: ${internalRecordFile(f.repo)} の形が不正なため、記録なしとして扱います`,
+      ]);
 
       await writeFile(join(f.repo, 'data/input.json'), '{}\n');
       await writeFile(join(f.repo, 'src/input.ts'), 'export const value = 3;\n');

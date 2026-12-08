@@ -21,7 +21,7 @@ import { useGeneratedSkill } from './support/rein-skill.ts';
 
 useGeneratedSkill();
 
-const faultInjectedIntoReportOnceRealBunCloses = `const cp = require('node:child_process');
+const reportFault = `const cp = require('node:child_process');
 const fs = require('node:fs');
 const original = cp.spawn;
 cp.spawn = function(command, args, options) {
@@ -95,33 +95,29 @@ for (const { mode, report, diagnostic } of [
   { mode: 'failure', report: '失敗を記録したJUnit', diagnostic: 'JUnitに失敗が記録されています' },
 ]) {
   test(`Bunが終了0でも、${report}を成功として記録しない`, async () => {
-    await seededFixture(
-      { ...files, 'scripts/report-fault.cjs': faultInjectedIntoReportOnceRealBunCloses },
-      async (f) => {
-        await writeFile(join(f.repo, 'src/input.ts'), 'export const value = 3;\n');
-        await writeFile(join(f.repo, 'new-input.txt'), 'unknown input\n');
-        const pkg: unknown = JSON.parse(await readFile(join(f.repo, 'package.json'), 'utf8'));
-        expect(pkg).toMatchObject({
-          scripts: { 'check:affected': ['bun', ...bunArgsOfGeneratedAffected].join(' ') },
-        });
-        const marker = join(f.signalsOutsideRepo, 'fault.log');
-        const affectedEntryWithReportRewritingPreload = [
-          '--preload',
-          './scripts/report-fault.cjs',
-          ...bunArgsOfGeneratedAffected,
-        ];
-        const result = run(f, affectedEntryWithReportRewritingPreload, {
+    await seededFixture({ ...files, 'scripts/report-fault.cjs': reportFault }, async (f) => {
+      await writeFile(join(f.repo, 'src/input.ts'), 'export const value = 3;\n');
+      await writeFile(join(f.repo, 'new-input.txt'), 'unknown input\n');
+      const pkg: unknown = JSON.parse(await readFile(join(f.repo, 'package.json'), 'utf8'));
+      expect(pkg).toMatchObject({
+        scripts: { 'check:affected': ['bun', ...bunArgsOfGeneratedAffected].join(' ') },
+      });
+      const marker = join(f.signalsOutsideRepo, 'fault.log');
+      const result = run(
+        f,
+        ['--preload', './scripts/report-fault.cjs', ...bunArgsOfGeneratedAffected],
+        {
           REPORT_FAULT: mode,
           REPORT_FAULT_MARKER: marker,
-        });
-        expect(await readFile(marker, 'utf8'), result.output).toContain(mode);
-        expect(result.code, result.output).not.toBe(0);
-        expect(result.output).toContain(`rein未完了: ${diagnostic}`);
-        await unlink(join(f.repo, 'new-input.txt'));
-        const repaired = await retryWithNewQuality(f);
-        expectOutputToContain(repaired, 'quality選択: 3', '依存記録がありません');
-      },
-    );
+        },
+      );
+      expect(await readFile(marker, 'utf8'), result.output).toContain(mode);
+      expect(result.code, result.output).not.toBe(0);
+      expect(result.output).toContain(`rein未完了: ${diagnostic}`);
+      await unlink(join(f.repo, 'new-input.txt'));
+      const repaired = await retryWithNewQuality(f);
+      expectOutputToContain(repaired, 'quality選択: 3', '依存記録がありません');
+    });
   });
 }
 

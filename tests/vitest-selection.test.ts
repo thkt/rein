@@ -164,16 +164,14 @@ test('node-env', () => {
 }, 120000);
 
 test('Vitestの設定ファイルが除外したテストファイルを、testArgsの--excludeがあっても到達先の照会に含めない', async () => {
-  const selectAssuranceTestAsQualityImportingChangedSource = { assurance: [] };
-  const excludedTestImportingChangedSource = quality('excluded', "import '../src/shared.ts';");
   const excludedFiles = {
     ...withConfig({
-      ...selectAssuranceTestAsQualityImportingChangedSource,
+      assurance: [],
       testArgs: ['--exclude', 'unused/**'],
     }),
     'vitest.config.ts':
       "import { configDefaults, defineConfig } from 'vitest/config';\nexport default defineConfig({ test: { exclude: [...configDefaults.exclude, 'excluded/**'] } });\n",
-    'excluded/other.test.ts': excludedTestImportingChangedSource,
+    'excluded/other.test.ts': quality('excluded', "import '../src/shared.ts';"),
   };
   await configuredFixture(excludedFiles, async (f) => {
     await writeFile(join(f.repo, 'src/shared.ts'), 'export const value = 2;\n');
@@ -185,22 +183,17 @@ test('Vitestの設定ファイルが除外したテストファイルを、testA
 
 test('repoとassuranceのパスにglobの記号があっても、--excludeのglobはそのassuranceに当たり、名前が文字の集合として当たるqualityを除かない', async () => {
   const bracketNamed = 'test/[c].test.ts';
-  const qualityMatchedByUnescapedBracketName = 'test/c.test.ts';
-  const relatedThroughSelectedQualityUnlessExcluded = "import './explicit.test.ts';";
   const withSymbols = {
     ...files,
-    [bracketNamed]: quality('bracket-named', relatedThroughSelectedQualityUnlessExcluded),
-    [qualityMatchedByUnescapedBracketName]: quality('c', sharedImport),
+    [bracketNamed]: quality('bracket-named', "import './explicit.test.ts';"),
+    ['test/c.test.ts']: quality('c', sharedImport),
     '.rein.json': JSON.stringify({
       ...config,
       assurance: [...config.assurance, bracketNamed],
     }),
   };
   await fixture(withSymbols, async (initial) => {
-    const patternsOnlyBeforeParenthesis = 'a+(b) @(c) !(d)';
-    const unmatchedIfEscapedWithoutParenthesis = 'e!f+g@h';
-    const globSymbolsExceptQuestionMarkThatBunCannotLoad = `pr(o)j [c] {x} ${patternsOnlyBeforeParenthesis} ${unmatchedIfEscapedWithoutParenthesis} *|`;
-    const repo = join(initial.repo, '..', globSymbolsExceptQuestionMarkThatBunCannotLoad);
+    const repo = join(initial.repo, '..', `pr(o)j [c] {x} a+(b) @(c) !(d) e!f+g@h *|`);
     await rename(initial.repo, repo);
     const f = { ...initial, repo };
     await configured(f);
@@ -576,9 +569,6 @@ test('Vitestはqualityがimportするassuranceのテストファイルの変更�
   });
 }, 120000);
 
-const importOfRuntimeBuiltPathUntraceableByImportGraph =
-  "await import(['..', 'src', 'dyn.ts'].join('/'));";
-
 const filesEnablingRecordDependencies = {
   ...withConfig({
     assurance: [...config.assurance, 'test/guard.test.ts'],
@@ -591,15 +581,13 @@ const filesEnablingRecordDependencies = {
   'src/dyn.ts': 'export const dyn = 1;\n',
   'test/guard.test.ts': quality('guard', "import '../src/guard-helper.ts';"),
   'test/mid.test.ts': quality('mid', "import '../src/mid.ts';"),
-  'test/dyn.test.ts': quality('dyn', importOfRuntimeBuiltPathUntraceableByImportGraph),
+  'test/dyn.test.ts': quality('dyn', "await import(['..', 'src', 'dyn.ts'].join('/'));"),
   'test/static.test.ts': quality('static', "import '../src/dyn.ts';"),
 };
 
-const recordsVitestWritesUnderCacheDirPerHash = '.vitest-cache/vitest/*/dependencies.json';
-
 async function vitestRecords(f: Fixture) {
   const [path] = await Array.fromAsync(
-    new Bun.Glob(recordsVitestWritesUnderCacheDirPerHash).scan({ cwd: f.repo, dot: true }),
+    new Bun.Glob('.vitest-cache/vitest/*/dependencies.json').scan({ cwd: f.repo, dot: true }),
   );
   return path === undefined ? undefined : await Bun.file(join(f.repo, path)).text();
 }

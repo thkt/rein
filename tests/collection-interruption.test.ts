@@ -23,7 +23,6 @@ const vitestFiles = {
   'test/b.test.ts': `${vitestHeader}test('b', () => expect(1).toBe(1));\n`,
 };
 
-const timeoutOnlyForRunsThatCompleteMs = 30000;
 const timeoutWithoutRealVitestRunsMs = 20000;
 
 function generated(
@@ -35,7 +34,7 @@ function generated(
   const result = spawnSync(executable, ['scripts/rein/runtime.mjs', mode, ...args], {
     cwd: f.repo,
     encoding: 'utf8',
-    timeout: timeoutOnlyForRunsThatCompleteMs,
+    timeout: 30000,
     env: baseEnv(f),
   });
   expect(result.error).toBeUndefined();
@@ -194,9 +193,8 @@ test('a', () => expect(value).toBeGreaterThan(0));
         const sigtermReceivedAt = Number(
           await readFile(join(f.signalsOutsideRepo, 'cancel-trace.json.term'), 'utf8'),
         );
-        const keptRunningAfterSigtermMs = cancelled.confirmedGoneAt - sigtermReceivedAt;
         expect(
-          keptRunningAfterSigtermMs,
+          cancelled.confirmedGoneAt - sigtermReceivedAt,
           '猶予の1秒が過ぎてから強制終了される',
         ).toBeGreaterThanOrEqual(950);
         expect(existsSync(join(f.signalsOutsideRepo, 'test-started'))).toBe(false);

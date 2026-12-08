@@ -113,8 +113,6 @@ export const cliConfig = {
   dependencies: [{ inputs: ['data/*.json'], tests: ['test/a.test.ts'] }],
 };
 
-const noOpCheckRunBeforeAffected = { 'scripts/probe.ts': '\n' };
-
 export const cliFiles = {
   ...files,
   'package.json': JSON.stringify({
@@ -125,7 +123,7 @@ export const cliFiles = {
     devDependencies: { '@mizchi/mutator': mutatorVersion },
   }),
   '.rein.json': JSON.stringify(cliConfig),
-  ...noOpCheckRunBeforeAffected,
+  'scripts/probe.ts': '\n',
   'data/value.json': '{"value":1}\n',
   'test/a.test.ts':
     header +
@@ -188,13 +186,12 @@ export async function fakePackageManager(f: Fixture, manager: string) {
 import { readFileSync, writeFileSync } from 'node:fs';
 const installArgv = process.argv.slice(2);
 writeFileSync(process.env.INSTALL_ARGS, JSON.stringify(installArgv));
-const writesVersionOtherThanRequested = process.env.INSTALL_WRONG === '1';
 const pkg = JSON.parse(readFileSync('package.json', 'utf8'));
 pkg.devDependencies ??= {};
 for (const spec of installArgv.filter(arg => /^(oxlint|oxfmt|fallow|@mizchi\\/mutator)@/.test(arg))) {
   const at = spec.lastIndexOf('@');
   const [name, version] = [spec.slice(0, at), spec.slice(at + 1)];
-  pkg.devDependencies[name] = writesVersionOtherThanRequested ? '0.0.0' : version;
+  pkg.devDependencies[name] = process.env.INSTALL_WRONG === '1' ? '0.0.0' : version;
 }
 writeFileSync('package.json', JSON.stringify(pkg));
 `,

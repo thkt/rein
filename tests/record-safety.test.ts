@@ -79,8 +79,7 @@ test('依存構造の変更をcommitした古い記録では、部分選択せ�
       const control = direct(f, bounded);
       expect(control.code, control.output).toBe(1);
       expect(control.output).toContain('A_RAN');
-      const afterCommitRetargetsRouteViaUnrecordedFileOnly = affected(f);
-      expectBothRanAndBoundedFailed(afterCommitRetargetsRouteViaUnrecordedFileOnly);
+      expectBothRanAndBoundedFailed(affected(f));
     },
   );
 }, 60000);

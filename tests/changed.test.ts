@@ -30,9 +30,6 @@ const selectionConfig = {
   dependencies: [{ inputs: ['data/value.json'], tests: ['test/file.test.ts'] }],
 };
 
-const testWhoseDeclaredInputIsAlsoRecordedAsReadFile = `${header}import { readFileSync } from 'node:fs';
-test('file', () => { console.log('FILE_RAN'); expect(readFileSync(['data', 'value.json'].join('/'), 'utf8')).toContain('value'); });\n`;
-
 const selection = {
   ...files,
   '.rein.json': JSON.stringify(selectionConfig),
@@ -41,7 +38,8 @@ const selection = {
   'test/a.test.ts': `${header}import { value } from '../src/imported.ts';
 test('imported', () => { console.log('IMPORT_RAN'); expect(value).toBeGreaterThan(0); });\n`,
   'test/b.test.ts': `${header}test('unrelated', () => console.log('UNRELATED_RAN'));\n`,
-  'test/file.test.ts': testWhoseDeclaredInputIsAlsoRecordedAsReadFile,
+  'test/file.test.ts': `${header}import { readFileSync } from 'node:fs';
+test('file', () => { console.log('FILE_RAN'); expect(readFileSync(['data', 'value.json'].join('/'), 'utf8')).toContain('value'); });\n`,
 };
 
 function expectNoUnrelated(output: string) {
@@ -244,13 +242,11 @@ test('導入したブランチでも、REIN_BASEで比較元を指定すれば�
     git(f.repo, 'checkout', '-b', 'introduce');
     installed(f);
     await writeFile(join(f.repo, 'src/imported.ts'), 'export const value = 2;\n');
-    const firstRunOfEveryQualityForLackOfDependencyRecords = run(f, ['run', 'check:affected']);
-    expectSuccess(firstRunOfEveryQualityForLackOfDependencyRecords);
+    expectSuccess(run(f, ['run', 'check:affected']));
 
     const specified = expectSuccess(run(f, ['run', 'check:affected'], { REIN_BASE: 'HEAD' }));
     expect(specified.output).toContain('比較元: HEAD（REIN_BASEの指定）');
-    const rerunGuidanceKeepingReinBase = '再実行: REIN_BASE=HEAD bun run check:affected';
-    expect(specified.output).toContain(rerunGuidanceKeepingReinBase);
+    expect(specified.output).toContain('再実行: REIN_BASE=HEAD bun run check:affected');
     expect(specified.output).toContain('IMPORT_RAN');
     expect(specified.output).toContain('quality選択: 1');
     expectNoUnrelated(specified.output);
@@ -320,9 +316,8 @@ test('check:affectedは--base以外の引数を読まず、--base=<参照>の形
   await installedFixture(selection, async (f) => {
     await recordEveryQuality(f, 'quality全件の理由: 未追跡: seed.txt', {});
     await writeFile(join(f.repo, 'src/imported.ts'), 'export const value = 2;\n');
-    const argsSuchAsFilePathAppendedByHook = ['src/imported.ts', '--verbose'];
     const ignored = expectSuccess(
-      run(f, ['run', 'check:affected', ...argsSuchAsFilePathAppendedByHook]),
+      run(f, ['run', 'check:affected', 'src/imported.ts', '--verbose']),
     );
     expect(ignored.output).toContain('quality選択: 1');
     expect(ignored.output).not.toContain('比較元:');
@@ -333,12 +328,10 @@ test('check:affectedは--base以外の引数を読まず、--base=<参照>の形
     expect(assigned.output).toContain('比較元: HEAD（実行時の指定）');
     expect(assigned.output).toContain('quality選択: 1');
 
-    const appendedBaseOverridingBaseWrittenInScript = expectSuccess(
+    const last = expectSuccess(
       run(f, ['run', 'check:affected', '--base', 'no-such-ref', '--base', 'HEAD']),
     );
-    expect(appendedBaseOverridingBaseWrittenInScript.output).toContain(
-      '比較元: HEAD（実行時の指定）',
-    );
+    expect(last.output).toContain('比較元: HEAD（実行時の指定）');
 
     const inBunRepoWithInheritedNpmConfigBaseAndUnreadArg = run(
       f,

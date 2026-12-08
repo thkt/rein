@@ -100,45 +100,29 @@ async function installOnMainThenChangeWorkBranchInEveryWay(f: Fixture) {
   await write(f, 'docs/guide.md', '# changed\n');
   await rm(join(f.repo, 'src/removed.ts'));
   git(f.repo, 'mv', 'src/renamed.ts', 'src/moved.ts');
-  const caseOnlyRename = {
-    oldPathStillResolvingOnCaseInsensitiveFilesystems: 'src/Case.ts',
-    newPath: 'src/case.ts',
-  };
-  git(
-    f.repo,
-    'mv',
-    caseOnlyRename.oldPathStillResolvingOnCaseInsensitiveFilesystems,
-    caseOnlyRename.newPath,
-  );
+  git(f.repo, 'mv', 'src/Case.ts', 'src/case.ts');
   await write(f, '-notes.ts', 'export const notes = 1;\n');
-  const nonFilePathsGitReportsAsChanged = {
-    brokenSymlink: 'src/broken.ts',
-    symlinkToDirectory: 'src/linked.ts',
-  };
-  await symlink('missing.ts', join(f.repo, nonFilePathsGitReportsAsChanged.brokenSymlink));
-  await symlink('../docs', join(f.repo, nonFilePathsGitReportsAsChanged.symlinkToDirectory));
+  await symlink('missing.ts', join(f.repo, 'src/broken.ts'));
+  await symlink('../docs', join(f.repo, 'src/linked.ts'));
 }
 
 test('分岐点以降に変更した実在するファイルを、指定したコマンドの引数に足して実行する', async () => {
   await fixture(changedFiles, async (f) => {
     await installOnMainThenChangeWorkBranchInEveryWay(f);
     const launchedWithoutPackageScript = expectSuccess(changed(f, []));
-    const dashNamePrefixedSoCommandDoesNotReadItAsOption = './-notes.ts';
-    const pathWithSpaceAndNonAsciiAsOneArgument = 'src/新しい file.ts';
-    const existingChangedPathsSortedByName = [
-      dashNamePrefixedSoCommandDoesNotReadItAsOption,
+    expect(
+      executedArgs(launchedWithoutPackageScript.output),
+      launchedWithoutPackageScript.output,
+    ).toEqual([
+      './-notes.ts',
       'docs/guide.md',
       'src/case.ts',
       'src/committed.ts',
       'src/input.ts',
       'src/moved.ts',
       'src/staged.tsx',
-      pathWithSpaceAndNonAsciiAsOneArgument,
-    ];
-    expect(
-      executedArgs(launchedWithoutPackageScript.output),
-      launchedWithoutPackageScript.output,
-    ).toEqual(existingChangedPathsSortedByName);
+      'src/新しい file.ts',
+    ]);
     expectOutputToContain(launchedWithoutPackageScript, '再実行: bun ', 'runtime.mjs changed -- ');
     expectOutputNotToContain(launchedWithoutPackageScript, '再実行: bun run', '比較元:');
   });
@@ -160,9 +144,9 @@ test('--extで拡張子を絞り、package scriptから呼んでも同じファ�
     ]);
 
     const script = expectSuccess(run(f, ['run', 'lint:feedback']));
-    const commandArgsWrittenInScript = ['--max-warnings', '0'];
     expect(executedArgs(script.output), script.output).toEqual([
-      ...commandArgsWrittenInScript,
+      '--max-warnings',
+      '0',
       './-notes.ts',
       'src/case.ts',
       'src/committed.ts',
@@ -237,9 +221,8 @@ test('変更したファイルが21件以上なら、実行の表示には先頭
 
 test('パスの長さの合計が1回に渡せる上限を超えれば、分けて実行し、すべてのファイルを順に1回ずつ渡す', async () => {
   await installedFixture(changedFiles, async (f) => {
-    const countWhoseTotalPathBytesExceedThe100kLimitPerRun = 3000;
     const names = Array.from(
-      { length: countWhoseTotalPathBytesExceedThe100kLimitPerRun },
+      { length: 3000 },
       (_, index) => `generated/${String(index).padStart(4, '0')}-${'x'.repeat(40)}.ts`,
     );
     await mkdir(join(f.repo, 'generated'));
@@ -315,9 +298,8 @@ test('--baseで比較元を指定すれば、その実行だけ、指定した�
     expect(overridden.output).toContain(launchedCommandShownAsRerunKeepingSameBase);
     const assigned = expectSuccess(changed(f, ['--base=HEAD']));
     expect(executedArgs(assigned.output), assigned.output).toEqual(uncommitted);
-    const envOfShellStartedFromScriptNotCallingChanged = { npm_lifecycle_event: 'check' };
     const inherited = expectSuccess(
-      changed(f, ['--base', 'HEAD'], envOfShellStartedFromScriptNotCallingChanged),
+      changed(f, ['--base', 'HEAD'], { npm_lifecycle_event: 'check' }),
     );
     expect(inherited.output).toContain(launchedCommandShownAsRerunKeepingSameBase);
     expect(inherited.output).not.toContain('再実行: bun run');
@@ -336,8 +318,7 @@ test('--baseで比較元を指定すれば、その実行だけ、指定した�
     expect(executedArgs(fromScriptWritingBase.output), fromScriptWritingBase.output).toEqual([
       'src/staged.tsx',
     ]);
-    const rerunByScriptNameKeepingBaseWrittenInScript = '再実行: bun run lint:head';
-    expect(fromScriptWritingBase.output).toContain(rerunByScriptNameKeepingBaseWrittenInScript);
+    expect(fromScriptWritingBase.output).toContain('再実行: bun run lint:head');
 
     const withBaseAfterDoubleDashAsCommandArg = run(f, [
       'scripts/rein/runtime.mjs',
@@ -393,8 +374,7 @@ test('REIN_BASEで比較元を指定すれば、changedはその参照からの�
     const specified = expectSuccess(changed(f, ['--ext', '.ts'], { REIN_BASE: 'HEAD' }));
     expect(executedArgs(specified.output), specified.output).toEqual(uncommittedTypeScriptPaths);
     expect(specified.output).toContain('比較元: HEAD（REIN_BASEの指定）');
-    const rerunGuidanceKeepingSameBase = /再実行: REIN_BASE=HEAD bun \S+runtime\.mjs changed /;
-    expect(specified.output).toMatch(rerunGuidanceKeepingSameBase);
+    expect(specified.output).toMatch(/再実行: REIN_BASE=HEAD bun \S+runtime\.mjs changed /);
 
     const script = expectSuccess(run(f, ['run', 'lint:feedback'], { REIN_BASE: 'HEAD' }));
     expect(script.output).toContain('再実行: REIN_BASE=HEAD bun run lint:feedback');
@@ -408,8 +388,7 @@ test('REIN_BASEで比較元を指定すれば、changedはその参照からの�
       baseOptionOverridingReinBase.output,
     ).toEqual(['src/staged.tsx']);
     expect(baseOptionOverridingReinBase.output).toContain('比較元: HEAD（実行時の指定）');
-    const rerunGuidanceCarryingUnusedReinBase = '再実行: REIN_BASE=';
-    expect(baseOptionOverridingReinBase.output).not.toContain(rerunGuidanceCarryingUnusedReinBase);
+    expect(baseOptionOverridingReinBase.output).not.toContain('再実行: REIN_BASE=');
 
     const withSpacePaddedReinBase = expectSuccess(
       changed(f, ['--ext', '.tsx'], { REIN_BASE: ' HEAD ' }),
@@ -520,14 +499,11 @@ test('--baseに指定した参照とHEADに分岐点がなければ、コマン�
 }, 60000);
 
 test('lintとformatのscriptがあっても、起動したscriptの名前を再実行として案内する', async () => {
-  const scriptNamedAfterChangedOperationButUnrelatedToHelper = {
-    'check:changed': 'echo unrelated',
-  };
   const scripts = {
     check: 'bun test ./test',
     'lint:feedback': 'bun scripts/rein/runtime.mjs changed -- bun tools/record-args.ts lint',
     'format:feedback': 'bun scripts/rein/runtime.mjs changed -- bun tools/record-args.ts format',
-    ...scriptNamedAfterChangedOperationButUnrelatedToHelper,
+    'check:changed': 'echo unrelated',
     'lint:quoted': 'bun "scripts/rein/runtime.mjs" changed -- bun tools/record-args.ts quoted',
   };
   const both = {
@@ -548,14 +524,13 @@ test('lintとformatのscriptがあっても、起動したscriptの名前を再�
     const quoted = expectSuccess(run(f, ['run', 'lint:quoted']));
     expect(quoted.output).toContain('再実行: bun run lint:quoted');
 
-    const argWithSpaceToBeQuoted = 'two words';
     const launchedWithoutPackageScript = run(f, [
       'scripts/rein/runtime.mjs',
       'changed',
       '--',
       process.execPath,
       'tools/record-args.ts',
-      argWithSpaceToBeQuoted,
+      'two words',
     ]);
     expect(launchedWithoutPackageScript.code, launchedWithoutPackageScript.output).toBe(0);
     expect(launchedWithoutPackageScript.output).toMatch(

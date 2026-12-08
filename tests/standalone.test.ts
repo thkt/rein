@@ -628,9 +628,8 @@ async function withWorkingTreeCopyThatBuildMayRewrite(body: (root: string) => Pr
     )
       .split('\0')
       .filter((path) => {
-        const untrackedNestedRepoThatBuildNeverReads = path.endsWith('/');
         const stillInWorkingTree = existsSync(join(repoRoot, path));
-        return path !== '' && !untrackedNestedRepoThatBuildNeverReads && stillInWorkingTree;
+        return path !== '' && !path.endsWith('/') && stillInWorkingTree;
       });
     await Promise.all(
       unignoredFilesStillInWorkingTree.map((path) => cp(join(repoRoot, path), join(root, path))),
@@ -661,7 +660,7 @@ const skillPath = 'plugins/setup-rein/skills/setup-rein';
 
 test('並行ビルドの成功・失敗は呼出し元の作業ディレクトリと相対パスの解決を変えない', async () => {
   await withWorkingTreeCopyThatBuildMayRewrite(async (root) => {
-    const probeChdirringAndBreakingSyntaxOnlyInCheckoutChild = `
+    const probe = `
       import assert from 'node:assert/strict';
       import { readFileSync, writeFileSync, mkdirSync, realpathSync } from 'node:fs';
       import { join } from 'node:path';
@@ -704,15 +703,11 @@ test('並行ビルドの成功・失敗は呼出し元の作業ディレクト�
         process.chdir(project);
       }
     `;
-    const result = spawnSync(
-      process.execPath,
-      ['--no-env-file', '-e', probeChdirringAndBreakingSyntaxOnlyInCheckoutChild],
-      {
-        cwd: root,
-        env: envWithoutOuterRecorder(),
-        encoding: 'utf8',
-      },
-    );
+    const result = spawnSync(process.execPath, ['--no-env-file', '-e', probe], {
+      cwd: root,
+      env: envWithoutOuterRecorder(),
+      encoding: 'utf8',
+    });
     expect(result.status, result.stderr).toBe(0);
   });
 });

@@ -373,12 +373,10 @@ async function failApplyAtCollectionThenRetryAsGuidedOnceCollectable(f: Fixture,
   const failed = applyFeedback(f, feedback, run);
   expect(failed.code, failed.output).toBe(1);
   expect(failed.output).toContain('COLLECTION_NOT_READY');
-  const collectionFailureReasonLines = failed.output
-    .split('\n')
-    .filter((line) => line.includes('未完了'));
-  expect(collectionFailureReasonLines, failed.output).toEqual([
-    `rein未完了: 検査失敗または取消: ${collectExitCodeUntilReady}`,
-  ]);
+  expect(
+    failed.output.split('\n').filter((line) => line.includes('未完了')),
+    failed.output,
+  ).toEqual([`rein未完了: 検査失敗または取消: ${collectExitCodeUntilReady}`]);
   expect(await snapshot(f.repo)).toEqual(before);
   const retry = /再実行: ([^\r\n]+)/.exec(failed.output)?.[1];
   assert(retry, failed.output);

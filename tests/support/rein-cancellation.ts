@@ -56,8 +56,7 @@ export async function waitFor(condition: () => boolean, message: () => string, t
 }
 
 export async function waitForPids(trace: string, message: () => string) {
-  const writerFinishedCreatingAndWroteContent = () => existsSync(trace) && statSync(trace).size > 0;
-  await waitFor(writerFinishedCreatingAndWroteContent, message);
+  await waitFor(() => existsSync(trace) && statSync(trace).size > 0, message);
   const observed: unknown = JSON.parse(readFileSync(trace, 'utf8'));
   assert(
     isRecord(observed) && typeof observed.child === 'number' && typeof observed.parent === 'number',
@@ -113,19 +112,14 @@ export async function cancelWithoutLeftovers(
       child.kill(how);
     }
     const closed = await becomesTrueWithin(() => pipeClosed, 8000);
-    const osCleanupAfterPipeCloseWaitMsSameAsProductSigkillGrace = 1000;
-    await becomesTrueWithin(
-      () => traced.every((pid) => !alive(pid)),
-      osCleanupAfterPipeCloseWaitMsSameAsProductSigkillGrace,
-    );
+    await becomesTrueWithin(() => traced.every((pid) => !alive(pid)), 1000);
     expect({ closed, remaining: traced.filter(alive) }, output).toEqual({
       closed: true,
       remaining: [],
     });
     return { code, output, aliveBefore, confirmedGoneAt: Date.now() };
   } finally {
-    const exitNotConfirmed = !pipeClosed || traced.some(alive);
-    if (exitNotConfirmed) {
+    if (!pipeClosed || traced.some(alive)) {
       for (const pid of [...traced, ...(child.pid === undefined ? [] : [child.pid])]) {
         forceKill(-pid);
         forceKill(pid);

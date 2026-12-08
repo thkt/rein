@@ -11,10 +11,7 @@ import { useGeneratedSkill } from './support/rein-skill.ts';
 
 useGeneratedSkill();
 
-const sourceRuntimeRunDirectlyByBunAsMonitor = resolve(import.meta.dir, '../src/runtime.ts');
-const run = commandRunner(sourceRuntimeRunDirectlyByBunAsMonitor, 'command.test.ts');
-
-const grandchildSleepSecondsBeyondTestTimeout = 60;
+const run = commandRunner(resolve(import.meta.dir, '../src/runtime.ts'), 'command.test.ts');
 
 function spawnDetachedSleepingGrandchildHolding(
   ...pipesKeptOpenByGrandchild: ('stdout' | 'stderr')[]
@@ -26,7 +23,7 @@ function spawnDetachedSleepingGrandchildHolding(
   ]);
   return `const fs = require('node:fs');
 fs.appendFileSync(process.env.COMMAND_PIDS, process.pid + '\\n');
-const child = require('node:child_process').spawn('sleep', ['${grandchildSleepSecondsBeyondTestTimeout}'], { detached: true, stdio: ${stdio} });
+const child = require('node:child_process').spawn('sleep', ['60'], { detached: true, stdio: ${stdio} });
 child.unref();
 fs.appendFileSync(process.env.GRANDCHILD_PIDS, child.pid + '\\n');
 process.stderr.write('コマンドの標準エラー\\n');
@@ -71,7 +68,7 @@ function pipeNamedByEachAbandonedWaitDiagnosticLine(...outputs: string[]) {
   );
 }
 
-function killUnlessEndedOrPidReusedWithoutFailingCleanup(pid: number) {
+function killIfAlive(pid: number) {
   try {
     process.kill(pid, 0);
     process.kill(pid, 'SIGKILL');
@@ -88,7 +85,7 @@ const pendingCleanups: { dir: string; pidFiles: string[] }[] = [];
 
 afterEach(async () => {
   for (const { dir, pidFiles } of pendingCleanups.splice(0)) {
-    pidFiles.flatMap(readPids).forEach(killUnlessEndedOrPidReusedWithoutFailingCleanup);
+    pidFiles.flatMap(readPids).forEach(killIfAlive);
     await rm(dir, { recursive: true, force: true });
   }
 });
@@ -185,11 +182,8 @@ test('captureで標準出力と標準エラーの両方を孫が開いたまま�
       const runnerDiagnostics = runnerConsoleError.mock.calls
         .map((args) => args.map(String).join(' '))
         .join('\n');
-      const pipesAwaitedByMonitor = pipeNamedByEachAbandonedWaitDiagnosticLine(output.stderr);
-      const capturedPipesAwaitedByRunner =
-        pipeNamedByEachAbandonedWaitDiagnosticLine(runnerDiagnostics);
-      expect(pipesAwaitedByMonitor).toEqual(['標準エラー']);
-      expect(capturedPipesAwaitedByRunner).toEqual(['標準出力']);
+      expect(pipeNamedByEachAbandonedWaitDiagnosticLine(output.stderr)).toEqual(['標準エラー']);
+      expect(pipeNamedByEachAbandonedWaitDiagnosticLine(runnerDiagnostics)).toEqual(['標準出力']);
     } finally {
       runnerConsoleError.mockRestore();
     }

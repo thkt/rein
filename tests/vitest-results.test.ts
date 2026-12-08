@@ -9,7 +9,7 @@ import { useGeneratedSkill } from './support/rein-skill.ts';
 
 useGeneratedSkill();
 
-const filesWhereDropBHidesBFromVitestButNotFromCollect = {
+const vitestFiles = {
   ...files,
   '.gitignore': 'node_modules\n',
   'vitest.config.ts': `import { configDefaults, defineConfig } from 'vitest/config';
@@ -40,7 +40,7 @@ for (const { title, changedPath, dependencies, selected } of [
     const vitestConfig = createVitestConfig({ ...config, dependencies });
     await installedFixtureWithModules(
       {
-        ...filesWhereDropBHidesBFromVitestButNotFromCollect,
+        ...vitestFiles,
         '.rein.json': JSON.stringify(vitestConfig),
       },
       async (f) => {

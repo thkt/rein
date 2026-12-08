@@ -35,13 +35,13 @@ export function internalRecordFile(repo: string): string {
 
 export function baseEnv(f: Fixture): NodeJS.ProcessEnv {
   const env: NodeJS.ProcessEnv = { ...process.env, CI: 'true', TMPDIR: f.runnerTmpdirOutsideRepo };
-  const agentMarkers = ['CLAUDECODE', 'AGENT', 'REPL_ID'];
-  const scriptNameThatStartedThisTest = 'npm_lifecycle_event';
-  const baseAndFullRunChosenByOuterShell = ['REIN_BASE', 'REIN_FULL'];
   for (const key of [
-    ...agentMarkers,
-    scriptNameThatStartedThisTest,
-    ...baseAndFullRunChosenByOuterShell,
+    'CLAUDECODE',
+    'AGENT',
+    'REPL_ID',
+    'npm_lifecycle_event',
+    'REIN_BASE',
+    'REIN_FULL',
   ]) {
     delete env[key];
   }

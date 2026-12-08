@@ -75,8 +75,7 @@ for (const [manager, runner] of [
         const classified = runScript('check:classification');
         expect(classified).toContain(`再実行: ${manager} run check:classification`);
         expect(classified).not.toContain(`再実行: ${otherManager} run`);
-        const separatorAfterWhichNpmPassesArgsToScript = manager === 'npm' ? ' --' : '';
-        const guidedListing = `${manager} run check:classification${separatorAfterWhichNpmPassesArgsToScript} --json`;
+        const guidedListing = `${manager} run check:classification${manager === 'npm' ? ' --' : ''} --json`;
         expect(classified).toContain(
           `分類: all 3件、quality 2件、assurance 1件（パスの一覧: ${guidedListing}）`,
         );
@@ -87,10 +86,9 @@ for (const [manager, runner] of [
           env: baseEnv(f),
         });
         expect(listedAsGuided.status, listedAsGuided.stdout + listedAsGuided.stderr).toBe(0);
-        const jsonAfterScriptEchoedByPackageManager = listedAsGuided.stdout.slice(
-          listedAsGuided.stdout.indexOf('{'),
-        );
-        expect(JSON.parse(jsonAfterScriptEchoedByPackageManager)).toMatchObject({
+        expect(
+          JSON.parse(listedAsGuided.stdout.slice(listedAsGuided.stdout.indexOf('{'))),
+        ).toMatchObject({
           assurance: ['test/assurance.test.ts'],
         });
         const affected = runScript('check:affected');
@@ -346,28 +344,28 @@ test('明示依存の入力とquality自身を同時に変更しても、変更�
     expect(mixed.output).toContain('CHANGED_QUALITY_B');
     expect(mixed.output).not.toContain('ASSURANCE_RAN');
     expect(mixed.code, mixed.output).toBe(1);
-    const testFailureReasonLines = mixed.output
-      .split('\n')
-      .filter((line) => line.includes('未完了'));
-    expect(testFailureReasonLines, mixed.output).toEqual(['rein未完了: 検査失敗または取消: 1']);
+    expect(
+      mixed.output.split('\n').filter((line) => line.includes('未完了')),
+      mixed.output,
+    ).toEqual(['rein未完了: 検査失敗または取消: 1']);
     await writeFile(join(f.repo, 'test/b.test.ts'), files['test/b.test.ts'] + '// changed\n');
     const repaired = expectSuccess(run(f, ['run', 'check:feedback']));
     expectOutputToContain(repaired, 'QUALITY_A', 'QUALITY_B');
   });
 }, 60000);
 
-const valueJsonMappedToB = { inputs: ['data/value.json'], tests: ['test/b.test.ts'] };
-const renameDestinationMappedToA = { inputs: ['data/moved.json'], tests: ['test/a.test.ts'] };
-const bRequiringValueJsonToExist =
-  header +
-  "import { existsSync } from 'node:fs'; test('required input', () => { console.log('OLD_PATH_QUALITY'); expect(existsSync('data/value.json')).toBe(true); });\n";
 const oldPathFiles = {
   ...files,
   '.rein.json': JSON.stringify({
     ...config,
-    dependencies: [valueJsonMappedToB, renameDestinationMappedToA],
+    dependencies: [
+      { inputs: ['data/value.json'], tests: ['test/b.test.ts'] },
+      { inputs: ['data/moved.json'], tests: ['test/a.test.ts'] },
+    ],
   }),
-  'test/b.test.ts': bRequiringValueJsonToExist,
+  'test/b.test.ts':
+    header +
+    "import { existsSync } from 'node:fs'; test('required input', () => { console.log('OLD_PATH_QUALITY'); expect(existsSync('data/value.json')).toBe(true); });\n",
 };
 
 for (const [action, oldPath] of [
@@ -386,11 +384,7 @@ for (const [action, oldPath] of [
         await unlink(join(f.repo, 'data/value.json'));
       } else {
         await rename(join(f.repo, 'data/value.json'), join(f.repo, 'data/moved.json'));
-        const renameStagedSoFullRunForUnknownInputCannotHideOldPath = [
-          'data/value.json',
-          'data/moved.json',
-        ];
-        git(f.repo, 'add', ...renameStagedSoFullRunForUnknownInputCannotHideOldPath);
+        git(f.repo, 'add', 'data/value.json', 'data/moved.json');
       }
       const affected = run(f, ['run', 'check:feedback']);
       expectOutputToContain(affected, 'QUALITY_A', 'OLD_PATH_QUALITY');
@@ -420,8 +414,7 @@ test('未commitの設定Bで取得した記録を、設定Aへ戻して部分選
     expect(recordedWithB.output).toContain('QUALITY_A');
     expectOutputNotToContain(recordedWithB, 'QUALITY_B', 'ASSURANCE_RAN');
     await writeFile(join(f.repo, '.rein.json'), files['.rein.json']);
-    const diffNoLongerShowingConfigChange = git(f.repo, 'diff', '--name-only');
-    expect(diffNoLongerShowingConfigChange).toBe('src/input.ts');
+    expect(git(f.repo, 'diff', '--name-only')).toBe('src/input.ts');
     const restoredToAWithRecordStillFromB = expectSuccess(run(f, ['run', 'check:feedback']));
     expectOutputToContain(restoredToAWithRecordStillFromB, 'QUALITY_A', 'QUALITY_B');
     expect(restoredToAWithRecordStillFromB.output).not.toContain('ASSURANCE_RAN');

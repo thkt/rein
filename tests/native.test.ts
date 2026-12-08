@@ -91,7 +91,7 @@ const fileInput = {
 };
 
 const plain = {};
-const coloredSoBunColorsChangedSelectionDiagnostics = { FORCE_COLOR: '1', NO_COLOR: undefined };
+const colored = { FORCE_COLOR: '1', NO_COLOR: undefined };
 
 for (const { name, inputs, env, selected, selection } of [
   {
@@ -118,7 +118,7 @@ for (const { name, inputs, env, selected, selection } of [
   {
     name: '色付きの出力で、通常のファイル読込みで読む入力への明示依存',
     inputs: [fileInput],
-    env: coloredSoBunColorsChangedSelectionDiagnostics,
+    env: colored,
     selected: ['file'],
     selection: 'quality選択: 1',
   },
@@ -196,19 +196,17 @@ test('依存記録にも明示依存にもない入力の変更は、全quality�
 }, 60000);
 
 test('2回に分けて実行した関連qualityがすべてskipされると、成功にしない', async () => {
-  const skippedInFirstRunSelectedByBunChanged = files['test/import.test.ts'].replace(
-    "test('import'",
-    "(value === 4 ? test.skip : test)('import'",
-  );
-  const skippedInSecondRunSelectedByDeclaredDependency = files['test/file.test.ts'].replace(
-    "test('file'",
-    "(readFileSync('src/imported.ts', 'utf8').includes('value = 4;') ? test.skip : test)('file'",
-  );
   await fixture(
     {
       ...files,
-      'test/import.test.ts': skippedInFirstRunSelectedByBunChanged,
-      'test/file.test.ts': skippedInSecondRunSelectedByDeclaredDependency,
+      'test/import.test.ts': files['test/import.test.ts'].replace(
+        "test('import'",
+        "(value === 4 ? test.skip : test)('import'",
+      ),
+      'test/file.test.ts': files['test/file.test.ts'].replace(
+        "test('file'",
+        "(readFileSync('src/imported.ts', 'utf8').includes('value = 4;') ? test.skip : test)('file'",
+      ),
     },
     async (f) => {
       await installed(f);
