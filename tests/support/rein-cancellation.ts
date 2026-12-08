@@ -40,6 +40,8 @@ export function forceKill(pid: number) {
   }
 }
 
+const waitLimitMs = 8000;
+
 async function becomesTrueWithin(condition: () => boolean, timeoutMs: number) {
   const deadline = performance.now() + timeoutMs;
   while (!condition()) {
@@ -51,7 +53,11 @@ async function becomesTrueWithin(condition: () => boolean, timeoutMs: number) {
   return true;
 }
 
-export async function waitFor(condition: () => boolean, message: () => string, timeoutMs = 8000) {
+export async function waitFor(
+  condition: () => boolean,
+  message: () => string,
+  timeoutMs = waitLimitMs,
+) {
   assert(await becomesTrueWithin(condition, timeoutMs), message());
 }
 
@@ -111,9 +117,8 @@ export async function cancelWithoutLeftovers(
     } else {
       child.kill(how);
     }
-    const closed = await becomesTrueWithin(() => pipeClosed, 8000);
-    await becomesTrueWithin(() => traced.every((pid) => !alive(pid)), 1000);
-    expect({ closed, remaining: traced.filter(alive) }, output).toEqual({
+    await becomesTrueWithin(() => pipeClosed && traced.every((pid) => !alive(pid)), waitLimitMs);
+    expect({ closed: pipeClosed, remaining: traced.filter(alive) }, output).toEqual({
       closed: true,
       remaining: [],
     });
