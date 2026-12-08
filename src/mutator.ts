@@ -344,18 +344,18 @@ export async function mutation(
   }
   await run(argv, { cwd: root, env: environment, stdout: 'ignore', allowFailure: true });
   const judged = readJudged(files.report, path);
+  const found = judged.find(({ item }) => item.key === request.key);
+  assert(
+    request.key === undefined || found,
+    `鍵に当たる壊し方が今の${path}から作られません: ${request.key}`,
+  );
   const report = await mutationReport(
     path,
-    request.key,
+    found,
     judged,
     bun ? (candidates) => typeErrors(root, entry, candidates) : undefined,
   );
-  return copyVerdict(
-    report,
-    judged.find(({ item }) => item.key === request.key),
-    path,
-    { root, config, run, tests },
-  );
+  return copyVerdict(report, found, path, { root, config, run, tests });
 }
 
 async function copyVerdict(
@@ -424,12 +424,10 @@ function assertUnrecorded(root: string, key: string) {
 
 async function mutationReport(
   path: string,
-  key: string | undefined,
+  found: Judged | undefined,
   judged: Judged[],
   checkTypes?: (candidates: Judged[]) => Promise<Map<string, string>>,
 ): Promise<KeyReport | MutationReport> {
-  const found = key === undefined ? undefined : judged.find(({ item }) => item.key === key);
-  assert(key === undefined || found, `鍵に当たる壊し方が今の${path}から作られません: ${key}`);
   if (judged.length === 0) {
     console.error(
       `mutatorは${path}から壊し方を作りませんでした。mutatorが対象にしないファイルか、壊せるコードが無いファイルです`,
