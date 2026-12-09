@@ -33,6 +33,7 @@ bun ${CLAUDE_SKILL_DIR}/scripts/setup.mjs inspect --repo /absolute/project
 - [分類基準](references/runners.md#全テストの分類)に従い、全ファイルの分類とassuranceの独立評価を行う。
 - Vitestや独自の収集には `collect` を設定する。Bunでは `compare-tests` に通常checkの `bun test` 引数を渡す。余分なファイルがあれば設定を直し、JUnitに現れないファイルは本文を読んでテストの取りこぼしがないか確かめる。
 - codegenなどテストの準備は`prepare`へ、それ以外の静的検査は`check:feedback`へ置く。`allowSkipped`は既存のskip・todo方針に合わせる。改善手順を導入しない場合は`mutation`を`false`にする。Vitestで使う場合はmutatorの依存条件（Vitest 5系・Node.js 24以上）を確認する。
+- Bunで`mutation`を使う場合は、接続する前に対象packageの`bunfig.toml`を確認する。`[install]`のほかの設定を持つと、`mutation`は壊し方を実行せずに止まる。`mutation`は導入先の`bunfig.toml`を引き継がない。導入先のpreloadが壊す対象のモジュールを読み込むと、計測より先に読み込まれ、壊し方がすべて`uncovered`になるためである。テストの既定のタイムアウトだけを決めるpreloadは、`bunfig.toml`から外し、`package.json`のテストのscriptの`--preload`へ移す。`mutation`はタイムアウトを自分で渡す。テストがpreloadの準備に頼っていて`bunfig.toml`から外せない場合は、`mutation`を`false`にする。
 
 ## ファイルの配置と接続
 
