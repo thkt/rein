@@ -139,8 +139,11 @@ export function excludePattern(root: string, path: string): string {
   return `${rootEscapedLikeTinyglobby}/${pathMatchedLiterally}`;
 }
 
-export async function runVitestTests(ctx: QualityRunInput) {
-  const { root, config, quality, run } = ctx;
+export function excludeArgs(root: string, paths: string[]) {
+  return paths.flatMap((path) => ['--exclude', excludePattern(root, path)]);
+}
+
+export function vitestPackage(root: string) {
   const require = createRequire(join(root, 'package.json'));
   const packagePath = require.resolve('vitest/package.json');
   const installed = readObject(packagePath);
@@ -148,10 +151,16 @@ export async function runVitestTests(ctx: QualityRunInput) {
   assert(typeof installed.bin.vitest === 'string', 'Vitestの公開CLIがありません');
   const cli = join(dirname(packagePath), installed.bin.vitest);
   assert(typeof installed.version === 'string', 'Vitestのバージョンがありません');
-  const relatedCommand = versionAtLeast(installed.version, '5.1.0')
+  return { require, cli, version: installed.version };
+}
+
+export async function runVitestTests(ctx: QualityRunInput) {
+  const { root, config, quality, run } = ctx;
+  const { require, cli, version } = vitestPackage(root);
+  const relatedCommand = versionAtLeast(version, '5.1.0')
     ? ['related', '--no-since-last-run']
     : ['related'];
-  const exclude = config.assurance.flatMap((path) => ['--exclude', excludePattern(root, path)]);
+  const exclude = excludeArgs(root, config.assurance);
   const envBeforeReachQuery = { ...process.env };
   const selected = await selectVitest(ctx, require.resolve('vitest/node'));
   return runSelection(selected, async (ready) => {

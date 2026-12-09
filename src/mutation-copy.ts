@@ -19,6 +19,8 @@ import type { Run } from './command.ts';
 import type { FeedbackConfig } from './config.ts';
 import { recordsDirectory } from './records.ts';
 import { errorMessage, optionalObject, tryRead } from './values.ts';
+import { failedVitestFiles } from './vitest-report.ts';
+import { excludeArgs, vitestPackage } from './vitest.ts';
 
 type CopyJudgment = 'killed' | 'unchanged' | { unobserved: string };
 
@@ -36,6 +38,12 @@ type CopyRequest = {
 
 type Head = { top: string; commit: string; branch: string | undefined };
 type Copy = { root: string; report: string; env: NodeJS.ProcessEnv };
+type CopyRunner = {
+  report: { label: string; file: string };
+  baselineCommand: string[];
+  command: (copy: Copy, files: string[]) => string[];
+  failedFiles: (text: string, root: string) => string[] | undefined;
+};
 
 const gitLocationVariables = new Set([
   'GIT_DIR',
@@ -160,8 +168,53 @@ function makeCopy(head: Head, copyTop: string, env: NodeJS.ProcessEnv) {
   }
 }
 
-function failedFiles(copy: Copy) {
-  return tryRead(() => failedBunFiles(readFileSync(copy.report, 'utf8'), copy.root));
+function bunRunner(config: FeedbackConfig, tests: string[]): CopyRunner {
+  const testCommand = (files: string[]) => [
+    process.versions.bun ? process.execPath : 'bun',
+    ...config.bunArgs,
+    'test',
+    ...files.map((file) => `./${file}`),
+    ...config.testArgs,
+    `--parallel=${config.bunWorkers}`,
+    '--bail',
+    '--reporter=junit',
+    '--reporter-outfile',
+  ];
+  return {
+    report: { label: 'JUnit', file: 'report.xml' },
+    baselineCommand: testCommand(tests),
+    command: (copy, files) => [...testCommand(files), copy.report],
+    failedFiles: (text, root) => tryRead(() => failedBunFiles(text, root)),
+  };
+}
+
+function vitestRunner(config: FeedbackConfig, tests: string[]): CopyRunner {
+  const testSet = new Set(tests);
+  const excluded = config.assurance.filter((path) => !testSet.has(path));
+  return {
+    report: { label: 'VitestのJSON', file: 'report.json' },
+    baselineCommand: ['vitest', 'run', ...tests, ...config.testArgs, ...excluded, '--bail=1'],
+    command: (copy, files) => {
+      let cli: string;
+      try {
+        cli = vitestPackage(copy.root).cli;
+      } catch (error) {
+        throw new Unobserved(`写しからVitestのCLIを解決できません（${errorMessage(error)}）`);
+      }
+      return [
+        process.execPath,
+        cli,
+        'run',
+        ...files,
+        ...config.testArgs,
+        ...excludeArgs(copy.root, excluded),
+        '--bail=1',
+        '--reporter=json',
+        `--outputFile=${copy.report}`,
+      ];
+    },
+    failedFiles: failedVitestFiles,
+  };
 }
 
 function listedFiles(files: string[] | undefined) {
@@ -170,6 +223,14 @@ function listedFiles(files: string[] | undefined) {
 
 export async function judgeInCopy(request: CopyRequest): Promise<CopyJudgment> {
   const { root, config, run, env } = request;
+  const runner =
+    config.runner === 'bun'
+      ? bunRunner(config, request.tests)
+      : vitestRunner(config, request.tests);
+  const failedFiles = (copy: Copy) => {
+    const text = tryRead(() => readFileSync(copy.report, 'utf8'));
+    return text === undefined ? undefined : runner.failedFiles(text, copy.root);
+  };
   let cancelled: NodeJS.Signals | undefined;
   const onSignal = (signal: NodeJS.Signals) => {
     cancelled ??= signal;
@@ -201,25 +262,13 @@ export async function judgeInCopy(request: CopyRequest): Promise<CopyJudgment> {
         mkdirSync(temporary);
         return await body({
           root: join(copyTop, relativeRoot),
-          report: join(temp, 'report.xml'),
+          report: join(temp, runner.report.file),
           env: withTemporaryDirectory(env, temporary),
         });
       } finally {
         rmSync(temp, { recursive: true, force: true });
       }
     };
-
-    const testCommand = (files: string[]) => [
-      process.versions.bun ? process.execPath : 'bun',
-      ...config.bunArgs,
-      'test',
-      ...files.map((file) => `./${file}`),
-      ...config.testArgs,
-      `--parallel=${config.bunWorkers}`,
-      '--bail',
-      '--reporter=junit',
-      '--reporter-outfile',
-    ];
 
     const runTests = async (copy: Copy, files: string[], timeoutMs?: number) => {
       assertNotCancelled();
@@ -236,7 +285,7 @@ export async function judgeInCopy(request: CopyRequest): Promise<CopyJudgment> {
       }
       rmSync(copy.report, { force: true });
       const started = performance.now();
-      const result = await run([...testCommand(files), copy.report], {
+      const result = await run(runner.command(copy, files), {
         cwd: copy.root,
         env: copy.env,
         stdout: 'ignore',
@@ -250,7 +299,7 @@ export async function judgeInCopy(request: CopyRequest): Promise<CopyJudgment> {
     const expected = {
       head: head.commit,
       prepare: config.prepare,
-      command: testCommand(request.tests),
+      command: runner.baselineCommand,
     };
     const saved = optionalObject(baselineFile);
     let seconds =
@@ -296,11 +345,11 @@ export async function judgeInCopy(request: CopyRequest): Promise<CopyJudgment> {
       }
       const failed = failedFiles(copy);
       if (failed === undefined) {
-        throw new Unobserved('壊したコードのテストのJUnitの報告を読めません');
+        throw new Unobserved(`壊したコードのテストの${runner.report.label}の報告を読めません`);
       }
       if (failed.length === 0) {
         throw new Unobserved(
-          `壊したコードのテストが${mutated.code}で終わりましたが、JUnitの報告に落ちたテストファイルがありません`,
+          `壊したコードのテストが${mutated.code}で終わりましたが、${runner.report.label}の報告に落ちたテストファイルがありません`,
         );
       }
       const { source } = request;
