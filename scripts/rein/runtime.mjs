@@ -908,117 +908,102 @@ import { pathToFileURL } from "node:url";
 import { stripVTControlCharacters } from "node:util";
 import { existsSync as existsSync5 } from "node:fs";
 import { join as join9 } from "node:path";
-function classifyInputs({ root, quality, changes, config, verified }) {
-  const declared = new Set;
-  const inputs = [];
-  const deleted = [];
-  const requests = changes.changedInRootAndAncestorLockfiles.map((path) => {
-    const targets = [...quality.includes(path) ? [path] : [], ...mappedTests(path, config)];
-    if (isFullRunInput(path, changes, config)) {
-      if (!verified.has(path)) {
-        inputs.push(path);
-      }
-    } else if (!targets.length && (matchesAny(path, config.ignoredChanges) || path === mutantsRecordFile)) {
-      declared.add(path);
-    } else if (config.runner === "vitest" && !existsSync5(join9(root, path)) && !verified.has(path)) {
-      deleted.push(path);
-    }
-    return { path, targets: targets.filter((test) => quality.includes(test)) };
-  });
-  const outsideMayReach = config.runner === "vitest" && changes.otherChangedOutsideRoot.length > 0;
-  const onlyMutants = requests.length === 1 && declared.has(mutantsRecordFile) && !outsideMayReach;
-  return { requests, inputs, deleted, declared, onlyMutants };
+function causeOf(path, targets, ctx) {
+  const { root, config, changes, verified } = ctx;
+  if (isFullRunInput(path, changes, config)) {
+    return verified.has(path) ? "none" : "input";
+  }
+  if (targets.length === 0 && (matchesAny(path, config.ignoredChanges) || path === mutantsRecordFile)) {
+    return "declared";
+  }
+  return config.runner === "vitest" && !existsSync5(join9(root, path)) && !verified.has(path) ? "deleted" : "none";
+}
+function reasonOf(path, cause, files, reach, { config, changes, verified }) {
+  if (cause === "input" || cause === "deleted" || files.length > 0 || reach.kind === "skipped") {
+    return cause;
+  }
+  const mapped = mappedTests(path, config).length > 0;
+  if (!mapped && isAssurance(path, config)) {
+    return "assurance";
+  }
+  if (cause === "declared") {
+    return path === mutantsRecordFile ? "mutantsRecord" : "ignored";
+  }
+  if (!mapped && reach.reachingOnlyAssurance.has(path)) {
+    return "assuranceReach";
+  }
+  if (verified.has(path)) {
+    return "verified";
+  }
+  return changes.untracked.includes(path) ? "untracked" : "unreached";
 }
 async function selectQuality(ctx, source) {
-  const { config, quality, changes: affected, verified } = ctx;
-  if (ctx.fullRunRequested) {
-    const reasons = {
-      inputs: new Array,
-      deleted: new Array,
-      unreached: new Array,
-      untracked: new Array,
-      record: `${fullVariable}の指定`,
-      reachConfirmed: false
+  const { config, quality, changes } = ctx;
+  const requests = (ctx.fullRunRequested ? [] : changes.changedInRootAndAncestorLockfiles).map((path) => {
+    const targets = [...quality.includes(path) ? [path] : [], ...mappedTests(path, config)];
+    const cause = causeOf(path, targets, ctx);
+    return { path, cause, targets: targets.filter((test) => quality.includes(test)) };
+  });
+  const [only, ...rest] = requests;
+  const outsideMayReach = config.runner === "vitest" && changes.otherChangedOutsideRoot.length > 0;
+  if (only?.path === mutantsRecordFile && only.cause === "declared" && rest.length === 0 && !outsideMayReach && source.failing.size === 0) {
+    return {
+      kind: "exempt",
+      ignored: [],
+      mutantsRecord: [mutantsRecordFile],
+      assurance: [],
+      assuranceReach: [],
+      verified: []
     };
+  }
+  const fullRunKnown = requests.some(({ cause }) => cause === "input" || cause === "deleted");
+  const reach = ctx.fullRunRequested ? { kind: "skipped" } : await source.reach(requests, fullRunKnown);
+  const reasons = requests.map(({ path, cause, targets }) => {
+    const reached = reach.kind === "queried" ? reach.reached.get(path) ?? [] : [];
+    const files = [...targets, ...reached];
+    return { path, cause, files, reason: reasonOf(path, cause, files, reach, ctx) };
+  });
+  const pathsWith = (reason) => reasons.filter((request) => request.reason === reason).map(({ path }) => path);
+  const ignoredButUsed = reasons.filter(({ path, cause, files }) => matchesAny(path, config.ignoredChanges) && (files.length > 0 || cause !== "declared" && (!isFullRunInput(path, changes, config) || matchesAny(path, config.globalChanges))));
+  const selected = new Set([
+    ...reach.kind === "queried" ? reach.alwaysSelected : [],
+    ...source.failing,
+    ...reasons.flatMap(({ files }) => files)
+  ]);
+  const details = {
+    files: quality.filter((file) => selected.has(file)),
+    assuranceReach: pathsWith("assuranceReach"),
+    verified: pathsWith("verified"),
+    ignoredButUsed: ignoredButUsed.map(({ path }) => path)
+  };
+  const record = ctx.fullRunRequested ? `${fullVariable}の指定` : source.fullRunReason;
+  const reachConfirmed = record === undefined && reach.kind === "queried" && reach.unrecorded.length === 0;
+  const fullRun = {
+    inputs: pathsWith("input"),
+    deleted: pathsWith("deleted"),
+    unreached: pathsWith("unreached"),
+    untracked: pathsWith("untracked")
+  };
+  if (record !== undefined || Object.values(fullRun).flat().length > 0) {
     return {
       kind: "all",
-      reasons,
-      files: quality,
-      assuranceReach: new Array,
-      verified: new Array,
-      ignoredButUsed: new Array
+      reasons: { ...fullRun, record, reachConfirmed },
+      ...details,
+      files: quality
     };
   }
-  const { requests, inputs, deleted, declared, onlyMutants } = classifyInputs(ctx);
-  const exemptWhenUnreached = {
-    ignored: new Array,
-    mutantsRecord: new Array,
-    assurance: new Array,
-    assuranceReach: new Array,
-    verified: new Array
-  };
-  if (onlyMutants && !source.failing?.size) {
-    exemptWhenUnreached.mutantsRecord.push(mutantsRecordFile);
-    return { kind: "exempt", ...exemptWhenUnreached };
+  if (details.files.length > 0) {
+    return { kind: "some", ...details };
   }
-  const fullRun = new Set([...inputs, ...deleted]);
-  const reachability = await source.reach(requests, fullRun.size > 0);
-  const reachQueried = reachability !== undefined;
-  const {
-    unrecorded = [],
-    alwaysSelected = unrecorded,
-    reached,
-    reachingOnlyAssurance
-  } = reachability ?? {};
-  const selected = new Set([...alwaysSelected, ...source.failing ?? []]);
-  const runnerTargets = (path) => reached?.get(path) ?? [];
-  const record = source.fullRunReason;
-  const reasons = {
-    inputs,
-    deleted,
-    unreached: new Array,
-    untracked: new Array,
-    ...record === undefined ? {} : { record },
-    reachConfirmed: record === undefined && reachQueried && unrecorded.length === 0
+  const { assuranceReach, verified } = details;
+  const exempt = {
+    ignored: pathsWith("ignored"),
+    mutantsRecord: pathsWith("mutantsRecord"),
+    assurance: pathsWith("assurance"),
+    assuranceReach,
+    verified
   };
-  const untracked = new Set(affected.untracked);
-  const reasonOf = (path) => {
-    const mapped = mappedTests(path, config).length > 0;
-    if (!mapped && isAssurance(path, config)) {
-      return exemptWhenUnreached.assurance;
-    }
-    if (declared.has(path)) {
-      return path === mutantsRecordFile ? exemptWhenUnreached.mutantsRecord : exemptWhenUnreached.ignored;
-    }
-    if (!mapped && reachingOnlyAssurance?.has(path)) {
-      return exemptWhenUnreached.assuranceReach;
-    }
-    if (verified.has(path)) {
-      return exemptWhenUnreached.verified;
-    }
-    return untracked.has(path) ? reasons.untracked : reasons.unreached;
-  };
-  for (const { path, targets } of requests) {
-    const files = [...targets, ...runnerTargets(path)];
-    const alreadyFullRunReason = fullRun.has(path);
-    if (files.length === 0 && reachQueried && !alreadyFullRunReason) {
-      reasonOf(path).push(path);
-    }
-    files.forEach((file) => selected.add(file));
-  }
-  const details = {
-    assuranceReach: exemptWhenUnreached.assuranceReach,
-    verified: exemptWhenUnreached.verified,
-    ignoredButUsed: requests.filter(({ path, targets }) => matchesAny(path, config.ignoredChanges) && (targets.length > 0 || runnerTargets(path).length > 0 || !declared.has(path) && !isBuiltInFullRunInput(path, affected, config))).map(({ path }) => path)
-  };
-  if (fullRun.size + reasons.unreached.length + reasons.untracked.length > 0 || record !== undefined) {
-    return { kind: "all", reasons, files: quality, ...details };
-  }
-  const files = quality.filter((file) => selected.has(file));
-  if (files.length > 0) {
-    return { kind: "some", files, ...details };
-  }
-  return Object.values(exemptWhenUnreached).some((paths) => paths.length > 0) ? { kind: "exempt", ...exemptWhenUnreached } : { kind: "none" };
+  return Object.values(exempt).flat().length > 0 ? { kind: "exempt", ...exempt } : { kind: "none" };
 }
 var fullRunGlobs = [
   "package.json",
@@ -1030,14 +1015,11 @@ var fullRunGlobs = [
 function isFullRunInput(path, { changedAncestorLockfiles }, config) {
   return changedAncestorLockfiles.includes(path) || matchesAny(path, [...fullRunGlobs, ...config.globalChanges]);
 }
-function isBuiltInFullRunInput(path, changes, config) {
-  return isFullRunInput(path, changes, config) && !matchesAny(path, config.globalChanges);
-}
 function shownPath(path) {
   return /[,;"\p{Cc}]|^\s|\s$/u.test(path) ? JSON.stringify(path) : path;
 }
 function notice(paths, message) {
-  if (paths.length) {
+  if (paths.length > 0) {
     console.log(message + ": " + paths.join(", "));
   }
 }
@@ -1054,7 +1036,7 @@ async function runSelection(selected, execute) {
   if (selected.kind === "all") {
     const { inputs, deleted, unreached, untracked, record, reachConfirmed } = selected.reasons;
     const groups = { 全件の入力: inputs, 削除: deleted, 依存先不明: unreached, 未追跡: untracked };
-    const parts = Object.entries(groups).flatMap(([reason, paths]) => paths.length ? [`${reason}: ${paths.map(shownPath).join(", ")}`] : []);
+    const parts = Object.entries(groups).flatMap(([reason, paths]) => paths.length > 0 ? [`${reason}: ${paths.map(shownPath).join(", ")}`] : []);
     if (record !== undefined) {
       parts.push(record);
     }
@@ -1226,7 +1208,13 @@ function selectBunQuality(ctx, previous, { fullRunReason, failing = new Set } = 
         }
       }
       const unrecorded = ctx.quality.filter((file) => !previous.has(file) && !directlyMapped.has(file));
-      return { reached, unrecorded };
+      return {
+        kind: "queried",
+        reached,
+        alwaysSelected: unrecorded,
+        unrecorded,
+        reachingOnlyAssurance: new Set
+      };
     }
   });
 }
@@ -1241,9 +1229,11 @@ async function runBunTests(ctx, retry) {
     ]
   }, quality);
   const { previous, failing, stale, fullRunReason } = records;
-  const selected = retry ? await selectQuality(ctx, { failing: new Set(retry), reach: async () => {
-    return;
-  } }) : await selectBunQuality(ctx, previous, { fullRunReason, failing });
+  const selected = retry ? await selectQuality(ctx, {
+    fullRunReason: undefined,
+    failing: new Set(retry),
+    reach: async () => ({ kind: "skipped" })
+  }) : await selectBunQuality(ctx, previous, { fullRunReason, failing });
   return runSelection(selected, async (ready) => {
     if (!retry && ready.kind === "some" && stale > 0) {
       console.log(`依存記録が古いため、${stale}件のqualityを記録なしとして選びます`);
@@ -1364,6 +1354,7 @@ async function reachByImportGraphAndRecords(context, { root, config, quality, ch
   const reachingOnlyAssurance = new Set([...assuranceOnly].filter(([, evidence]) => evidence === "reachedByRecords" || evidence.some((file) => !appearingInGraphForAnyInput.has(file))).map(([path]) => path));
   const outsideTargets = outside.length ? await targetsFor(outside) : [];
   return {
+    kind: "queried",
     reached,
     alwaysSelected: [...unrecordedQuality, ...outsideTargets],
     unrecorded: unrecordedQuality,
@@ -1373,14 +1364,22 @@ async function reachByImportGraphAndRecords(context, { root, config, quality, ch
 async function selectVitest(ctx, apiPath) {
   const { config, quality } = ctx;
   return selectQuality(ctx, {
+    fullRunReason: undefined,
+    failing: new Set,
     async reach(changes, fullRunKnown) {
       if (fullRunKnown) {
-        return;
+        return { kind: "skipped" };
       }
       const inside = changes.map(({ path }) => path).filter((path) => !quality.includes(path) && !isFullRunInput(path, ctx.changes, config));
       const pending = [...inside, ...ctx.changes.otherChangedOutsideRoot];
       if (pending.length === 0) {
-        return {};
+        return {
+          kind: "queried",
+          reached: new Map,
+          alwaysSelected: [],
+          unrecorded: [],
+          reachingOnlyAssurance: new Set
+        };
       }
       const api = await import(pathToFileURL2(apiPath).href);
       vitestAPI(api);

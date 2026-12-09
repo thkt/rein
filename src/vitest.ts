@@ -88,6 +88,7 @@ async function reachByImportGraphAndRecords(
   );
   const outsideTargets = outside.length ? await targetsFor(outside) : [];
   return {
+    kind: 'queried' as const,
     reached,
     alwaysSelected: [...unrecordedQuality, ...outsideTargets],
     unrecorded: unrecordedQuality,
@@ -98,16 +99,24 @@ async function reachByImportGraphAndRecords(
 async function selectVitest(ctx: QualityRunInput, apiPath: string) {
   const { config, quality } = ctx;
   return selectQuality(ctx, {
+    fullRunReason: undefined,
+    failing: new Set(),
     async reach(changes, fullRunKnown) {
       if (fullRunKnown) {
-        return undefined;
+        return { kind: 'skipped' };
       }
       const inside = changes
         .map(({ path }) => path)
         .filter((path) => !quality.includes(path) && !isFullRunInput(path, ctx.changes, config));
       const pending = [...inside, ...ctx.changes.otherChangedOutsideRoot];
       if (pending.length === 0) {
-        return {};
+        return {
+          kind: 'queried',
+          reached: new Map(),
+          alwaysSelected: [],
+          unrecorded: [],
+          reachingOnlyAssurance: new Set(),
+        };
       }
       const api: unknown = await import(pathToFileURL(apiPath).href);
       vitestAPI(api);

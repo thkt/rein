@@ -75,6 +75,7 @@ test('記録と明示対応の和集合、記録のない候補、全件へ広�
               deleted: [],
               unreached: unknown.filter((path) => path === 'a'),
               untracked: unknown.filter((path) => path === 'b'),
+              record: undefined,
               reachConfirmed: rows.every(
                 (row) => row.recorded !== undefined || row.mapped.length > 0,
               ),

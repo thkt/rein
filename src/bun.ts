@@ -117,7 +117,13 @@ export function selectBunQuality(
       const unrecorded = ctx.quality.filter(
         (file) => !previous.has(file) && !directlyMapped.has(file),
       );
-      return { reached, unrecorded };
+      return {
+        kind: 'queried',
+        reached,
+        alwaysSelected: unrecorded,
+        unrecorded,
+        reachingOnlyAssurance: new Set(),
+      };
     },
   });
 }
@@ -138,7 +144,11 @@ export async function runBunTests(ctx: QualityRunInput, retry?: string[]) {
   );
   const { previous, failing, stale, fullRunReason } = records;
   const selected = retry
-    ? await selectQuality(ctx, { failing: new Set(retry), reach: async () => undefined })
+    ? await selectQuality(ctx, {
+        fullRunReason: undefined,
+        failing: new Set(retry),
+        reach: async () => ({ kind: 'skipped' }),
+      })
     : await selectBunQuality(ctx, previous, { fullRunReason, failing });
   return runSelection(selected, async (ready) => {
     if (!retry && ready.kind === 'some' && stale > 0) {

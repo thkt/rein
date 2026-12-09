@@ -73,21 +73,16 @@ function reachability({
   reachingOnlyAssurance,
 }: Input['reach']) {
   return {
-    ...(reached === undefined
-      ? {}
-      : {
-          reached: new Map(
-            candidates.flatMap((path, index) => {
-              const files = reached[index];
-              return files === undefined ? [] : [[path, files] as const];
-            }),
-          ),
-        }),
-    ...(alwaysSelected === undefined ? {} : { alwaysSelected }),
-    ...(unrecorded === undefined ? {} : { unrecorded }),
-    ...(reachingOnlyAssurance === undefined
-      ? {}
-      : { reachingOnlyAssurance: new Set(reachingOnlyAssurance) }),
+    kind: 'queried' as const,
+    reached: new Map(
+      candidates.flatMap((path, index) => {
+        const files = reached?.[index];
+        return files === undefined ? [] : [[path, files] as const];
+      }),
+    ),
+    alwaysSelected: alwaysSelected ?? unrecorded ?? [],
+    unrecorded: unrecorded ?? [],
+    reachingOnlyAssurance: new Set(reachingOnlyAssurance),
   };
 }
 
@@ -176,15 +171,13 @@ test('変更が届くqualityはすべて選ばれ、届く先の分からない�
             fullRunRequested: false,
           },
           {
-            ...(generated.fullRunReason === undefined
-              ? {}
-              : { fullRunReason: generated.fullRunReason }),
-            ...(generated.failing === undefined ? {} : { failing: new Set(generated.failing) }),
+            fullRunReason: generated.fullRunReason,
+            failing: new Set(generated.failing),
             reach(_changes, fullRunKnown) {
               reachCalls += 1;
               return Promise.resolve(
                 fullRunKnown && generated.reach.omittedWhenFullRunKnown
-                  ? undefined
+                  ? { kind: 'skipped' as const }
                   : reachability(generated.reach),
               );
             },
