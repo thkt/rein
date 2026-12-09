@@ -36,6 +36,7 @@ export type KeyReport = ReturnType<typeof singleVerdict> & { unobserved?: string
 
 const childProcessReason = 'possibly reached in a child process';
 const bunDefaultTimeoutMs = 5000;
+const vitestDefaultTimeoutMs = { test: 5000, hook: 10000 };
 const timeoutFactor = 3;
 const preloadOriginalVariable = 'REIN_MUTATION_BUN_OPTIONS';
 const mutatorTestVariables = new Set([
@@ -60,6 +61,22 @@ function testTimeoutMs(testArgs: string[]) {
     `testArgsの--timeoutを正の整数として読めません: ${value}`,
   );
   return parsed;
+}
+
+function vitestTimeoutMs(testArgs: string[]) {
+  const lastGiven = (names: string[], fallback: number) => {
+    const value = [...optionValues(testArgs, ...names)].at(-1)?.value;
+    const parsed = Number(value ?? fallback);
+    assert(
+      Number.isSafeInteger(parsed) && parsed >= 0,
+      `testArgsの${names[0]}を0以上の整数として読めません: ${value}`,
+    );
+    return parsed === 0 ? fallback : parsed;
+  };
+  return Math.max(
+    lastGiven(['--testTimeout', '--test-timeout'], vitestDefaultTimeoutMs.test),
+    lastGiven(['--hookTimeout', '--hook-timeout'], vitestDefaultTimeoutMs.hook),
+  );
 }
 
 function assertInstallOnlyBunfig(root: string) {
@@ -387,9 +404,6 @@ async function copyVerdict(
   ) {
     return report;
   }
-  if (target.config.runner !== 'bun') {
-    return { ...report, unobserved: vitestUnobserved };
-  }
   const { source, range } = found;
   const judgment = await judgeInCopy({
     ...target,
@@ -397,16 +411,16 @@ async function copyVerdict(
     path,
     source,
     mutated: source.slice(0, range.start) + found.item.replacement + source.slice(range.end),
-    testTimeoutMs: testTimeoutMs(target.config.testArgs),
+    testTimeoutMs:
+      target.config.runner === 'bun'
+        ? testTimeoutMs(target.config.testArgs)
+        : vitestTimeoutMs(target.config.testArgs),
   });
   if (judgment === 'unchanged') {
     return report;
   }
   return judgment === 'killed' ? { ...report, verdict: 'killed' } : { ...report, ...judgment };
 }
-
-const vitestUnobserved =
-  'Vitestの導入先では、子プロセスで動く壊し方を既存のテストが拾っているかを判定しません';
 
 function unreadableRecords(detail: string) {
   return `${mutantsRecordFile}を読めません。{"<鍵>": {"reason": "<理由>"}}の形で書いてください（${detail}）`;
