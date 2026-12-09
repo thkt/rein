@@ -8,7 +8,9 @@ import type { Fixture } from './support/runner-affected.ts';
 import { expectFailure, expectSuccess } from './support/command-exit.ts';
 import assert from 'node:assert/strict';
 import { isRecord } from './support/json.ts';
+import { useDefaultTimeout } from './support/default-timeout.ts';
 
+useDefaultTimeout();
 useGeneratedSkill();
 
 const pinnedRealVitestModulesForDependencyGraph = resolve(import.meta.dir, '../node_modules');

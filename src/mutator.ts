@@ -53,16 +53,6 @@ function escapeGlob(path: string) {
   return path.replace(/[*?[\]{}()]/g, '[$&]');
 }
 
-function testTimeoutMs(testArgs: string[]) {
-  const value = [...optionValues(testArgs, '--timeout')].at(-1)?.value;
-  const parsed = Number(value ?? bunDefaultTimeoutMs);
-  assert(
-    Number.isSafeInteger(parsed) && parsed > 0,
-    `testArgsの--timeoutを正の整数として読めません: ${value}`,
-  );
-  return parsed;
-}
-
 function vitestTimeoutMs(testArgs: string[]) {
   const lastGiven = (names: string[], fallback: number) => {
     const value = [...optionValues(testArgs, ...names)].at(-1)?.value;
@@ -145,7 +135,7 @@ function inheritedEnvironment() {
 
 function bunTestEnvironment(root: string, config: FeedbackConfig) {
   const user = process.env.BUN_OPTIONS;
-  const timeout = testTimeoutMs(config.testArgs) * timeoutFactor;
+  const timeout = bunDefaultTimeoutMs * timeoutFactor;
   const offending = config.bunArgs.find((arg) => !arg.startsWith('-') || /\s/.test(arg));
   assert(
     offending === undefined,
@@ -413,7 +403,7 @@ async function copyVerdict(
     mutated: source.slice(0, range.start) + found.item.replacement + source.slice(range.end),
     testTimeoutMs:
       target.config.runner === 'bun'
-        ? testTimeoutMs(target.config.testArgs)
+        ? bunDefaultTimeoutMs
         : vitestTimeoutMs(target.config.testArgs),
   });
   if (judgment === 'unchanged') {

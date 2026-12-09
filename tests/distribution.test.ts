@@ -12,7 +12,9 @@ import {
   internalRecordFile,
 } from './support/runner-affected.ts';
 import { useGeneratedSkill } from './support/rein-skill.ts';
+import { useDefaultTimeout } from './support/default-timeout.ts';
 
+useDefaultTimeout();
 useGeneratedSkill();
 
 const runtime = 'scripts/rein/runtime.mjs';

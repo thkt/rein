@@ -22,7 +22,9 @@ import type { Fixture } from './support/rein-batch.ts';
 import { baseEnv, commitFixture, git } from './support/runner-affected.ts';
 import { vitestConfig, vitestHeader, vitestModules } from './support/vitest.ts';
 import { expectFailure, expectSuccess } from './support/command-exit.ts';
+import { useDefaultTimeout } from './support/default-timeout.ts';
 
+useDefaultTimeout();
 useGeneratedSkill();
 
 function underScriptlessGitRoot(files: Record<string, string>, directory = 'workspace') {

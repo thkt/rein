@@ -9,7 +9,9 @@ import { leftLocations, leftLog, mutatorFiles, temporaryEntries } from './suppor
 import { baseEnv } from './support/runner-affected.ts';
 import { vitestConfig, vitestHeader } from './support/vitest.ts';
 import { useGeneratedSkill } from './support/rein-skill.ts';
+import { useDefaultTimeout } from './support/default-timeout.ts';
 
+useDefaultTimeout();
 useGeneratedSkill();
 
 const beating = `${header}import { appendFileSync } from 'node:fs';

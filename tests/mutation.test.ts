@@ -37,7 +37,9 @@ import { alive, waitFor } from './support/rein-cancellation.ts';
 import { expectFailure, expectSuccess } from './support/command-exit.ts';
 import { useGeneratedSkill } from './support/rein-skill.ts';
 import { mutationTestFiles } from '../src/classification.ts';
+import { useDefaultTimeout } from './support/default-timeout.ts';
 
+useDefaultTimeout();
 useGeneratedSkill();
 
 const rulesSource = `export function label(value: unknown): string {
@@ -436,28 +438,25 @@ function maxOverlap(log: string) {
   return most;
 }
 
-test('mutatorへ、testArgsの--timeoutの3倍の時間切れと、bunWorkersの並列数を渡し、省略時はBunの既定の5000の3倍と4を渡し、外側のmutatorが起こしたテストの中から起こしても同じものを渡す', async () => {
+test('mutatorへ、Bunの既定の5000の3倍の時間切れと、bunWorkersの並列数を渡し、bunWorkersの省略時は4を渡し、外側のmutatorが起こしたテストの中から起こしても同じものを渡す', async () => {
   await installedFixtureWithModules(pacingFiles, async (f) => {
     const log = join(f.signalsOutsideRepo, 'workers.log');
     const pace = async (
-      settings: { testArgs?: string[]; bunWorkers?: number },
+      settings: { bunWorkers?: number },
       slowMs: number,
       env: NodeJS.ProcessEnv = {},
     ) => {
-      const { testArgs: _testArgs, ...rest } = config;
-      await writeConfig(f, { ...rest, ...settings });
+      await writeConfig(f, { ...config, ...settings });
       await writeFile(log, '');
       await rm(join(f.repo, '.mutator'), { recursive: true, force: true });
       return mutation(f, ['src/tiny.ts'], { ...env, WORKER_LOG: log, SLOW_MS: String(slowMs) });
     };
 
-    const spaced = expectSuccess(
-      await pace({ testArgs: ['--timeout', '1000'], bunWorkers: 1 }, 1500),
-    );
+    const spaced = expectSuccess(await pace({ bunWorkers: 1 }, 1500));
     expect(maxOverlap(log)).toBe(1);
     expect(spaced.stderr).toContain('total test worker limit: 1');
 
-    const joined = expectSuccess(await pace({ testArgs: ['--timeout=1000'], bunWorkers: 2 }, 1500));
+    const joined = expectSuccess(await pace({ bunWorkers: 2 }, 1500));
     expect(maxOverlap(log)).toBe(2);
     expect(joined.stderr).toContain('total test worker limit: 2');
     expect(joined.stderr).toContain('(2 sessions;');
@@ -473,21 +472,16 @@ test('mutatorへ、testArgsの--timeoutの3倍の時間切れと、bunWorkersの
     expect(nested.code, nested.output).toBe(0);
     expect(nested.stderr).toContain('total test worker limit: 4');
     expect(nested.report).toEqual(defaults.report);
-
-    for (const testArgs of [['--timeout', '400'], ['--timeout=400']]) {
-      const short = expectFailure(await pace({ testArgs, bunWorkers: 1 }, 1500));
-      expect(short.stdout).toBe('');
-      expect(short.stderr).toContain('slow-baseline');
-    }
   });
 }, 300000);
 
-test('壊す前のテストが落ちると、やり直さずに落ちたテストの名前を標準エラーに出し、標準出力に何も書かずに非ゼロで終わる', async () => {
+test('テストのファイルの本体でsetDefaultTimeoutに渡した値は、mutationが渡す時間切れで伸びず、壊す前のテストがその値で落ちると、やり直さずに落ちたテストの名前を標準エラーに出し、標準出力に何も書かずに非ゼロで終わる', async () => {
   await installedFixtureWithModules(
     {
       ...mutationFiles,
-      '.rein.json': JSON.stringify({ ...mutationConfig, testArgs: ['--timeout=100'] }),
-      'test/slow.test.ts': `${header}test('slow-baseline', async () => {\n  await Bun.sleep(1000);\n  expect(1).toBe(1);\n});\n`,
+      'test/slow.test.ts': `${header}import { setDefaultTimeout } from 'bun:test';
+setDefaultTimeout(100);
+test('slow-baseline', async () => {\n  await Bun.sleep(1000);\n  expect(1).toBe(1);\n});\n`,
     },
     async (f) => {
       const result = expectFailure(mutation(f, ['src/rules.ts']));

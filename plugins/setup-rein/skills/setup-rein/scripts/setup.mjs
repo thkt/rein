@@ -140,6 +140,8 @@ function readConfig(root) {
   assert2(runner === "bun" || value.bunWorkers === void 0, "Vitest\u306B\u306FbunWorkers\u3092\u6307\u5B9A\u3067\u304D\u307E\u305B\u3093");
   const isolationFlag = /^--(?:no-)?(?:isolate|parallel)(?:=|$)/;
   assert2(runner !== "bun" || ![...bunArgs, ...testArgs].some((arg) => isolationFlag.test(arg)), "\u30C6\u30B9\u30C8\u30D5\u30A1\u30A4\u30EB\u3054\u3068\u306E\u5206\u96E2\u306F\u56FA\u5B9A\u3067\u3059\u3002\u4E26\u5217\u6570\u306FbunWorkers\u3067\u6307\u5B9A\u3057\u3066\u304F\u3060\u3055\u3044");
+  const timeoutFlag = /^--timeout(?:=|$)/;
+  assert2(runner !== "bun" || ![...bunArgs, ...testArgs].some((arg) => timeoutFlag.test(arg)), "Bun\u306E\u30C6\u30B9\u30C8\u306E\u30BF\u30A4\u30E0\u30A2\u30A6\u30C8\u306F\u3001bunArgs\u3068testArgs\u306B\u306F\u7F6E\u3051\u307E\u305B\u3093\u3002\u76F4\u63A5\u306Ebun test\u306B\u5C4A\u304B\u306A\u3044\u305F\u3081\u3067\u3059\u3002\u30C6\u30B9\u30C8\u306E\u30D5\u30A1\u30A4\u30EB\u306E\u672C\u4F53\u3067setDefaultTimeout\u3092\u547C\u3076\u304B\u3001\u30C6\u30B9\u30C8\u3054\u3068\u306B\u30BF\u30A4\u30E0\u30A2\u30A6\u30C8\u3092\u6307\u5B9A\u3057\u3066\u304F\u3060\u3055\u3044");
   assertStringArray(assurance, "assurance");
   assurance.forEach(assertRepoRelativePath);
   assert2(Array.isArray(dependenciesValue), "dependencies\u914D\u5217\u304C\u5FC5\u8981\u3067\u3059");

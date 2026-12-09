@@ -22,7 +22,10 @@ import {
   type Fixture,
 } from './support/rein-batch.ts';
 import { expectFailure, expectSuccess } from './support/command-exit.ts';
+import { useDefaultTimeout } from './support/default-timeout.ts';
+import { vitestConfig } from './support/vitest.ts';
 
+useDefaultTimeout();
 useGeneratedSkill();
 
 const names = ['a', 'b', 'c', 'd', 'e'];
@@ -125,6 +128,8 @@ test('bunArgsのnullは配置前に拒否する', async () => {
 
 const notPositiveInteger = 'bunWorkersは正の安全な整数で指定してください';
 const fixedIsolation = 'テストファイルごとの分離は固定です。並列数はbunWorkersで指定してください';
+const timeoutInArgs =
+  'Bunのテストのタイムアウトは、bunArgsとtestArgsには置けません。直接のbun testに届かないためです。テストのファイルの本体でsetDefaultTimeoutを呼ぶか、テストごとにタイムアウトを指定してください';
 
 for (const { name, value, diagnostic } of [
   { name: 'bunWorkersが0', value: { ...config, bunWorkers: 0 }, diagnostic: notPositiveInteger },
@@ -178,6 +183,21 @@ for (const { name, value, diagnostic } of [
     value: { ...config, testArgs: ['--no-parallel'] },
     diagnostic: fixedIsolation,
   },
+  {
+    name: 'testArgsに値を分けた--timeoutがある',
+    value: { ...config, testArgs: ['--timeout', '1000'] },
+    diagnostic: timeoutInArgs,
+  },
+  {
+    name: 'testArgsに=でつないだ--timeoutがある',
+    value: { ...config, testArgs: ['--timeout=1000'] },
+    diagnostic: timeoutInArgs,
+  },
+  {
+    name: 'bunArgsに--timeoutがある',
+    value: { ...config, bunArgs: ['--timeout=1000'] },
+    diagnostic: timeoutInArgs,
+  },
 ]) {
   test(`${name}設定は配置前に拒否する`, async () => {
     await fixture(files, async (f) => {
@@ -187,6 +207,24 @@ for (const { name, value, diagnostic } of [
       expect(rejected.output).toContain(`setup-rein未完了: ${diagnostic}`);
       expect(existsSync(join(f.repo, 'scripts/rein'))).toBe(false);
       expect(await readFile(join(f.repo, 'package.json'), 'utf8')).toBe(originalPackage);
+    });
+  });
+}
+
+for (const { name, value } of [
+  {
+    name: 'VitestのtestArgsに--testTimeoutがある',
+    value: { ...vitestConfig(config), testArgs: ['--testTimeout', '1000'] },
+  },
+  { name: 'BunのtestArgsに--bailがある', value: { ...config, testArgs: ['--bail'] } },
+]) {
+  test(`${name}設定はタイムアウトの検査で止めずに配置する`, async () => {
+    await fixture(files, async (f) => {
+      await writeConfig(f, value);
+      const applied = applyFeedback(f, 'bun run check:affected', run);
+      expect(applied.output).not.toContain('setup-rein未完了');
+      expect(applied.code, applied.output).toBe(0);
+      expect(existsSync(join(f.repo, 'scripts/rein'))).toBe(true);
     });
   });
 }

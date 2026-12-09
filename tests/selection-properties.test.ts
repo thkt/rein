@@ -6,6 +6,9 @@ import { dirname, join } from 'node:path';
 import { commandRunner } from '../src/command.ts';
 import { readConfig } from '../src/config.ts';
 import { selectQuality } from '../src/selection.ts';
+import { useDefaultTimeout } from './support/default-timeout.ts';
+
+useDefaultTimeout();
 
 const quality = ['tests/a.test.ts', 'tests/b.test.ts', 'tests/c.test.ts'];
 const assurance = ['tests/slow.test.ts'];

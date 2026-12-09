@@ -18,7 +18,9 @@ import { isRecord } from './support/json.ts';
 import { bunFailedLine, bunPassedLine } from './support/runner-affected.ts';
 import { expectFailure, expectSuccess } from './support/command-exit.ts';
 import { useGeneratedSkill } from './support/rein-skill.ts';
+import { useDefaultTimeout } from './support/default-timeout.ts';
 
+useDefaultTimeout();
 useGeneratedSkill();
 
 const reportFault = `const cp = require('node:child_process');

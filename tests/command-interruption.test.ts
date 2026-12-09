@@ -26,7 +26,9 @@ import {
 import { baseEnv, envWithoutOuterRecorder } from './support/runner-affected.ts';
 import { expectSuccess } from './support/command-exit.ts';
 import { useGeneratedSkill } from './support/rein-skill.ts';
+import { useDefaultTimeout } from './support/default-timeout.ts';
 
+useDefaultTimeout();
 useGeneratedSkill();
 
 const filesWithPrepareWaitingUnderCancelTrace = {

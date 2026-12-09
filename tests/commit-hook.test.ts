@@ -19,6 +19,9 @@ import { generateCommitHook } from '../scripts/build.ts';
 import { baseEnv, fixture, git } from './support/runner-affected.ts';
 import type { Fixture } from './support/runner-affected.ts';
 import { isRecord } from './support/json.ts';
+import { useDefaultTimeout } from './support/default-timeout.ts';
+
+useDefaultTimeout();
 
 const hookRoot = join(tmpdir(), `commit-hook-${randomUUID()}`);
 const hookScript = join(hookRoot, 'commit-hook.mjs');

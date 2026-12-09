@@ -308,6 +308,8 @@ function readConfig(root) {
   assert3(runner === "bun" || value.bunWorkers === undefined, "VitestにはbunWorkersを指定できません");
   const isolationFlag = /^--(?:no-)?(?:isolate|parallel)(?:=|$)/;
   assert3(runner !== "bun" || ![...bunArgs, ...testArgs].some((arg) => isolationFlag.test(arg)), "テストファイルごとの分離は固定です。並列数はbunWorkersで指定してください");
+  const timeoutFlag = /^--timeout(?:=|$)/;
+  assert3(runner !== "bun" || ![...bunArgs, ...testArgs].some((arg) => timeoutFlag.test(arg)), "Bunのテストのタイムアウトは、bunArgsとtestArgsには置けません。直接のbun testに届かないためです。テストのファイルの本体でsetDefaultTimeoutを呼ぶか、テストごとにタイムアウトを指定してください");
   assertStringArray(assurance, "assurance");
   assurance.forEach(assertRepoRelativePath);
   assert3(Array.isArray(dependenciesValue), "dependencies配列が必要です");
@@ -2226,12 +2228,6 @@ var wrappingGuide = "setup-reinスキルの「ファイルの配置と接続」�
 function escapeGlob(path) {
   return path.replace(/[*?[\]{}()]/g, "[$&]");
 }
-function testTimeoutMs(testArgs) {
-  const value = [...optionValues(testArgs, "--timeout")].at(-1)?.value;
-  const parsed = Number(value ?? bunDefaultTimeoutMs);
-  assert13(Number.isSafeInteger(parsed) && parsed > 0, `testArgsの--timeoutを正の整数として読めません: ${value}`);
-  return parsed;
-}
 function vitestTimeoutMs(testArgs) {
   const lastGiven = (names, fallback) => {
     const value = [...optionValues(testArgs, ...names)].at(-1)?.value;
@@ -2295,7 +2291,7 @@ function inheritedEnvironment() {
 }
 function bunTestEnvironment(root, config) {
   const user = process.env.BUN_OPTIONS;
-  const timeout = testTimeoutMs(config.testArgs) * timeoutFactor;
+  const timeout = bunDefaultTimeoutMs * timeoutFactor;
   const offending = config.bunArgs.find((arg) => !arg.startsWith("-") || /\s/.test(arg));
   assert13(offending === undefined, `bunArgsの「${offending}」は、mutationでは渡せません。壊し方を実行せずに止めます。bunArgsの各要素は-で始め、空白を含めず、値を取る引数は--env-file=.env.testのように=でつないでください。スクリプトなら、${wrappingGuide}`);
   const options = [
@@ -2480,7 +2476,7 @@ async function copyVerdict(report, found, path, target) {
     path,
     source,
     mutated: source.slice(0, range.start) + found.item.replacement + source.slice(range.end),
-    testTimeoutMs: target.config.runner === "bun" ? testTimeoutMs(target.config.testArgs) : vitestTimeoutMs(target.config.testArgs)
+    testTimeoutMs: target.config.runner === "bun" ? bunDefaultTimeoutMs : vitestTimeoutMs(target.config.testArgs)
   });
   if (judgment === "unchanged") {
     return report;

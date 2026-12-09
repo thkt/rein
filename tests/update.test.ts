@@ -9,7 +9,9 @@ import { baseEnv, commitFixture, fixture, git, header } from './support/runner-a
 import type { Fixture } from './support/runner-affected.ts';
 import { mutatorVersion, pluginManifest, useGeneratedSkill } from './support/rein-skill.ts';
 import { expectFailure, expectSuccess } from './support/command-exit.ts';
+import { useDefaultTimeout } from './support/default-timeout.ts';
 
+useDefaultTimeout();
 useGeneratedSkill();
 
 const runtimePath = 'scripts/rein/runtime.mjs';

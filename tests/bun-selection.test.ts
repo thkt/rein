@@ -2,6 +2,9 @@ import { expect, test } from 'bun:test';
 import { selectBunQuality } from '../src/bun.ts';
 import { commandRunner } from '../src/command.ts';
 import { readConfig } from '../src/config.ts';
+import { useDefaultTimeout } from './support/default-timeout.ts';
+
+useDefaultTimeout();
 
 const root = import.meta.dir + '/..';
 const defaults = readConfig(root);

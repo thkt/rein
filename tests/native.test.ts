@@ -13,7 +13,9 @@ import { commitFixture, bunFailedLine, fixture, git, header } from './support/ru
 import type { Fixture } from './support/runner-affected.ts';
 import { expectFailure, expectSuccess } from './support/command-exit.ts';
 import { useGeneratedSkill } from './support/rein-skill.ts';
+import { useDefaultTimeout } from './support/default-timeout.ts';
 
+useDefaultTimeout();
 useGeneratedSkill();
 
 function run(f: Fixture, args: string[], env: NodeJS.ProcessEnv = {}) {
@@ -34,7 +36,6 @@ const config = {
   assurance: ['test/assurance.test.ts'],
   prepare: [],
   bunArgs: ['--no-env-file'],
-  testArgs: ['--timeout', '15000'],
   globalChanges: ['scripts/**'],
   dependencies: [{ inputs: ['data/value.json', 'src/imported.ts'], tests: ['test/file.test.ts'] }],
 };

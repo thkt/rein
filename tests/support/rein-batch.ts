@@ -20,7 +20,6 @@ export const config = {
   assurance: [],
   prepare: [],
   bunArgs: ['--no-env-file'],
-  testArgs: ['--timeout', '3000'],
   globalChanges: ['scripts/**'],
   dependencies: [],
 };
@@ -109,7 +108,6 @@ export function applyFeedback(
 export const cliConfig = {
   ...config,
   assurance: ['test/assurance.test.ts'],
-  testArgs: ['--timeout', '15000'],
   dependencies: [{ inputs: ['data/*.json'], tests: ['test/a.test.ts'] }],
 };
 

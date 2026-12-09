@@ -21,7 +21,9 @@ import { isRecord } from './support/json.ts';
 import { commitFixture, fixture } from './support/runner-affected.ts';
 import { vitestConfig } from './support/vitest.ts';
 import { expectSuccess } from './support/command-exit.ts';
+import { useDefaultTimeout } from './support/default-timeout.ts';
 
+useDefaultTimeout();
 useGeneratedSkill();
 
 function npmRepo(config: Record<string, unknown>, dependencies: Record<string, unknown> = {}) {

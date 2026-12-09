@@ -5,7 +5,9 @@ import { commitFixture, git, internalRecordFile } from './support/runner-affecte
 import { files, header, installedFixture, run, type Fixture } from './support/rein-batch.ts';
 import { expectSuccess } from './support/command-exit.ts';
 import { useGeneratedSkill } from './support/rein-skill.ts';
+import { useDefaultTimeout } from './support/default-timeout.ts';
 
+useDefaultTimeout();
 useGeneratedSkill();
 
 const affected = (f: Fixture) => run(f, ['run', 'check:affected']);

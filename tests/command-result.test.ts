@@ -11,6 +11,9 @@ import {
 } from '../src/command.ts';
 import { runWithPipedStdout, runnerHeader } from './support/command-runner.ts';
 import { envWithoutOuterRecorder } from './support/runner-affected.ts';
+import { useDefaultTimeout } from './support/default-timeout.ts';
+
+useDefaultTimeout();
 
 const run = commandRunner(resolve(import.meta.dir, '../src/runtime.ts'), 'command-result.test.ts');
 
