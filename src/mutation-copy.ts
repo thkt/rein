@@ -51,6 +51,12 @@ const limitFactor = 3;
 
 class Unobserved extends Error {}
 
+function signalsArrivedDuringSyncWorkDelivered() {
+  return new Promise((resolve) => {
+    setImmediate(resolve);
+  });
+}
+
 export function withoutGitLocation(env: NodeJS.ProcessEnv) {
   return Object.fromEntries(
     Object.entries(env).filter(([name]) => !gitLocationVariables.has(name)),
@@ -265,7 +271,7 @@ export async function judgeInCopy(request: CopyRequest): Promise<CopyJudgment> {
     const limitMs = Math.ceil(seconds * 1000 * limitFactor) + request.testTimeoutMs;
     const overLimit = `時間の上限（${Math.ceil(limitMs / 1000)}秒）を超えたため止めました`;
 
-    return await withCopy(async (copy): Promise<CopyJudgment> => {
+    const judgment = await withCopy(async (copy): Promise<CopyJudgment> => {
       const target = join(copy.root, request.path);
       writeFileSync(target, request.mutated);
       const mutated = await runTests(copy, request.tests, limitMs);
@@ -300,9 +306,15 @@ export async function judgeInCopy(request: CopyRequest): Promise<CopyJudgment> {
       }
       return 'killed';
     });
+    await signalsArrivedDuringSyncWorkDelivered();
+    assertNotCancelled();
+    return judgment;
   } catch (error) {
-    if (error instanceof Unobserved && cancelled === undefined) {
-      return { unobserved: error.message };
+    if (error instanceof Unobserved) {
+      await signalsArrivedDuringSyncWorkDelivered();
+      if (cancelled === undefined) {
+        return { unobserved: error.message };
+      }
     }
     throw error;
   } finally {

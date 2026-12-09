@@ -1871,6 +1871,11 @@ var limitFactor = 3;
 
 class Unobserved extends Error {
 }
+function signalsArrivedDuringSyncWorkDelivered() {
+  return new Promise((resolve) => {
+    setImmediate(resolve);
+  });
+}
 function withoutGitLocation(env) {
   return Object.fromEntries(Object.entries(env).filter(([name]) => !gitLocationVariables.has(name)));
 }
@@ -2050,7 +2055,7 @@ async function judgeInCopy(request) {
     }
     const limitMs = Math.ceil(seconds * 1000 * limitFactor) + request.testTimeoutMs;
     const overLimit = `時間の上限（${Math.ceil(limitMs / 1000)}秒）を超えたため止めました`;
-    return await withCopy(async (copy) => {
+    const judgment = await withCopy(async (copy) => {
       const target = join12(copy.root, request.path);
       writeFileSync3(target, request.mutated);
       const mutated = await runTests(copy, request.tests, limitMs);
@@ -2084,9 +2089,15 @@ async function judgeInCopy(request) {
       }
       return "killed";
     });
+    await signalsArrivedDuringSyncWorkDelivered();
+    assertNotCancelled();
+    return judgment;
   } catch (error) {
-    if (error instanceof Unobserved && cancelled === undefined) {
-      return { unobserved: error.message };
+    if (error instanceof Unobserved) {
+      await signalsArrivedDuringSyncWorkDelivered();
+      if (cancelled === undefined) {
+        return { unobserved: error.message };
+      }
     }
     throw error;
   } finally {
@@ -2357,8 +2368,10 @@ async function mutation(root, config, run, request) {
   }
   await run(argv, { cwd: root, env: environment, stdout: "ignore", allowFailure: true });
   const judged = readJudged(files.report, path);
-  const report = await mutationReport(path, request.key, judged, bun ? (candidates) => typeErrors(root, entry, candidates) : undefined);
-  return copyVerdict(report, judged.find(({ item }) => item.key === request.key), path, { root, config, run, tests });
+  const found = judged.find(({ item }) => item.key === request.key);
+  assert12(request.key === undefined || found, `鍵に当たる壊し方が今の${path}から作られません: ${request.key}`);
+  const report = await mutationReport(path, found, judged, bun ? (candidates) => typeErrors(root, entry, candidates) : undefined);
+  return copyVerdict(report, found, path, { root, config, run, tests });
 }
 async function copyVerdict(report, found, path, target) {
   if (!("verdict" in report) || found === undefined || !report.childProcess || report.verdict !== "survived" && report.verdict !== "uncovered") {
@@ -2406,9 +2419,7 @@ function assertUnrecorded(root, key) {
   }
   assert12(reason === undefined, `この鍵は${mutantsRecordFile}に記録されています${reason ? `（${reason}）` : ""}。記録にある鍵は、壊し方を実行せずに止めます。記録から外すと、結果を標準出力に書きます: ${key}`);
 }
-async function mutationReport(path, key, judged, checkTypes) {
-  const found = key === undefined ? undefined : judged.find(({ item }) => item.key === key);
-  assert12(key === undefined || found, `鍵に当たる壊し方が今の${path}から作られません: ${key}`);
+async function mutationReport(path, found, judged, checkTypes) {
   if (judged.length === 0) {
     console.error(`mutatorは${path}から壊し方を作りませんでした。mutatorが対象にしないファイルか、壊せるコードが無いファイルです`);
   }

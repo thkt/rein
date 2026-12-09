@@ -1131,10 +1131,12 @@ test('cli', () => {
   appendFileSync(process.env.PID_LOG ?? '/dev/null', \`\${process.pid}\\n\`);
   const done = join(tmpdir(), \`done-\${process.pid}\`);
   Bun.spawn([process.execPath, 'src/cli.ts', done]);
-  while (!existsSync(done)) {
-    // 子が書くまで、イベントループに戻らずに待つ
+  let written = '';
+  while (written === '') {
+    // 子が書くまで、イベントループに戻らずに待つ。ファイルができてから中身が入るまでの間は、空として読める
+    written = existsSync(done) ? readFileSync(done, 'utf8') : '';
   }
-  expect(readFileSync(done, 'utf8')).toBe('0');
+  expect(written).toBe('0');
 });
 `,
     },
