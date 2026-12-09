@@ -290,4 +290,149 @@ example : (outcomes .snapshot).any (fun seen => seen.count 1 == 2) = true := by 
 -- Storing the length read again at the end loses the commit.
 example : (outcomes .reread).any (fun seen => !seen.contains 1) = true := by decide
 
+inductive Host
+  | claude | agy
+deriving DecidableEq, Repr
+
+inductive Layer
+  | front | back
+deriving DecidableEq, Repr
+
+abbrev Text := List Char
+
+structure Findings where
+  failed : Bool
+  noticed : Bool
+  reason : Text
+  notice : Text
+deriving DecidableEq, Repr
+
+inductive Output
+  | nothing
+  | emptyObject
+  | deny (reason : Text) (systemMessage : Option Text)
+  | block (reason : Text) (systemMessage : Option Text)
+  | notice (text : Text)
+  | overwrite (text : Text)
+deriving DecidableEq, Repr
+
+def systemMessage (f : Findings) : Option Text := if f.noticed then some f.notice else none
+
+def overwriteText (result : Option Text) (message : Text) : Text :=
+  match result with
+  | some text => text ++ ['\n', '\n'] ++ message
+  | none => message
+
+def claudeFront : Option Findings → Output
+  | none => .nothing
+  | some f =>
+    if f.failed then .deny f.reason (systemMessage f)
+    else if f.noticed then .notice f.notice
+    else .nothing
+
+def claudeBack : Option Findings → Output
+  | none => .nothing
+  | some f =>
+    if f.failed then .block f.reason (systemMessage f)
+    else if f.noticed then .notice f.notice
+    else .nothing
+
+def agyFront : Option Findings → Output
+  | none => .nothing
+  | some f => if f.failed then .deny f.reason none else .nothing
+
+def agyBack (found : Option Findings) (result : Option Text) : Output :=
+  match found with
+  | none => .emptyObject
+  | some f =>
+    if f.failed then .overwrite (overwriteText result f.reason)
+    else if f.noticed then
+      match result with
+      | some text => .overwrite (overwriteText (some text) f.notice)
+      | none => .emptyObject
+    else .emptyObject
+
+def output (host : Host) (layer : Layer) (found : Option Findings) (result : Option Text) : Output :=
+  match host, layer with
+  | .claude, .front => claudeFront found
+  | .claude, .back => claudeBack found
+  | .agy, .front => agyFront found
+  | .agy, .back => agyBack found result
+
+def reports (reason : Text) : Output → Prop
+  | .deny given _ => given = reason
+  | .block given _ => given = reason
+  | .overwrite text => reason <:+ text
+  | _ => False
+
+def refuses : Output → Bool
+  | .deny _ _ | .block _ _ => true
+  | _ => false
+
+def writesBytes : Output → Bool
+  | .nothing => false
+  | _ => true
+
+def hasFailure : Option Findings → Bool
+  | some f => f.failed
+  | none => false
+
+theorem overwriteText_starts_with_result (text message : Text) :
+    text <+: overwriteText (some text) message := by
+  simp [overwriteText, List.append_assoc]
+
+theorem overwriteText_ends_with_message (result : Option Text) (message : Text) :
+    message <:+ overwriteText result message := by
+  cases result with
+  | none => simp [overwriteText]
+  | some text => exact ⟨text ++ ['\n', '\n'], by simp [overwriteText]⟩
+
+theorem failure_reaches_every_host (host : Host) (layer : Layer) (f : Findings)
+    (result : Option Text) (h : f.failed = true) :
+    reports f.reason (output host layer (some f) result) := by
+  cases host <;> cases layer <;>
+    simp [output, claudeFront, claudeBack, agyFront, agyBack, h, reports,
+      overwriteText_ends_with_message]
+
+theorem refuses_only_failure (host : Host) (layer : Layer) (found : Option Findings)
+    (result : Option Text) (h : refuses (output host layer found result) = true) :
+    hasFailure found = true := by
+  rcases found with _ | ⟨failed, noticed, reason, notice⟩
+  · cases host <;> cases layer <;>
+      simp [output, claudeFront, claudeBack, agyFront, agyBack, refuses] at h
+  · cases host <;> cases layer <;> cases failed <;> cases noticed <;> cases result <;>
+      simp_all [output, claudeFront, claudeBack, agyFront, agyBack, refuses, hasFailure]
+
+theorem agy_front_writes_iff_failure (found : Option Findings) (result : Option Text) :
+    writesBytes (output .agy .front found result) = hasFailure found := by
+  rcases found with _ | ⟨failed, noticed, reason, notice⟩
+  · rfl
+  · cases failed <;> simp [output, agyFront, writesBytes, hasFailure]
+
+theorem agy_back_always_writes (found : Option Findings) (result : Option Text) :
+    writesBytes (output .agy .back found result) = true := by
+  rcases found with _ | ⟨failed, noticed, reason, notice⟩
+  · rfl
+  · cases failed <;> cases noticed <;> cases result <;> simp [output, agyBack, writesBytes]
+
+theorem agy_back_overwrite_starts_with_result (found : Option Findings) (given text : Text)
+    (h : output .agy .back found (some given) = .overwrite text) : given <+: text := by
+  rcases found with _ | ⟨failed, noticed, reason, notice⟩
+  · simp [output, agyBack] at h
+  · cases failed <;> cases noticed <;> simp [output, agyBack] at h <;>
+      (subst h; exact overwriteText_starts_with_result _ _)
+
+theorem agy_back_overwrites_without_result_only_on_failure (found : Option Findings) (text : Text)
+    (h : output .agy .back found none = .overwrite text) : hasFailure found = true := by
+  rcases found with _ | ⟨failed, noticed, reason, notice⟩
+  · simp [output, agyBack] at h
+  · cases failed <;> cases noticed <;> simp_all [output, agyBack, hasFailure]
+
+theorem agy_writes_no_bare_notice (layer : Layer) (found : Option Findings) (result : Option Text)
+    (text : Text) : output .agy layer found result ≠ .notice text := by
+  rcases found with _ | ⟨failed, noticed, reason, notice⟩
+  · cases layer <;> simp [output, agyFront, agyBack]
+  · cases layer <;> cases failed <;> cases noticed <;> cases result <;>
+      simp [output, agyFront, agyBack]
+
 end CommitGate

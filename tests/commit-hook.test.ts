@@ -975,7 +975,8 @@ function agyInput(
     toolCall: { name: 'run_command', args: { CommandLine: command }, id: 'call-1' },
     cwd: f.repo,
     ...(event === null ? {} : { hookEventName: event }),
-    ...(id === null ? {} : { conversationId: id, rootConversationId: id }),
+    rootConversationId: `root-${randomUUID()}`,
+    ...(id === null ? {} : { conversationId: id }),
     ...(options.result === undefined || options.result === null ? {} : { result: options.result }),
   };
 }

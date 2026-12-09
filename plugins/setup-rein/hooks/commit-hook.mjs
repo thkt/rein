@@ -358,25 +358,6 @@ function denyReason({ failures, notices }) {
 
 `);
 }
-function writeBeforeOutput(found) {
-  if (found === undefined || found.failures.length === 0 && found.notices.length === 0) {
-    return;
-  }
-  const notice = found.notices.join(`
-`);
-  const messages = found.notices.length ? { systemMessage: notice } : {};
-  const decision = found.failures.length ? { permissionDecision: "deny", permissionDecisionReason: denyReason(found) } : { additionalContext: notice };
-  const hookSpecificOutput = { hookEventName: "PreToolUse", ...decision };
-  process.stdout.write(`${JSON.stringify({ ...messages, hookSpecificOutput })}
-`);
-}
-function writeAgyBeforeOutput(found) {
-  if (found === undefined || found.failures.length === 0) {
-    return;
-  }
-  process.stdout.write(`${JSON.stringify({ decision: "deny", reason: denyReason(found) })}
-`);
-}
 function beforeBash(command, cwd, session) {
   const commits = typeof command === "string" && invokesGitCommit(command);
   if (!commits && session === undefined) {
@@ -458,46 +439,6 @@ ${failures.join(`
 
 `);
 }
-function writeAfterOutput(found) {
-  if (found === undefined) {
-    return;
-  }
-  const messages = found.notices.length ? { systemMessage: found.notices.join(`
-`) } : {};
-  if (found.failures.length === 0) {
-    if (found.notices.length) {
-      process.stdout.write(`${JSON.stringify(messages)}
-`);
-    }
-    return;
-  }
-  const output = { decision: "block", reason: blockReason(found), ...messages };
-  process.stdout.write(`${JSON.stringify(output)}
-`);
-}
-function agyAfterText(found, result) {
-  if (found === undefined) {
-    return;
-  }
-  if (found.failures.length > 0) {
-    const reason = blockReason(found);
-    return typeof result === "string" ? `${result}
-
-${reason}` : reason;
-  }
-  if (found.notices.length > 0 && typeof result === "string") {
-    return `${result}
-
-${found.notices.join(`
-`)}`;
-  }
-  return;
-}
-function writeAgyAfterOutput(found, result) {
-  const text = agyAfterText(found, result);
-  process.stdout.write(`${JSON.stringify(text === undefined ? {} : { overwriteResult: text })}
-`);
-}
 function afterBash(cwd, session) {
   if (session === undefined) {
     return;
@@ -518,32 +459,116 @@ function afterBash(cwd, session) {
   }
   return { top, commits, failures, notices };
 }
-function runAgy(input, toolCall, cwd) {
-  const session = typeof input.conversationId === "string" ? input.conversationId : undefined;
-  if (input.hookEventName === "PostToolUse") {
-    writeAgyAfterOutput(afterBash(cwd, session), input.result);
-    return;
+function readInput(input) {
+  const cwd = typeof input.cwd === "string" ? input.cwd : undefined;
+  if (isRecord(input.toolCall)) {
+    const session = typeof input.conversationId === "string" ? input.conversationId : undefined;
+    if (input.hookEventName === "PostToolUse") {
+      const result = typeof input.result === "string" ? input.result : undefined;
+      return { host: "agy", layer: "back", session, cwd, result };
+    }
+    const command = isRecord(input.toolCall.args) ? input.toolCall.args.CommandLine : undefined;
+    return { host: "agy", layer: "front", command, session, cwd };
   }
-  const command = isRecord(toolCall.args) ? toolCall.args.CommandLine : undefined;
-  writeAgyBeforeOutput(beforeBash(command, cwd, session));
+  const session = typeof input.session_id === "string" ? input.session_id : undefined;
+  const event = input.hook_event_name;
+  if (event === "PostToolUse" || event === "PostToolUseFailure") {
+    return { host: "claude", layer: "back", session, cwd };
+  }
+  const command = isRecord(input.tool_input) ? input.tool_input.command : undefined;
+  return { host: "claude", layer: "front", command, session, cwd };
+}
+function claudeFront(found) {
+  if (found === undefined) {
+    return "";
+  }
+  const notice = found.notices.join(`
+`);
+  const messages = found.notices.length ? { systemMessage: notice } : {};
+  if (found.failures.length) {
+    const hookSpecificOutput = {
+      hookEventName: "PreToolUse",
+      permissionDecision: "deny",
+      permissionDecisionReason: denyReason(found)
+    };
+    return `${JSON.stringify({ ...messages, hookSpecificOutput })}
+`;
+  }
+  if (found.notices.length) {
+    const hookSpecificOutput = { hookEventName: "PreToolUse", additionalContext: notice };
+    return `${JSON.stringify({ ...messages, hookSpecificOutput })}
+`;
+  }
+  return "";
+}
+function claudeBack(found) {
+  if (found === undefined) {
+    return "";
+  }
+  const messages = found.notices.length ? { systemMessage: found.notices.join(`
+`) } : {};
+  if (found.failures.length) {
+    return `${JSON.stringify({ decision: "block", reason: blockReason(found), ...messages })}
+`;
+  }
+  if (found.notices.length) {
+    return `${JSON.stringify(messages)}
+`;
+  }
+  return "";
+}
+function agyFront(found) {
+  if (found === undefined) {
+    return "";
+  }
+  if (found.failures.length) {
+    return `${JSON.stringify({ decision: "deny", reason: denyReason(found) })}
+`;
+  }
+  return "";
+}
+function agyBack(found, result) {
+  if (found === undefined) {
+    return `{}
+`;
+  }
+  if (found.failures.length) {
+    const reason = blockReason(found);
+    const text = result === undefined ? reason : `${result}
+
+${reason}`;
+    return `${JSON.stringify({ overwriteResult: text })}
+`;
+  }
+  if (found.notices.length) {
+    if (result === undefined) {
+      return `{}
+`;
+    }
+    return `${JSON.stringify({ overwriteResult: `${result}
+
+${found.notices.join(`
+`)}` })}
+`;
+  }
+  return `{}
+`;
 }
 function main() {
   const input = optionalObject(0);
   if (input === undefined) {
     return;
   }
-  const cwd = typeof input.cwd === "string" ? input.cwd : process.cwd();
-  if (isRecord(input.toolCall)) {
-    runAgy(input, input.toolCall, cwd);
-    return;
+  const hook = readInput(input);
+  const cwd = hook.cwd ?? process.cwd();
+  let output;
+  if (hook.layer === "front") {
+    const found = beforeBash(hook.command, cwd, hook.session);
+    output = hook.host === "agy" ? agyFront(found) : claudeFront(found);
+  } else {
+    const found = afterBash(cwd, hook.session);
+    output = hook.host === "agy" ? agyBack(found, hook.result) : claudeBack(found);
   }
-  const session = typeof input.session_id === "string" ? input.session_id : undefined;
-  const event = input.hook_event_name;
-  if (event === "PostToolUse" || event === "PostToolUseFailure") {
-    writeAfterOutput(afterBash(cwd, session));
-    return;
-  }
-  const command = isRecord(input.tool_input) ? input.tool_input.command : undefined;
-  writeBeforeOutput(beforeBash(command, cwd, session));
+  process.stdout.write(output);
 }
 main();
