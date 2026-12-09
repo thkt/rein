@@ -1,5 +1,8 @@
 import { expect, test } from 'bun:test';
 import { failedVitestFiles } from '../src/vitest-report.ts';
+import { useDefaultTimeout } from './support/default-timeout.ts';
+
+useDefaultTimeout();
 
 const root = '/work/copy/repo';
 

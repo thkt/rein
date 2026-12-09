@@ -5,7 +5,9 @@ import { join } from 'node:path';
 import { files, fixture, header, installed, run } from './support/rein-batch.ts';
 import { expectSuccess } from './support/command-exit.ts';
 import { useGeneratedSkill } from './support/rein-skill.ts';
+import { useDefaultTimeout } from './support/default-timeout.ts';
 
+useDefaultTimeout();
 useGeneratedSkill();
 
 const dynamicFiles = {

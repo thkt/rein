@@ -20,7 +20,9 @@ import { join } from 'node:path';
 import { baseEnv, commitFixture, fixture, git, header } from './support/runner-affected.ts';
 import { verifiedPath } from '../src/records.ts';
 import { expectFailure, expectSuccess } from './support/command-exit.ts';
+import { useDefaultTimeout } from './support/default-timeout.ts';
 
+useDefaultTimeout();
 useGeneratedSkill();
 
 for (const [manager, runner] of [

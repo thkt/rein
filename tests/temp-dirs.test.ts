@@ -5,6 +5,9 @@ import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { readConfig } from '../src/config.ts';
 import { envWithoutOuterRecorder, fixture } from './support/runner-affected.ts';
+import { useDefaultTimeout } from './support/default-timeout.ts';
+
+useDefaultTimeout();
 
 const repoRoot = resolve(import.meta.dir, '..');
 const config = readConfig(repoRoot);
@@ -26,7 +29,7 @@ function exactName(...names: string[]) {
 function runInOwnTmpdir(args: string[]) {
   const directory = mkdtempSync(join(tmpdir(), 'rein-temp-dirs-'));
   try {
-    const result = spawnSync(process.execPath, ['test', ...config.testArgs, ...args], {
+    const result = spawnSync(process.execPath, ['test', ...args], {
       cwd: repoRoot,
       encoding: 'utf8',
       env: envWithoutOuterRecorder({ ...process.env, TMPDIR: directory }),
@@ -129,6 +132,18 @@ test('生成したスキルを直接か間接に読み込むテストファイ�
     const call = source.search(/^useGeneratedSkill\(\);$/m);
     const firstBeforeAll = source.search(/^beforeAll\(/m);
     return call === -1 || (firstBeforeAll !== -1 && firstBeforeAll < call);
+  });
+  expect(missing).toEqual([]);
+});
+
+test('tests直下のテストファイルはすべて、最上位で、useGeneratedSkillとbeforeAllとtestとdescribeのどれよりも前にuseDefaultTimeoutを呼ぶ', () => {
+  const testFiles = readdirSync(import.meta.dir).filter((name) => name.endsWith('.test.ts'));
+  expect(testFiles).toContain('records-model.test.ts');
+  const missing = testFiles.filter((name) => {
+    const source = readFileSync(join(import.meta.dir, name), 'utf8');
+    const call = source.search(/^useDefaultTimeout\(\);$/m);
+    const firstUse = source.search(/^(?:useGeneratedSkill\(\);|beforeAll\(|test\(|describe\()/m);
+    return call === -1 || (firstUse !== -1 && firstUse < call);
   });
   expect(missing).toEqual([]);
 });

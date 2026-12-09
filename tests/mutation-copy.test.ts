@@ -6,6 +6,9 @@ import type { Run } from '../src/command.ts';
 import { readConfig } from '../src/config.ts';
 import { judgeInCopy } from '../src/mutation-copy.ts';
 import { commitFixture, git } from './support/runner-affected.ts';
+import { useDefaultTimeout } from './support/default-timeout.ts';
+
+useDefaultTimeout();
 
 const failedReport = `<?xml version="1.0" encoding="UTF-8"?>
 <testsuites name="bun test" tests="1" assertions="1" failures="1" skipped="0" time="0.1">

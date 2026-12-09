@@ -10,7 +10,6 @@ import { isRecord } from './json.ts';
 export const mutatorConfig = {
   ...config,
   bunWorkers: 1,
-  testArgs: ['--timeout', '4000'],
 };
 
 export const mutatorFiles = {

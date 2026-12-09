@@ -6,7 +6,9 @@ import { config, files, run, installedFixtureWithModules } from './support/rein-
 import { expectFailure, expectSuccess } from './support/command-exit.ts';
 import { verifiedPath } from '../src/records.ts';
 import { useGeneratedSkill } from './support/rein-skill.ts';
+import { useDefaultTimeout } from './support/default-timeout.ts';
 
+useDefaultTimeout();
 useGeneratedSkill();
 
 const vitestFiles = {

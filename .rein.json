@@ -1,7 +1,6 @@
 {
   "runner": "bun",
   "bunWorkers": 4,
-  "testArgs": ["--timeout", "60000"],
   "allowSkipped": true,
   "testGlobs": ["tests/*.test.ts"],
   "assurance": [

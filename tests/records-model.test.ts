@@ -1,6 +1,9 @@
 import { expect, test } from 'bun:test';
 import { spawnSync } from 'node:child_process';
 import { join } from 'node:path';
+import { useDefaultTimeout } from './support/default-timeout.ts';
+
+useDefaultTimeout();
 
 const root = join(import.meta.dir, '..');
 const invariants = ['sound', 'noWaste', 'noLoss'];

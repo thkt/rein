@@ -14,7 +14,9 @@ import {
   affectedRuntimeArgvUnderNode,
 } from './support/rein-cancellation.ts';
 import { useGeneratedSkill } from './support/rein-skill.ts';
+import { useDefaultTimeout } from './support/default-timeout.ts';
 
+useDefaultTimeout();
 useGeneratedSkill();
 
 const vitestConfig = createVitestConfig(config);

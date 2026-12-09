@@ -18,7 +18,9 @@ import { applyFeedback, files, fixture, run } from './support/rein-batch.ts';
 import { envWithoutOuterRecorder, commitFixture, git } from './support/runner-affected.ts';
 import type { Fixture } from './support/runner-affected.ts';
 import { expectSuccess } from './support/command-exit.ts';
+import { useDefaultTimeout } from './support/default-timeout.ts';
 
+useDefaultTimeout();
 useGeneratedSkill();
 
 const repoRoot = resolve(import.meta.dir, '..');

@@ -1,5 +1,8 @@
 import { expect, test } from 'bun:test';
 import { generate, generateCommitHook } from '../scripts/build.ts';
+import { useDefaultTimeout } from './support/default-timeout.ts';
+
+useDefaultTimeout();
 
 test('bundleする生成物はminifyせず100行以上に保つ。生成物は導入先とこのrepoにcommitされ、minifyするとapply --updateと再生成のたびに差分がほぼ全行の書き換えになるため', async () => {
   const files = await generate();

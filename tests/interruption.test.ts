@@ -14,7 +14,9 @@ import {
   run,
 } from './support/rein-batch.ts';
 import { useGeneratedSkill } from './support/rein-skill.ts';
+import { useDefaultTimeout } from './support/default-timeout.ts';
 
+useDefaultTimeout();
 useGeneratedSkill();
 
 function testWritingPidThenHangingUnderBatchSignals(name: string) {

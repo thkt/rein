@@ -8,7 +8,9 @@ import { runWithPipedStdout, runnerHeader } from './support/command-runner.ts';
 import { alive } from './support/rein-cancellation.ts';
 import { envWithoutOuterRecorder } from './support/runner-affected.ts';
 import { useGeneratedSkill } from './support/rein-skill.ts';
+import { useDefaultTimeout } from './support/default-timeout.ts';
 
+useDefaultTimeout();
 useGeneratedSkill();
 
 const run = commandRunner(resolve(import.meta.dir, '../src/runtime.ts'), 'command.test.ts');

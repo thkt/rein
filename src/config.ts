@@ -75,6 +75,11 @@ export function readConfig(root: string) {
     runner !== 'bun' || ![...bunArgs, ...testArgs].some((arg) => isolationFlag.test(arg)),
     'テストファイルごとの分離は固定です。並列数はbunWorkersで指定してください',
   );
+  const timeoutFlag = /^--timeout(?:=|$)/;
+  assert(
+    runner !== 'bun' || ![...bunArgs, ...testArgs].some((arg) => timeoutFlag.test(arg)),
+    'Bunのテストのタイムアウトは、bunArgsとtestArgsには置けません。直接のbun testに届かないためです。テストのファイルの本体でsetDefaultTimeoutを呼ぶか、テストごとにタイムアウトを指定してください',
+  );
   assertStringArray(assurance, 'assurance');
   assurance.forEach(assertRepoRelativePath);
   assert(Array.isArray(dependenciesValue), 'dependencies配列が必要です');
