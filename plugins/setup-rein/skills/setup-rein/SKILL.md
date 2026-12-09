@@ -35,7 +35,8 @@ bun ${CLAUDE_SKILL_DIR}/scripts/setup.mjs inspect --repo /absolute/project
 - codegenなどテストの準備は`prepare`へ、それ以外の静的検査は`check:feedback`へ置く。`allowSkipped`は既存のskip・todo方針に合わせる。改善手順を導入しない場合は`mutation`を`false`にする。Vitestで使う場合はmutatorの依存条件（Vitest 5系・Node.js 24以上）を確認する。
 - Bunでは、テストのタイムアウトをテストのファイルの中に置く。ファイルの本体で`setDefaultTimeout`を呼ぶか、テストごとにタイムアウトを指定する。`bunArgs`、`testArgs`、`package.json`のscript、preloadにはタイムアウトを置かない。`--timeout`は渡した実行にしか届かず、preloadの`setDefaultTimeout`は1つのprocessの最初のファイルにしか及ばないため、直接の`bun test`と`check:affected`が同じテストに違うタイムアウトを与える。`bunArgs`か`testArgs`に`--timeout`があると、`apply`は設定の読み込みで止まる。
 - Bunで`mutation`を使う場合は、計測で遅くなる分を見込んだ値をテストのファイルに書く。`mutation`は、ファイルの中に書いたタイムアウトを伸ばさない。伸ばすのは、タイムアウトを書いていないテストの既定の5秒だけである。
-- Bunで`mutation`を使う場合は、接続する前に対象packageの`bunfig.toml`を確認する。`[install]`のほかの設定を持つと、`mutation`は壊し方を実行せずに止まる。`mutation`の壊し方ごとの実行は、導入先の`bunfig.toml`を引き継がない。壊す前の並列の実行は、実行したディレクトリの`bunfig.toml`のpreloadも読む。導入先のpreloadが壊す対象のモジュールを読み込むと、計測より先に読み込まれ、壊し方がすべて`uncovered`になる。テストがpreloadの準備に頼っていて`bunfig.toml`から外せない場合は、`mutation`を`false`にする。
+- Bunで`mutation`を使う場合は、接続する前に対象packageの`bunfig.toml`を確認する。`[install]`のほかの設定を持つと、`mutation`は壊し方を実行せずに止まる。`mutation`の壊し方ごとの実行は、導入先の`bunfig.toml`を引き継がない。壊す前の並列の実行は、実行したディレクトリの`bunfig.toml`のpreloadも読む。導入先のpreloadが壊す対象のモジュールを読み込むと、計測より先に読み込まれ、壊し方がすべて`uncovered`になる。
+- テストがpreloadの準備に頼る場合は、preloadを`bunfig.toml`の`[test]`から`.rein.json`の`bunArgs`へ、`--preload=./<根からの相対パス>`の1要素で移す。`check:affected`と`mutation`の両方がそれを読む。`-r`、`--require=`、`--import=`では書かない。移した後は、`package.json`のscriptのうち`bun test`を直接呼ぶものに、同じ`--preload`を足す。scriptを通さない`bun test <ファイル>`は、preloadを読まなくなる。`[test]`に`preload`のほかの設定が残ると、`mutation`は壊し方を実行せずに止まる。preloadを移せない場合は、`mutation`を`false`にする。
 
 ## ファイルの配置と接続
 
