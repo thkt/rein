@@ -575,7 +575,7 @@ test('壊し方の記録ファイルだけの変更は、ignoredChangesに書か
 
 const mutantsRecord = JSON.stringify({ k1x2y3: { reason: '理由' } });
 
-test('一部の依存記録が古くても、壊し方の記録ファイルだけの変更でテストを実行しないなら、古い記録の件数を表示しない', async () => {
+test('一部の依存記録が古ければ、壊し方の記録ファイルだけの変更でも、古い記録の件数を表示してそのqualityを記録なしとして選ぶ', async () => {
   await fixture(
     {
       ...files,
@@ -591,27 +591,20 @@ test('b', () => expect(value).toBeGreaterThan(0));\n`,
       await writeFile(external, 'export const value = 2;\n');
       await writeFile(join(f.repo, 'mutator.accepted.json'), mutantsRecord);
       const result = expectSuccess(run(f, ['run', 'check:affected']));
-      expect(result.output).toContain(
-        '変更なし: 壊し方の記録ファイルの変更だけのため、テストを実行していません',
-      );
-      expect(result.output).not.toContain('依存記録が古いため、');
-
-      await writeFile(join(f.repo, 'src/input.ts'), 'export const value = 2;\n');
-      const selected = expectSuccess(run(f, ['run', 'check:affected']));
-      expect(selected.output).toContain('依存記録が古いため、1件のqualityを記録なしとして選びます');
+      expect(result.output).toContain('依存記録が古いため、1件のqualityを記録なしとして選びます');
+      expect(result.output).not.toContain('変更なし:');
     },
   );
 });
 
-test('Bunで依存記録がなくても、壊し方の記録ファイルだけの変更なら、テストを実行せず依存記録を作らずに終了0で終える', async () => {
+test('Bunで依存記録がなければ、壊し方の記録ファイルだけの変更でも、全qualityを実行して終了0で終える', async () => {
   await installedFixture(files, async (f) => {
     await writeFile(join(f.repo, 'mutator.accepted.json'), mutantsRecord);
     const result = expectSuccess(run(f, ['run', 'check:affected']));
-    expect(result.output).toContain(
-      '変更なし: 壊し方の記録ファイルの変更だけのため、テストを実行していません',
-    );
-    expectOutputNotToContain(result, 'quality全件の理由:', '(pass)');
-    expect(await Bun.file(internalRecordFile(f.repo)).exists()).toBe(false);
+    expect(result.stdout.split('\n')).toContain('quality全件の理由: 依存記録がありません');
+    expect(result.output).toContain(bunPassedLine('a'));
+    expect(result.output).toContain(bunPassedLine('b'));
+    expect(result.output).not.toContain('変更なし:');
   });
 });
 

@@ -925,9 +925,7 @@ function classifyInputs({ root, quality, changes, config, verified }) {
     }
     return { path, targets: targets.filter((test) => quality.includes(test)) };
   });
-  const outsideMayReach = config.runner === "vitest" && changes.otherChangedOutsideRoot.length > 0;
-  const onlyMutants = requests.length === 1 && declared.has(mutantsRecordFile) && !outsideMayReach;
-  return { requests, inputs, deleted, declared, onlyMutants };
+  return { requests, inputs, deleted, declared };
 }
 async function selectQuality(ctx, source) {
   const { config, quality, changes: affected, verified } = ctx;
@@ -949,7 +947,7 @@ async function selectQuality(ctx, source) {
       ignoredButUsed: new Array
     };
   }
-  const { requests, inputs, deleted, declared, onlyMutants } = classifyInputs(ctx);
+  const { requests, inputs, deleted, declared } = classifyInputs(ctx);
   const exemptWhenUnreached = {
     ignored: new Array,
     mutantsRecord: new Array,
@@ -957,10 +955,6 @@ async function selectQuality(ctx, source) {
     assuranceReach: new Array,
     verified: new Array
   };
-  if (onlyMutants && !source.failing?.size) {
-    exemptWhenUnreached.mutantsRecord.push(mutantsRecordFile);
-    return { kind: "exempt", ...exemptWhenUnreached };
-  }
   const fullRun = new Set([...inputs, ...deleted]);
   const reachability = await source.reach(requests, fullRun.size > 0);
   const reachQueried = reachability !== undefined;
@@ -1009,7 +1003,7 @@ async function selectQuality(ctx, source) {
   const details = {
     assuranceReach: exemptWhenUnreached.assuranceReach,
     verified: exemptWhenUnreached.verified,
-    ignoredButUsed: requests.filter(({ path, targets }) => matchesAny(path, config.ignoredChanges) && (targets.length > 0 || runnerTargets(path).length > 0 || !declared.has(path) && !isBuiltInFullRunInput(path, affected, config))).map(({ path }) => path)
+    ignoredButUsed: requests.filter(({ path, targets }) => matchesAny(path, config.ignoredChanges) && (targets.length > 0 || runnerTargets(path).length > 0)).map(({ path }) => path)
   };
   if (fullRun.size + reasons.unreached.length + reasons.untracked.length > 0 || record !== undefined) {
     return { kind: "all", reasons, files: quality, ...details };
@@ -1029,9 +1023,6 @@ var fullRunGlobs = [
 ];
 function isFullRunInput(path, { changedAncestorLockfiles }, config) {
   return changedAncestorLockfiles.includes(path) || matchesAny(path, [...fullRunGlobs, ...config.globalChanges]);
-}
-function isBuiltInFullRunInput(path, changes, config) {
-  return isFullRunInput(path, changes, config) && !matchesAny(path, config.globalChanges);
 }
 function shownPath(path) {
   return /[,;"\p{Cc}]|^\s|\s$/u.test(path) ? JSON.stringify(path) : path;

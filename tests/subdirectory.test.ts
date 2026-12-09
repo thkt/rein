@@ -139,7 +139,7 @@ test('packageのディレクトリの中の変更で関連qualityを選び、外
   });
 });
 
-test('Bunは、packageの外の変更が同じブランチにあっても、中の変更が壊し方の記録ファイルだけなら、依存記録がなくてもテストを実行しない', async () => {
+test('Bunは、packageの外の変更が同じブランチにあり、中の変更が壊し方の記録ファイルだけでも、依存記録がなければ全qualityを実行する', async () => {
   await fixture(underScriptlessGitRoot(cliFiles), async (f) => {
     const workspace = configuredWorkspace(f, 'bun');
     await writeFile(join(f.repo, 'other/file.txt'), 'changed outside\n');
@@ -148,10 +148,8 @@ test('Bunは、packageの外の変更が同じブランチにあっても、中�
       JSON.stringify({ k1x2y3: { reason: '理由' } }),
     );
     const result = expectSuccess(run(workspace, ['run', 'check:affected']));
-    expect(result.output).toContain(
-      '変更なし: 壊し方の記録ファイルの変更だけのため、テストを実行していません',
-    );
-    expectOutputNotToContain(result, 'quality全件の理由:', 'QUALITY_A', 'QUALITY_B');
+    expect(result.stdout.split('\n')).toContain('quality全件の理由: 依存記録がありません');
+    expectOutputToContain(result, 'QUALITY_A', 'QUALITY_B');
   });
 });
 

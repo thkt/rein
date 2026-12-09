@@ -30,12 +30,6 @@ theorem combined_reach_iff (prior : Option (List Path)) (explicit : List Path) (
   rw [reaches_iff]
   simp [or_comm]
 
--- For both runners, an ignored path with declared=true has no explicit targets.
--- Combining direct and runner edges before computing the warning is unobservable.
-theorem warning_iff (ignored declared direct runner : Prop) (h : declared → ¬direct) :
-    (ignored ∧ (¬declared ∨ runner)) ↔ (ignored ∧ (¬declared ∨ direct ∨ runner)) := by
-  grind
-
 end BunSelection
 
 namespace BunBatch
