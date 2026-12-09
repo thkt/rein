@@ -255,6 +255,141 @@ test.each([
   240000,
 );
 
+const hookPreload = `import { afterEach, beforeEach } from 'bun:test';
+import { adult } from '../src/adult.ts';
+beforeEach(() => {
+  Reflect.set(globalThis, 'adultPrepared', adult(20));
+});
+afterEach(() => {
+  Reflect.set(globalThis, 'adultPrepared', false);
+});
+`;
+
+function hookPreloadFiles(
+  bunWorkers: number,
+  preloads: Record<string, string>,
+  expectedOrder: string[] | undefined,
+) {
+  const orderCheck =
+    expectedOrder === undefined
+      ? ''
+      : `  expect(Reflect.get(globalThis, 'preloadOrder')).toEqual(${JSON.stringify(expectedOrder)});\n`;
+  return {
+    ...mutatorFiles,
+    'src/adult.ts': 'export const adult = (age: number) => age >= 18;\n',
+    ...preloads,
+    '.rein.json': preloadConfig(
+      bunWorkers,
+      Object.keys(preloads).map((path) => `--preload=./${path}`),
+    ),
+    ...Object.fromEntries(
+      ['a', 'b', 'c'].map((name) => [
+        `test/${name}.test.ts`,
+        `${header}import { adult } from '../src/adult.ts';
+test('${name}', async () => {
+  expect(Reflect.get(globalThis, 'adultPrepared')).toBe(true);
+${orderCheck}  expect(adult(19)).toBe(true);
+  expect(adult(17)).toBe(false);
+${
+  name === 'a'
+    ? `  const child = Bun.spawn([process.execPath, '-e', 'console.log(1)'], { stdout: 'pipe', stderr: 'pipe' });
+  const [code, stdout, stderr] = await Promise.all([child.exited, new Response(child.stdout).text(), new Response(child.stderr).text()]);
+  expect({ code, stdout, stderr }).toEqual({ code: 0, stdout: '1\\n', stderr: '' });
+`
+    : ''
+}});
+`,
+      ]),
+    ),
+  };
+}
+
+test.each<{
+  name: string;
+  bunWorkers: number;
+  preloads: Record<string, string>;
+  order: string[] | undefined;
+}>([
+  {
+    name: 'bunWorkersが4',
+    bunWorkers: 4,
+    preloads: { 'scripts/setup.ts': hookPreload },
+    order: undefined,
+  },
+  {
+    name: 'bunWorkersが1',
+    bunWorkers: 1,
+    preloads: { 'scripts/setup.ts': hookPreload },
+    order: undefined,
+  },
+  {
+    name: '最上位のawaitの後でhookを登録するpreload',
+    bunWorkers: 4,
+    preloads: {
+      'scripts/setup.ts': `import { afterEach, beforeEach } from 'bun:test';
+await Bun.sleep(20);
+const { adult } = await import('../src/adult.ts');
+beforeEach(() => {
+  Reflect.set(globalThis, 'adultPrepared', adult(20));
+});
+afterEach(() => {
+  Reflect.set(globalThis, 'adultPrepared', false);
+});
+`,
+    },
+    order: undefined,
+  },
+  {
+    name: '2つ目が1つ目の残した値に追記する2つのpreload',
+    bunWorkers: 4,
+    preloads: {
+      'scripts/setup.ts': `${hookPreload}Reflect.set(globalThis, 'preloadOrder', ['setup']);\n`,
+      'scripts/append.ts': "Reflect.get(globalThis, 'preloadOrder').push('append');\n",
+    },
+    order: ['setup', 'append'],
+  },
+])(
+  'bunArgsのpreloadがbun:testのhookを呼ぶ導入先で、$name でも、一覧と--keyは壊し方を実行して判定し、テストが起こすテストでない子はそのpreloadを読まない',
+  async ({ bunWorkers, preloads, order }) => {
+    await installedFixtureWithModules(hookPreloadFiles(bunWorkers, preloads, order), async (f) => {
+      const listing = expectSuccess(mutation(f, ['src/adult.ts']));
+      expect(listed(listing.report, 'uncovered'), listing.stdout).toEqual([]);
+      const survived = listed(listing.report, 'survived');
+      expect(withoutKeys(survived)).toEqual([
+        {
+          path: 'src/adult.ts',
+          line: 1,
+          rule: 'EqualityOperator',
+          original: 'age >= 18',
+          replacement: 'age > 18',
+        },
+      ]);
+
+      const key = keyOf(survived, 'age >= 18', 'age > 18');
+      const single = mutation(f, ['src/adult.ts', '--key', key]);
+      assert(isRecord(single.report), single.output);
+      expect(single.report.verdict).toBe('survived');
+    });
+  },
+  240000,
+);
+
+test('bunArgsの--preload=が存在しないファイルを指すと、mutationは標準出力に何も書かずに非ゼロで終わる', async () => {
+  await installedFixtureWithModules(
+    hookPreloadFiles(4, { 'scripts/setup.ts': hookPreload }, undefined),
+    async (f) => {
+      await writeConfig(
+        f,
+        JSON.parse(
+          preloadConfig(4, ['--preload=./scripts/setup.ts', '--preload=./scripts/missing.ts']),
+        ),
+      );
+      const result = expectFailure(mutation(f, ['src/adult.ts']));
+      expect(result.stdout).toBe('');
+    },
+  );
+}, 240000);
+
 test('@mizchi/mutator-bunの計測のpreloadが無いと、prepareを起こさず、標準出力に何も書かず、見つからなかったものを標準エラーに書いて非ゼロで終わる', async () => {
   await installedFixture(
     {

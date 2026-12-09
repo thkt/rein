@@ -40,6 +40,8 @@ const vitestDefaultTimeoutMs = { test: 5000, hook: 10000 };
 const timeoutFactor = 3;
 const preloadOriginalVariable = 'REIN_MUTATION_BUN_OPTIONS';
 const instrumentationPreloadVariable = 'REIN_MUTATOR_BUN_PRELOAD';
+const userPreloadsVariable = 'REIN_MUTATION_USER_PRELOADS';
+const userPreloadPrefix = '--preload=';
 const mutatorTestVariables = new Set([
   'MUTATOR_ACTIVE',
   'MUTATOR_BUN_MANIFEST',
@@ -163,12 +165,16 @@ function bunTestEnvironment(root: string, config: FeedbackConfig) {
     `"--preload=${join(root, mutationPreloadPath)}"`,
     ...(user === undefined || user.trim() === '' ? [] : [user]),
     `--timeout=${timeout}`,
-    ...config.bunArgs,
+    ...config.bunArgs.filter((arg) => !arg.startsWith(userPreloadPrefix)),
   ];
+  const preloads = config.bunArgs
+    .filter((arg) => arg.startsWith(userPreloadPrefix))
+    .map((arg) => arg.slice(userPreloadPrefix.length));
   const env = {
     ...inheritedEnvironment(),
     BUN_OPTIONS: options.join(' '),
     [preloadOriginalVariable]: JSON.stringify(user ?? null),
+    [userPreloadsVariable]: JSON.stringify([root, ...preloads]),
   };
   assertInstallOnlyBunfig(root);
   return env;
