@@ -74,15 +74,27 @@ function runHook(
     tmp?: string;
   } = {},
 ) {
-  rmSync(markFile(f), { force: true });
-  const result = spawnSync('node', [hookScript], {
-    input: JSON.stringify({
+  return spawnHook(
+    f,
+    {
       hook_event_name: options.event ?? 'PreToolUse',
       tool_name: 'Bash',
       tool_input: { command },
       cwd: options.cwd ?? f.repo,
       ...(options.session === undefined ? {} : { session_id: options.session }),
-    }),
+    },
+    options,
+  );
+}
+
+function spawnHook(
+  f: Fixture,
+  input: Record<string, unknown>,
+  options: { exit?: number; path?: string; length?: number; tmp?: string },
+) {
+  rmSync(markFile(f), { force: true });
+  const result = spawnSync('node', [hookScript], {
+    input: JSON.stringify(input),
     encoding: 'utf8',
     maxBuffer: 256 * 1024 * 1024,
     env: {
@@ -946,5 +958,183 @@ test('cursorを置けなくても、前の層はgit commitで始まるコマン�
     const { reason, message } = denyWithNotice(result.stdout);
     expect(reason).toContain(checkOutput);
     expect(message).toContain(preparationFailure);
+  });
+});
+
+const conversation = 'conversation-a';
+const agyResult = 'Command exited with code 0.\nOutput:\n';
+
+function agyInput(
+  f: Fixture,
+  command: unknown,
+  options: { event?: string | null; conversation?: string | null; result?: unknown } = {},
+) {
+  const event = options.event === undefined ? 'PreToolUse' : options.event;
+  const id = options.conversation === undefined ? conversation : options.conversation;
+  return {
+    toolCall: { name: 'run_command', args: { CommandLine: command }, id: 'call-1' },
+    cwd: f.repo,
+    ...(event === null ? {} : { hookEventName: event }),
+    ...(id === null ? {} : { conversationId: id, rootConversationId: id }),
+    ...(options.result === undefined || options.result === null ? {} : { result: options.result }),
+  };
+}
+
+function runAgy(
+  f: Fixture,
+  command: unknown,
+  options: Parameters<typeof agyInput>[2] & { exit?: number; tmp?: string } = {},
+) {
+  return spawnHook(f, agyInput(f, command, options), options);
+}
+
+function agyAfter(
+  f: Fixture,
+  options: Parameters<typeof agyInput>[2] & { exit?: number; tmp?: string } = {},
+) {
+  return runAgy(f, unreadCommit, { event: 'PostToolUse', result: agyResult, ...options });
+}
+
+function agyDenyReason(stdout: string) {
+  const output = onlyLine(stdout);
+  expect(isRecord(output) && Object.keys(output).toSorted()).toEqual(['decision', 'reason']);
+  expect(isRecord(output) && output.decision).toBe('deny');
+  return isRecord(output) ? String(output.reason) : '';
+}
+
+function overwriteResultOf(stdout: string) {
+  const output = onlyLine(stdout);
+  expect(isRecord(output) && Object.keys(output)).toEqual(['overwriteResult']);
+  return isRecord(output) ? String(output.overwriteResult) : '';
+}
+
+test('agyの前の層は、git commitで始まるコマンドのcheck:feedbackが失敗すると、decisionとreasonだけを持つdenyを1行出す', async () => {
+  await fixture(feedbackPackage(''), async (f) => {
+    await change(f);
+    const result = runAgy(f, 'git commit -m x', { exit: 1 });
+    expect(result.code).toBe(0);
+    expect(result.ran).toEqual([f.repo]);
+    const reason = agyDenyReason(result.stdout);
+    expect(reason).toContain('.: check:feedbackが失敗しました');
+    expect(reason).toContain(checkOutput);
+  });
+});
+
+test('agyの前の層は、check:feedbackが成功すると標準出力に1 byteも書かない', async () => {
+  await fixture(feedbackPackage(''), async (f) => {
+    await change(f);
+    expect(runAgy(f, 'git commit -m x')).toEqual({
+      code: 0,
+      stdout: '',
+      stderr: '',
+      ran: [f.repo],
+    });
+  });
+});
+
+test('agyの前の層は、commitでないコマンドとCommandLineが文字列でない入力では、check:feedbackを実行せず標準出力に1 byteも書かない', async () => {
+  await fixture(feedbackPackage(''), async (f) => {
+    await change(f);
+    for (const command of ['git status', ['git', 'commit', '-m', 'x'], undefined]) {
+      expect(runAgy(f, command, { exit: 1 }), String(command)).toEqual(noChecks);
+    }
+  });
+});
+
+test('agyの前の層は、check:feedbackを実行しない理由の通知とcore.logAllRefUpdatesの通知を、標準出力に書かない', async () => {
+  await fixture(
+    { ...feedbackPackage(''), 'package.json': JSON.stringify(undecidedManager) },
+    async (f) => {
+      git(f.repo, 'config', 'core.logAllRefUpdates', 'false');
+      await change(f);
+      expect(runAgy(f, 'git commit -m x', { exit: 1 })).toEqual(noChecks);
+    },
+  );
+});
+
+test('agyの前の層は、toolCallとtool_inputの両方を持つ入力をagyの形として読み、CommandLineのgit commitを検査する', async () => {
+  await fixture(feedbackPackage(''), async (f) => {
+    await change(f);
+    const input = {
+      ...agyInput(f, 'git commit -m x'),
+      tool_input: { command: 'git status' },
+      hook_event_name: 'PostToolUse',
+      session_id: 'session-a',
+    };
+    const result = spawnHook(f, input, { exit: 1 });
+    expect(result.ran).toEqual([f.repo]);
+    expect(agyDenyReason(result.stdout)).toContain(checkOutput);
+  });
+});
+
+test('agyの入力にhookEventNameが無いとき、前の層として動き、失敗したgit commitを拒む', async () => {
+  await fixture(feedbackPackage(''), async (f) => {
+    await change(f);
+    const result = runAgy(f, 'git commit -m x', { exit: 1, event: null });
+    expect(result.ran).toEqual([f.repo]);
+    expect(agyDenyReason(result.stdout)).toContain(checkOutput);
+  });
+});
+
+test('agyの後ろの層は、読めない書き方のcommitの後にcheck:feedbackが失敗すると、元の結果、空行、SHAと失敗の文をoverwriteResultに書く', async () => {
+  await fixture(feedbackPackage(''), async (f) => {
+    expect(runAgy(f, unreadCommit)).toEqual(noChecks);
+    const sha = commitChange(f);
+    const result = agyAfter(f, { exit: 1 });
+    expect(result.code).toBe(0);
+    expect(result.ran).toEqual([f.repo]);
+    const text = overwriteResultOf(result.stdout);
+    expect(text.startsWith(`${agyResult}\n\n${failureHeadline(f, [sha])}\n`)).toBe(true);
+    expect(text).toContain(checkOutput);
+    expect(git(f.repo, 'rev-parse', 'HEAD')).toBe(sha);
+  });
+});
+
+test('agyの後ろの層は、入力にresultが無いとき、失敗の文だけをoverwriteResultに書く', async () => {
+  await fixture(feedbackPackage(''), async (f) => {
+    runAgy(f, unreadCommit);
+    const sha = commitChange(f);
+    const result = agyAfter(f, { exit: 1, result: null });
+    expect(overwriteResultOf(result.stdout).startsWith(failureHeadline(f, [sha]))).toBe(true);
+  });
+});
+
+test('agyの後ろの層は、新しいcommitが無いと{}を書く', async () => {
+  await fixture(feedbackPackage(''), async (f) => {
+    runAgy(f, unreadCommit);
+    expect(agyAfter(f, { exit: 1 })).toEqual({ ...noChecks, stdout: '{}\n' });
+  });
+});
+
+test('agyの後ろの層は、失敗が無く通知があるとき、resultがあれば元の結果、空行、通知をoverwriteResultに書き、resultが無ければ{}を書く', async () => {
+  await fixture(feedbackPackage(''), async (f) => {
+    const tmp = unusableTmp(f);
+    commitChange(f);
+    const kept = overwriteResultOf(agyAfter(f, { tmp }).stdout);
+    expect(kept.startsWith(`${agyResult}\n\n${preparationFailure}`)).toBe(true);
+    expect(agyAfter(f, { tmp, result: null })).toEqual({ ...noChecks, stdout: '{}\n' });
+  });
+});
+
+test('agyで同じconversationIdの前の層がcheck:feedbackを通した内容のままのcommitでは、後ろの層はcheck:feedbackを実行せず{}を書く', async () => {
+  await fixture(feedbackPackage(''), async (f) => {
+    await change(f);
+    expect(runAgy(f, 'git commit -m x').ran).toEqual([f.repo]);
+    git(f.repo, 'add', '-A');
+    git(f.repo, 'commit', '-m', 'x');
+    expect(agyAfter(f, { exit: 1 })).toEqual({ ...noChecks, stdout: '{}\n' });
+  });
+});
+
+test('agyの入力にconversationIdが無いとき、前の層はgit commitで始まるコマンドを検査し、後ろの層は{}を書いてcursorを作らない', async () => {
+  await fixture(feedbackPackage(''), async (f) => {
+    await change(f);
+    const before = runAgy(f, 'git commit -m x', { exit: 1, conversation: null });
+    expect(agyDenyReason(before.stdout)).toContain(checkOutput);
+    git(f.repo, 'add', '-A');
+    git(f.repo, 'commit', '-m', 'x');
+    const after = agyAfter(f, { exit: 1, conversation: null });
+    expect(after).toEqual({ ...noChecks, stdout: '{}\n' });
+    expect(readdirSync(f.runnerTmpdirOutsideRepo)).toEqual([]);
   });
 });

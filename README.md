@@ -1,6 +1,6 @@
 # rein
 
-JavaScript／TypeScript の repo へ、静的検査と関連 quality テストの反復コマンド（`check:feedback`、`check:affected`、`check:classification`）を導入する CLI と、Claude Code と Codex のプラグインです。
+JavaScript／TypeScript の repo へ、静的検査と関連 quality テストの反復コマンド（`check:feedback`、`check:affected`、`check:classification`）を導入する CLI と、Claude Code、Codex、agy（Antigravity CLI）のプラグインです。
 
 導入には Bun 1.4.5 以上が必要です。対象は、パッケージマネージャーに npm、pnpm、Bun のいずれかを使い、テストランナーに Vitest または Bun テストを使う repo です。
 
@@ -34,6 +34,20 @@ codex plugin add setup-rein@rein
 
 `improve-tests`スキルも、対象 repo の Codex で`$improve-tests`として呼べます。
 
+## agy へ導入する
+
+agy は、Claude Code 向けのプラグインのディレクトリを変換して取り込みます。rein の repo を clone し、clone した場所の`plugins/setup-rein`を渡します。確かめた agy の版は 1.5.26 です。
+
+```bash
+git clone https://github.com/thkt/rein.git
+```
+
+```bash
+agy plugin install <clone した場所>/plugins/setup-rein
+```
+
+取り込むと、`run_command`の前と後に動く hook が入ります。
+
 ## 更新する
 
 バージョンごとの変更と、更新のときに確認する点は[変更履歴](CHANGELOG.md)にあります。
@@ -56,6 +70,16 @@ codex plugin marketplace upgrade rein
 
 ```bash
 codex plugin add setup-rein@rein
+```
+
+agy では、clone を新しくしてから、導入のときと同じコマンドを実行します。取り込み済みのプラグインは置き換わります。
+
+```bash
+git -C <clone した場所> pull
+```
+
+```bash
+agy plugin install <clone した場所>/plugins/setup-rein
 ```
 
 更新で hook の定義か同梱のスクリプトが変わると、Codex はその hook の承認を求めます。起動時に`/hooks`を開くよう警告が出たら、導入のときと同じ操作で承認し直します。承認し直すまで、hook は動きません。
@@ -125,6 +149,15 @@ REIN_FULL=1 bun run check:affected
 質問に答えるだけの応答や、commit を含まないコマンドでは、`check:feedback`は実行されません。
 
 `Bash`の前の hook で`check:feedback`が 600 秒で終わらないときも、commit は止まります。`Bash`の前の hook が異常終了したときも、`Bash`の実行は止まります。`Bash`の後の hook では、時間切れでも異常終了でも、`Bash`は止まらず、そのことがエージェントへ伝わるだけです。どれも、hook の`"onFailure": "block"`の指定によるものです。Claude Code では 2.1.295 以降が必要です。Codex でも`Bash`の前の hook が時間切れになるか異常終了すると、`Bash`は止まります。これは codex-cli 0.173.0 で実行して確かめた結果です。Codex の文書は`onFailure`を説明していません。`check:feedback`に 600 秒を超えて時間がかかる repo では、`check:feedback`を速くするか、`.rein.json`に`"commitHook": false`を書きます。
+
+agy では、同じスクリプトが`run_command`の前の`PreToolUse`と後の`PostToolUse`で動きます。session は入力の`conversationId`で見分けます。agy 1.5.26 で確かめた、Claude Code と Codex との違いは次のとおりです。
+
+- `PostToolUseFailure`の hook はありません。agy は失敗したコマンドの後にも`PostToolUse`を起動するので、後ろの層は`PostToolUse`だけで動きます
+- `run_command`の前の hook の通知は、エージェントへ伝わりません。`check:feedback`を実行しない理由と、`core.logAllRefUpdates`の通知が当たります
+- `run_command`の後の hook の失敗と通知は、コマンドの結果の文の末尾に、空行を挟んで足されます
+- hook が時間切れになるか異常終了すると、agy はコマンドを通します。agy には`onFailure`の指定がありません。そのため、`check:feedback`が 600 秒で終わらない commit は、前の層でも後ろの層でも止まらず、報告もされません
+- `run_command`の後の hook より後に、コマンドの結果を置き換える別の hook が走ると、rein の失敗の文は消えます
+- `run_command`のほかの道具が作った commit は検査しません
 
 以前の版の`apply`は、Git のルートの`AGENTS.md`へ`check:feedback`を実行する指示を書きました。今の`apply`と`apply --update`は、その指示の行を見つけると、パスと行番号を表示します。`AGENTS.md`は変えません。要らなければ、その行を消します。
 
