@@ -115,7 +115,7 @@ export async function selectQuality(ctx: QualityRunInput, source: Source) {
         ? exemptWhenUnreached.mutantsRecord
         : exemptWhenUnreached.ignored;
     }
-    if (!mapped && reachingOnlyAssurance?.has(path)) {
+    if (!mapped && reachingOnlyAssurance?.has(path) === true) {
       return exemptWhenUnreached.assuranceReach;
     }
     if (verified.has(path)) {

@@ -17,6 +17,8 @@
         "curly": "error",
         "eqeqeq": "error",
         "no-else-return": "error",
+        "no-negated-condition": "error",
+        "no-nested-ternary": "error",
         "no-param-reassign": "error",
         "no-restricted-properties": [
           "error",
@@ -81,6 +83,7 @@
         "typescript/only-throw-error": "error",
         "typescript/prefer-nullish-coalescing": "error",
         "typescript/prefer-readonly": "error",
+        "typescript/strict-boolean-expressions": "error",
         "typescript/switch-exhaustiveness-check": "error",
         "typescript/use-unknown-in-catch-callback-variable": "error"
       }

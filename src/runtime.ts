@@ -100,7 +100,7 @@ function baseOverride(args: string[]) {
     return undefined;
   }
   const base = lastGiven.value;
-  assert(base, `--baseには参照を指定してください: ${args.join(' ')}`);
+  assert(base !== undefined && base !== '', `--baseには参照を指定してください: ${args.join(' ')}`);
   return base;
 }
 
@@ -307,7 +307,11 @@ function mutationRequest(args: string[]): MutationRequest | 'check-changes' {
     usage,
   );
   const [flag, key, ...extra] = rest;
-  assert(flag === undefined || (flag === '--key' && key && extra.length === 0), usage);
+  assert(
+    flag === undefined ||
+      (flag === '--key' && key !== undefined && key !== '' && extra.length === 0),
+    usage,
+  );
   return { module, key, withAssurance };
 }
 

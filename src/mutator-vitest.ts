@@ -12,7 +12,7 @@ export function vitestRunnerArgs(root: string, config: FeedbackConfig) {
   let given: string | undefined;
   for (const { name, value } of optionValues(config.testArgs, '--config', '-c')) {
     assert(
-      value && !value.startsWith('-'),
+      value !== undefined && value !== '' && !value.startsWith('-'),
       `testArgs の ${name} に、Vitest の設定ファイルのパスがありません`,
     );
     given = value;

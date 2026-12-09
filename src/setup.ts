@@ -34,7 +34,7 @@ function install(root: string, inspected: ManagedInspection, packages: string[])
     const match = /^(oxlint|oxfmt|fallow)@(\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?)$/.exec(spec);
     assert(match, `自動導入はoxlint・oxfmt・fallowの固定バージョンだけに対応します: ${spec}`);
     const [, name = '', version] = match;
-    assert(version);
+    assert(version !== undefined && version !== '');
     assert(
       !requested.has(name) || requested.get(name) === version,
       `複数のバージョンが指定されています: ${name}`,
@@ -131,7 +131,10 @@ function reconcileCommands(
   }
   function connect(name: string, operation: string, legacy?: string) {
     const command = `${prefix} ${runtimePath} ${operation}`;
-    propose(name, [scripts[name], legacy].find((value) => value?.includes(command)) ?? command);
+    propose(
+      name,
+      [scripts[name], legacy].find((value) => value?.includes(command) === true) ?? command,
+    );
   }
   connect('check:affected', 'affected', scripts[affectedScriptNameUntil021]);
   connect('check:classification', 'classification');
@@ -172,7 +175,11 @@ function planGeneratedFiles(
     ({ path, previous, body }) => {
       const placed = generatedVersion(previous ?? '');
       const bundled = generatedVersion(body);
-      return placed && bundled && !versionAtLeast(bundled, placed)
+      return placed !== undefined &&
+        placed !== '' &&
+        bundled !== undefined &&
+        bundled !== '' &&
+        !versionAtLeast(bundled, placed)
         ? `${path}（${placed}）`
         : undefined;
     },
@@ -348,14 +355,14 @@ function parseOptions(args: string[]) {
   const values = new Map<string, string[]>();
   for (let i = 0; i < args.length; i += 1) {
     const key = args[i];
-    assert(key, '空の引数は指定できません');
+    assert(key !== undefined && key !== '', '空の引数は指定できません');
     assert(repeatable.has(key) || !values.has(key), `${key}が重複しています`);
     const supplied = values.get(key) ?? [];
     values.set(key, supplied);
     if (key === '--update') {
       supplied.push('true');
     } else {
-      const nextIsAnotherOption = args[i + 1]?.startsWith('-');
+      const nextIsAnotherOption = args[i + 1]?.startsWith('-') === true;
       supplied.push(nextIsAnotherOption ? '' : (args[++i] ?? ''));
     }
   }
@@ -412,7 +419,10 @@ async function setup(argv: string[]) {
   };
   const operation = name === 'apply' && values.delete('--update') ? 'apply --update' : name;
   const definition = Object.hasOwn(operations, operation) && operations[operation];
-  assert(definition, '操作はinspect・install・apply・compare-tests・test-targetsです');
+  assert(
+    definition !== false && definition !== undefined,
+    '操作はinspect・install・apply・compare-tests・test-targetsです',
+  );
   for (const [key, supplied] of values) {
     assert(
       key === '--repo' || definition.options.includes(key),

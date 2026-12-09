@@ -69,7 +69,7 @@ export const pipeCloseWaitMs = 1000;
 
 export function commandRunner(runtime: string, retryCommand: string) {
   return async (argv: string[], options: Partial<CommandOptions> = {}) => {
-    assert(argv[0], '実行コマンドがありません');
+    assert(argv[0] !== undefined && argv[0] !== '', '実行コマンドがありません');
     const {
       cwd = process.cwd(),
       env = process.env,
@@ -137,7 +137,7 @@ export async function runMonitor() {
   const environment: NodeJS.ProcessEnv = stringRecord(env);
   process.stderr.on('error', keepMonitoringAfterParentPipeCloses);
   const [command, ...args] = argv;
-  assert(command, '実行コマンドがありません');
+  assert(command !== undefined && command !== '', '実行コマンドがありません');
   await superviseCommand(
     command,
     args,
@@ -377,11 +377,11 @@ async function superviseCommand(
         }
         stderr += chunk.slice(0, Math.max(0, keptStderrChars - stderr.length));
       });
-      if (relayed !== null) {
-        relay(relayed);
-      } else {
+      if (relayed === null) {
         child.stdout?.setEncoding('utf8');
         child.stdout?.on('data', collect);
+      } else {
+        relay(relayed);
       }
       if (!monitorsParent) {
         child.on('message', (message: unknown) => {

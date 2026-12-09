@@ -59,7 +59,7 @@ function listedFiles(stdout: string) {
 
 function projectFile(base: string, path: string) {
   const target = resolve(base, path);
-  return statSync(target, { throwIfNoEntry: false })?.isDirectory()
+  return statSync(target, { throwIfNoEntry: false })?.isDirectory() === true
     ? join(target, 'tsconfig.json')
     : target;
 }

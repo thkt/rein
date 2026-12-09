@@ -109,13 +109,13 @@ function copyEntry(from: string, to: string) {
 
 function readHead(root: string, env: NodeJS.ProcessEnv): Head {
   const top = tryRead(() => git(root, env, ['rev-parse', '--show-toplevel']).trim());
-  if (!top) {
+  if (top === undefined || top === '') {
     throw new Unobserved('導入先のGitのrepoを読めないため、写しを作れません');
   }
   const commit = tryRead(() =>
     git(root, env, ['rev-parse', '--verify', '--quiet', 'HEAD^{commit}']),
   );
-  if (!commit?.trim()) {
+  if (commit === undefined || commit.trim() === '') {
     throw new Unobserved('導入先のHEADにcommitがないため、写しを作れません');
   }
   const branch = tryRead(() => git(root, env, ['symbolic-ref', '--quiet', 'HEAD']))?.trim();

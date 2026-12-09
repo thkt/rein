@@ -49,7 +49,7 @@ export function detectPackageManager(
   const names = files.map((file) => file.manager);
   if (typeof declared === 'string') {
     const name = declared.split('@')[0];
-    if (!name) {
+    if (name === undefined || name === '') {
       return rejectedManager(
         `${source}のpackageManagerの値「${declared}」からpackage managerを読み取れません`,
       );

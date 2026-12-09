@@ -379,7 +379,7 @@ async function failApplyAtCollectionThenRetryAsGuidedOnceCollectable(f: Fixture,
   ).toEqual([`rein未完了: 検査失敗または取消: ${collectExitCodeUntilReady}`]);
   expect(await snapshot(f.repo)).toEqual(before);
   const retry = /再実行: ([^\r\n]+)/.exec(failed.output)?.[1];
-  assert(retry, failed.output);
+  assert(retry !== undefined && retry !== '', failed.output);
 
   await writeFile(join(f.repo, 'collection-ready'), 'ready\n');
   const recovered = spawnSync('/bin/sh', ['-c', retry], {

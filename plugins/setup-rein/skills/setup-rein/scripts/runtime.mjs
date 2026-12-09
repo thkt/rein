@@ -146,9 +146,9 @@ function defaultBase(root) {
     "--short",
     "refs/remotes/origin/HEAD"
   ]);
-  if (remoteHead) {
+  if (remoteHead !== undefined && remoteHead !== "") {
     const commit = verified(`refs/remotes/${remoteHead}`);
-    return commit ? { base: remoteHead, commit } : { base: null, reason: `origin/HEADの指す先の${remoteHead}がありません` };
+    return commit !== undefined && commit !== "" ? { base: remoteHead, commit } : { base: null, reason: `origin/HEADの指す先の${remoteHead}がありません` };
   }
   for (const [prefix, label] of [
     ["refs/remotes/origin/", "origin/"],
@@ -156,7 +156,7 @@ function defaultBase(root) {
   ]) {
     const found = ["main", "master"].flatMap((name) => {
       const commit = verified(`${prefix}${name}`);
-      return commit ? [{ base: `${label}${name}`, commit }] : [];
+      return commit !== undefined && commit !== "" ? [{ base: `${label}${name}`, commit }] : [];
     });
     if (found.length === 1 && found[0]) {
       return found[0];
@@ -453,7 +453,7 @@ var fullVariable = "REIN_FULL";
 function runtimeFull() {
   const value = process.env[fullVariable]?.trim();
   delete process.env[fullVariable];
-  if (!value) {
+  if (value === undefined || value === "") {
     return false;
   }
   assert4(value === "1", `${fullVariable}に指定できる値は1だけです: ${value}`);
@@ -691,7 +691,7 @@ function ignoredPaths(top) {
   return (fromTop) => {
     ignored ??= new Set(gitText(top, ["ls-files", "--others", "--ignored", "--exclude-standard", "--directory", "-z"]).split("\x00").filter((path) => path !== "").map((path) => path.replace(/\/$/, "")));
     const segments = fromTop.split("/");
-    return segments.some((_, index) => ignored?.has(segments.slice(0, index + 1).join("/")));
+    return segments.some((_, index) => ignored?.has(segments.slice(0, index + 1).join("/")) === true);
   };
 }
 function listedPaths(workspace, absolute, kind) {
@@ -840,11 +840,21 @@ function openRecords(root, current, testFiles) {
       stale++;
     }
   }
+  let fullRunReason;
+  if (loaded.kind === "rejected") {
+    fullRunReason = loaded.reason;
+  } else if (previous.size > 0) {
+    fullRunReason = undefined;
+  } else if (stale > 0) {
+    fullRunReason = staleRecords;
+  } else {
+    fullRunReason = noRecords;
+  }
   return {
     previous,
     failing,
     stale,
-    fullRunReason: loaded.kind === "rejected" ? loaded.reason : previous.size > 0 ? undefined : stale > 0 ? staleRecords : noRecords,
+    fullRunReason,
     top: workspace.top,
     inputsOf: ({ modules, reads, lists, trees }) => new Set([
       ...[...modules].map((module) => inputKey(root, module)),
@@ -984,7 +994,7 @@ async function selectQuality(ctx, source) {
     if (declared.has(path)) {
       return path === mutantsRecordFile ? exemptWhenUnreached.mutantsRecord : exemptWhenUnreached.ignored;
     }
-    if (!mapped && reachingOnlyAssurance?.has(path)) {
+    if (!mapped && reachingOnlyAssurance?.has(path) === true) {
       return exemptWhenUnreached.assuranceReach;
     }
     if (verified.has(path)) {
@@ -1083,7 +1093,7 @@ function readBunSuites(text, root) {
   const suites = new Map;
   for (const suite of elements(report, "testsuite")) {
     const file = suite.attributes.file;
-    assert7(file && file.trim(), "JUnitのテストファイルがありません");
+    assert7(file !== undefined && file.trim() !== "", "JUnitのテストファイルがありません");
     const owner = repoPath(root, file);
     assert7(!suites.has(owner), `JUnitのファイルが重複しています: ${file}`);
     suites.set(owner, suite);
@@ -1099,7 +1109,7 @@ function suiteResult(root, owner, suite) {
   let skippedCases = 0;
   let failedCases = 0;
   for (const item of cases) {
-    assert7(item.attributes.file && repoPath(root, item.attributes.file) === owner, `JUnitのtestcaseのファイルが一致しません: ${file}`);
+    assert7(item.attributes.file !== undefined && item.attributes.file !== "" && repoPath(root, item.attributes.file) === owner, `JUnitのtestcaseのファイルが一致しません: ${file}`);
     if (elements(item, "failure").length > 0 || elements(item, "error").length > 0) {
       failedCases++;
     } else if (elements(item, "skipped").length > 0) {
@@ -1181,7 +1191,7 @@ function batchRecorder({ root, config }, previous) {
       const result = results.get(file);
       if (!result || result.failed) {
         const inputs = previous.get(file)?.union(modules);
-        if (inputs === undefined && !result?.failed) {
+        if (inputs === undefined && result?.failed !== true) {
           return "dropRecord";
         }
         return { inputs: inputs ?? modules, failed: true };
@@ -1490,7 +1500,7 @@ var sigkillAfterCancelMs = 1000;
 var pipeCloseWaitMs = 1000;
 function commandRunner(runtime, retryCommand) {
   return async (argv, options = {}) => {
-    assert10(argv[0], "実行コマンドがありません");
+    assert10(argv[0] !== undefined && argv[0] !== "", "実行コマンドがありません");
     const {
       cwd = process.cwd(),
       env = process.env,
@@ -1548,7 +1558,7 @@ async function runMonitor() {
   const environment = stringRecord(env);
   process.stderr.on("error", keepMonitoringAfterParentPipeCloses);
   const [command, ...args] = argv;
-  assert10(command, "実行コマンドがありません");
+  assert10(command !== undefined && command !== "", "実行コマンドがありません");
   await superviseCommand(command, args, {
     stdio: ["inherit", relayStdout ? "pipe" : "inherit", "pipe"],
     cwd: process.cwd(),
@@ -1740,11 +1750,11 @@ async function superviseCommand(executable, args, options, command) {
         }
         stderr += chunk.slice(0, Math.max(0, keptStderrChars - stderr.length));
       });
-      if (relayed !== null) {
-        relay(relayed);
-      } else {
+      if (relayed === null) {
         child.stdout?.setEncoding("utf8");
         child.stdout?.on("data", collect);
+      } else {
+        relay(relayed);
       }
       if (!monitorsParent) {
         child.on("message", (message) => {
@@ -1929,11 +1939,11 @@ function copyEntry(from, to) {
 }
 function readHead(root, env) {
   const top = tryRead(() => git2(root, env, ["rev-parse", "--show-toplevel"]).trim());
-  if (!top) {
+  if (top === undefined || top === "") {
     throw new Unobserved("導入先のGitのrepoを読めないため、写しを作れません");
   }
   const commit = tryRead(() => git2(root, env, ["rev-parse", "--verify", "--quiet", "HEAD^{commit}"]));
-  if (!commit?.trim()) {
+  if (commit === undefined || commit.trim() === "") {
     throw new Unobserved("導入先のHEADにcommitがないため、写しを作れません");
   }
   const branch = tryRead(() => git2(root, env, ["symbolic-ref", "--quiet", "HEAD"]))?.trim();
@@ -2176,7 +2186,7 @@ var configExtensions = ["ts", "mts", "cts", "js", "mjs", "cjs"];
 function vitestRunnerArgs(root, config) {
   let given;
   for (const { name, value } of optionValues(config.testArgs, "--config", "-c")) {
-    assert12(value && !value.startsWith("-"), `testArgs の ${name} に、Vitest の設定ファイルのパスがありません`);
+    assert12(value !== undefined && value !== "" && !value.startsWith("-"), `testArgs の ${name} に、Vitest の設定ファイルのパスがありません`);
     given = value;
   }
   return (tests, directory) => {
@@ -2499,7 +2509,7 @@ function assertUnrecorded(root, key) {
       reason = entry.reason;
     }
   }
-  assert13(reason === undefined, `この鍵は${mutantsRecordFile}に記録されています${reason ? `（${reason}）` : ""}。記録にある鍵は、壊し方を実行せずに止めます。記録から外すと、結果を標準出力に書きます: ${key}`);
+  assert13(reason === undefined, `この鍵は${mutantsRecordFile}に記録されています${reason !== undefined && reason !== "" ? `（${reason}）` : ""}。記録にある鍵は、壊し方を実行せずに止めます。記録から外すと、結果を標準出力に書きます: ${key}`);
 }
 async function mutationReport(path, found, judged, checkTypes) {
   if (judged.length === 0) {
@@ -2512,7 +2522,7 @@ async function mutationReport(path, found, judged, checkTypes) {
   }
   const report = { survived: [], uncovered: [], timedOut: [], errors: [] };
   for (const { item, outcome } of judged) {
-    if (errors?.has(item.key)) {
+    if (errors?.has(item.key) === true) {
       continue;
     }
     if (typeof outcome !== "string") {
@@ -2575,7 +2585,7 @@ function baseOverride(args) {
     return;
   }
   const base = lastGiven.value;
-  assert14(base, `--baseには参照を指定してください: ${args.join(" ")}`);
+  assert14(base !== undefined && base !== "", `--baseには参照を指定してください: ${args.join(" ")}`);
   return base;
 }
 function jsonRequested(args) {
@@ -2733,7 +2743,7 @@ function mutationRequest(args) {
   const withAssurance = rest.length < options.length;
   assert14(module !== undefined && !module.startsWith("-") && options.length - rest.length <= 1, usage);
   const [flag, key, ...extra] = rest;
-  assert14(flag === undefined || flag === "--key" && key && extra.length === 0, usage);
+  assert14(flag === undefined || flag === "--key" && key !== undefined && key !== "" && extra.length === 0, usage);
   return { module, key, withAssurance };
 }
 function reportMutation(report) {

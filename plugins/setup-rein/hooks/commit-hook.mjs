@@ -121,7 +121,7 @@ function detectPackageManager(root, top, localDeclaration) {
   const names = files.map((file) => file.manager);
   if (typeof declared === "string") {
     const name = declared.split("@")[0];
-    if (!name) {
+    if (name === undefined || name === "") {
       return rejectedManager(`${source}のpackageManagerの値「${declared}」からpackage managerを読み取れません`);
     }
     names.unshift(name);
@@ -249,7 +249,7 @@ function reflogEntries(top) {
     "HEAD",
     "--"
   ]);
-  if (!listed) {
+  if (listed === undefined || listed === "") {
     return [];
   }
   return listed.split(`
@@ -329,9 +329,9 @@ function fingerprint(top) {
   for (const path of paths) {
     const full = join3(top, path);
     const stat = lstatSync(full, { throwIfNoEntry: false });
-    if (stat?.isSymbolicLink()) {
+    if (stat?.isSymbolicLink() === true) {
       hash.update(JSON.stringify([path, "link", readlinkSync(full)]));
-    } else if (stat?.isFile()) {
+    } else if (stat?.isFile() === true) {
       const content = createHash("sha256").update(readFileSync2(full)).digest("hex");
       hash.update(JSON.stringify([path, "file", content]));
     }
@@ -340,7 +340,7 @@ function fingerprint(top) {
 }
 function worktreeOf(cwd) {
   const found = gitOutput(cwd, ["rev-parse", "--show-toplevel"]);
-  return found ? realpathSync2(found) : undefined;
+  return found !== undefined && found !== "" ? realpathSync2(found) : undefined;
 }
 function checkBeforeCommit(top, directories, session, failures, notices) {
   const checking = directories.filter((directory) => shouldCheck(top, directory));
@@ -398,7 +398,7 @@ function changedPaths(top, commits) {
   const paths = new Set;
   for (const sha of new Set(commits.map((commit) => commit.sha))) {
     const parent = gitOutput(top, ["rev-parse", "--verify", "--quiet", `${sha}^1`]);
-    const listed = parent ? gitText(top, ["diff", "--name-only", "--no-renames", "--no-relative", "-z", parent, sha]) : gitText(top, ["diff-tree", "-r", "--root", "--no-commit-id", "--name-only", "-z", sha]);
+    const listed = parent !== undefined && parent !== "" ? gitText(top, ["diff", "--name-only", "--no-renames", "--no-relative", "-z", parent, sha]) : gitText(top, ["diff-tree", "-r", "--root", "--no-commit-id", "--name-only", "-z", sha]);
     for (const path of listed.split("\x00")) {
       if (path !== "") {
         paths.add(path);

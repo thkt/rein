@@ -266,6 +266,11 @@ async function register(recordDir: string, top: string) {
 
 const activeRecordDir = process.env[recordDirVariable];
 const activeRecordTop = process.env[recordTopVariable];
-if (activeRecordDir && activeRecordTop) {
+if (
+  activeRecordDir !== undefined &&
+  activeRecordDir !== '' &&
+  activeRecordTop !== undefined &&
+  activeRecordTop !== ''
+) {
   await register(activeRecordDir, activeRecordTop);
 }

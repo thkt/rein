@@ -48,7 +48,7 @@ export const fullVariable = 'REIN_FULL';
 export function runtimeFull(): boolean {
   const value = process.env[fullVariable]?.trim();
   delete process.env[fullVariable];
-  if (!value) {
+  if (value === undefined || value === '') {
     return false;
   }
   assert(value === '1', `${fullVariable}に指定できる値は1だけです: ${value}`);
