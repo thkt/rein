@@ -39,6 +39,7 @@ const bunDefaultTimeoutMs = 5000;
 const vitestDefaultTimeoutMs = { test: 5000, hook: 10000 };
 const timeoutFactor = 3;
 const preloadOriginalVariable = 'REIN_MUTATION_BUN_OPTIONS';
+const instrumentationPreloadVariable = 'REIN_MUTATOR_BUN_PRELOAD';
 const mutatorTestVariables = new Set([
   'MUTATOR_ACTIVE',
   'MUTATOR_BUN_MANIFEST',
@@ -95,6 +96,23 @@ function resolveMutator(root: string) {
   return join(dirname(realpathSync(manifest)), 'dist', 'index.js');
 }
 
+function resolveInstrumentationPreload(mutatorEntry: string) {
+  let bunEntry: string;
+  try {
+    bunEntry = realpathSync(createRequire(mutatorEntry).resolve('@mizchi/mutator-bun'));
+  } catch {
+    assert.fail(
+      `@mizchi/mutator-bunを読み込めません。壊し方を実行せずに止めます。@mizchi/mutatorの版を確かめてください: ${mutatorEntry}から解決できません`,
+    );
+  }
+  const preload = join(dirname(dirname(bunEntry)), 'src', 'preload.js');
+  assert(
+    isFile(preload),
+    `@mizchi/mutator-bunの計測のpreloadがありません。壊し方を実行せずに止めます。@mizchi/mutatorの版を確かめてください: ${preload}`,
+  );
+  return preload;
+}
+
 function mutatorFiles(root: string) {
   const directory = join(recordsDirectory(root), 'mutator');
   const config = join(directory, 'mutator.config.json');
@@ -142,6 +160,7 @@ function bunTestEnvironment(root: string, config: FeedbackConfig) {
     `bunArgsの「${offending}」は、mutationでは渡せません。壊し方を実行せずに止めます。bunArgsの各要素は-で始め、空白を含めず、値を取る引数は--env-file=.env.testのように=でつないでください。スクリプトなら、${wrappingGuide}`,
   );
   const options = [
+    `"--preload=${join(root, mutationPreloadPath)}"`,
     ...(user === undefined || user.trim() === '' ? [] : [user]),
     `--timeout=${timeout}`,
     ...config.bunArgs,
@@ -316,7 +335,10 @@ export async function mutation(
       `${mutationPreloadPath}がありません。setup-reinのapply --updateで置いてください`,
     );
   }
-  const environment = env ?? inheritedEnvironment();
+  const environment =
+    env === undefined
+      ? inheritedEnvironment()
+      : { ...env, [instrumentationPreloadVariable]: resolveInstrumentationPreload(entry) };
   const vitestArgs = bun ? undefined : vitestRunnerArgs(root, config);
   const classes = await classification(root, config, run);
   assert(classes.quality.length > 0, '候補0件: qualityがありません');

@@ -1,5 +1,7 @@
 // 生成元: thkt/rein scripts/build.ts。直接編集せず、正本を変更して再生成してください
 // バージョン: 0.6.4
+import { beforeEach } from 'bun:test';
+import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 
 const originalBunOptions = process.env.REIN_MUTATION_BUN_OPTIONS;
@@ -26,14 +28,33 @@ function stopChildrenOnExit(source: string) {
     );
 }
 
-if (originalBunOptions !== undefined && process.env.MUTATOR_BUN_MANIFEST !== undefined) {
+function insideTestRunner() {
+  try {
+    beforeEach(() => {});
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+if (
+  originalBunOptions !== undefined &&
+  process.env.MUTATOR_BUN_MANIFEST !== undefined &&
+  insideTestRunner()
+) {
   const value: unknown = JSON.parse(originalBunOptions);
   if (typeof value === 'string') {
     process.env.BUN_OPTIONS = value;
   } else {
     delete process.env.BUN_OPTIONS;
   }
-} else if (originalBunOptions !== undefined) {
+  const instrumentation = process.env.REIN_MUTATOR_BUN_PRELOAD;
+  assert(
+    instrumentation !== undefined,
+    'REIN_MUTATOR_BUN_PRELOADがありません。mutationの計測のpreloadを読み込めません',
+  );
+  require(instrumentation);
+} else if (originalBunOptions !== undefined && process.env.MUTATOR_BUN_MANIFEST === undefined) {
   Bun.plugin({
     name: 'rein-mutator-bun-cancel',
     setup(build) {
