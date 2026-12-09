@@ -42,7 +42,7 @@ type CopyRunner = {
   report: { label: string; file: string };
   baselineCommand: string[];
   command: (copy: Copy, files: string[]) => string[];
-  failedFiles: (text: string, root: string) => string[] | undefined;
+  failedFiles: (text: string, root: string) => string[];
 };
 
 const gitLocationVariables = new Set([
@@ -184,7 +184,7 @@ function bunRunner(config: FeedbackConfig, tests: string[]): CopyRunner {
     report: { label: 'JUnit', file: 'report.xml' },
     baselineCommand: testCommand(tests),
     command: (copy, files) => [...testCommand(files), copy.report],
-    failedFiles: (text, root) => tryRead(() => failedBunFiles(text, root)),
+    failedFiles: failedBunFiles,
   };
 }
 
@@ -227,10 +227,8 @@ export async function judgeInCopy(request: CopyRequest): Promise<CopyJudgment> {
     config.runner === 'bun'
       ? bunRunner(config, request.tests)
       : vitestRunner(config, request.tests);
-  const failedFiles = (copy: Copy) => {
-    const text = tryRead(() => readFileSync(copy.report, 'utf8'));
-    return text === undefined ? undefined : runner.failedFiles(text, copy.root);
-  };
+  const failedFiles = (copy: Copy) =>
+    tryRead(() => runner.failedFiles(readFileSync(copy.report, 'utf8'), copy.root));
   let cancelled: NodeJS.Signals | undefined;
   const onSignal = (signal: NodeJS.Signals) => {
     cancelled ??= signal;
