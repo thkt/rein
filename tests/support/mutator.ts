@@ -1,8 +1,8 @@
 import { expect } from 'bun:test';
 import assert from 'node:assert/strict';
-import { existsSync, readFileSync } from 'node:fs';
+import { existsSync, readFileSync, readdirSync } from 'node:fs';
 
-import { join } from 'node:path';
+import { join, relative } from 'node:path';
 import { config, files } from './rein-batch.ts';
 import type { Fixture } from './rein-batch.ts';
 import { isRecord } from './json.ts';
@@ -79,3 +79,38 @@ export const narrowingItem = {
   original: "typeof value !== 'string'",
   replacement: 'false',
 };
+
+export function leavingTest(testHeader: string, moduleImport: string, check: string) {
+  return `${testHeader}import { appendFileSync, mkdtempSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+${moduleImport}
+test('left', () => {
+  appendFileSync(process.env.LEFT_LOG ?? '/dev/null', \`\${mkdtempSync(join(tmpdir(), 'left-'))}\\n\`);
+  ${check};
+});
+`;
+}
+
+export function leftLog(f: Fixture) {
+  return join(f.signalsOutsideRepo, 'left.log');
+}
+
+export function leftLocations(f: Fixture) {
+  const log = leftLog(f);
+  const paths = existsSync(log) ? readFileSync(log, 'utf8').split('\n').filter(Boolean) : [];
+  return new Set(
+    paths.map((path) =>
+      relative(f.runnerTmpdirOutsideRepo, path)
+        .split('/')
+        .map((part) => part.replace(/^(left-|rein-tmp-|rein-mutation-).+$/, '$1'))
+        .join('/'),
+    ),
+  );
+}
+
+export function temporaryEntries(f: Fixture, prefixes: string[]) {
+  return readdirSync(f.runnerTmpdirOutsideRepo).filter((name) =>
+    prefixes.some((prefix) => name.startsWith(prefix)),
+  );
+}

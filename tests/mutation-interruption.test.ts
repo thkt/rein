@@ -5,7 +5,7 @@ import { mkdir, symlink } from 'node:fs/promises';
 import { join } from 'node:path';
 import { config, files, header, installedFixtureWithModules } from './support/rein-batch.ts';
 import type { Fixture } from './support/rein-batch.ts';
-import { mutatorFiles } from './support/mutator.ts';
+import { leftLocations, leftLog, mutatorFiles, temporaryEntries } from './support/mutator.ts';
 import { baseEnv } from './support/runner-affected.ts';
 import { vitestConfig, vitestHeader } from './support/vitest.ts';
 import { useGeneratedSkill } from './support/rein-skill.ts';
@@ -84,6 +84,34 @@ for (const signal of ['SIGHUP', 'SIGTERM', 'SIGINT'] as const) {
     });
   }, 120000);
 }
+
+const leavingBeat = `${header}import { appendFileSync, mkdtempSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+test('beat', async () => {
+  appendFileSync(process.env.LEFT_LOG ?? '/dev/null', \`\${mkdtempSync(join(tmpdir(), 'left-'))}\\n\`);
+  for (let count = 0; count < 200; count++) {
+    appendFileSync(process.env.BEAT_LOG ?? '/dev/null', 'x');
+    await Bun.sleep(100);
+  }
+}, 30000);
+`;
+
+test('mutatorの実行中にSIGTERMで取り消しても、導入先のテストが一時ディレクトリに作ったものとrein-tmp-のディレクトリを、渡したTMPDIRの直下に残さない', async () => {
+  await installedFixtureWithModules(
+    { ...interruptionFiles, 'test/beat.test.ts': leavingBeat },
+    async (f) => {
+      await cancelDuringMutants(
+        f,
+        [process.execPath, '--no-env-file', 'scripts/rein/runtime.mjs', 'mutation', 'src/rules.ts'],
+        'SIGTERM',
+        { LEFT_LOG: leftLog(f) },
+      );
+      expect(temporaryEntries(f, ['left-', 'rein-tmp-'])).toEqual([]);
+      expect(leftLocations(f)).toEqual(new Set(['rein-tmp-/left-']));
+    },
+  );
+}, 120000);
 
 const vitestInterruptionFiles = {
   ...files,

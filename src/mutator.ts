@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict';
 import type { MteReport } from '@mizchi/mutator';
-import { existsSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
+import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { classification, mutationTestFiles } from './classification.ts';
@@ -9,7 +10,7 @@ import type { Run } from './command.ts';
 import { isFile, mutantsRecordFile, repoPath } from './config.ts';
 import type { FeedbackConfig } from './config.ts';
 import { mutationPreloadPath, writePlaced } from './installed.ts';
-import { judgeInCopy, withoutGitLocation } from './mutation-copy.ts';
+import { judgeInCopy, withTemporaryDirectory, withoutGitLocation } from './mutation-copy.ts';
 import { vitestRunnerArgs } from './mutator-vitest.ts';
 import { recordsDirectory } from './records.ts';
 import {
@@ -312,37 +313,51 @@ export async function mutation(
   const vitestArgs = bun ? undefined : vitestRunnerArgs(root, config);
   const classes = await classification(root, config, run);
   assert(classes.quality.length > 0, '候補0件: qualityがありません');
-  if (config.prepare.length > 0) {
-    await run(config.prepare, { stdout: 'ignore' });
-  }
-  const files = mutatorFiles(root);
-  const runtime = config.runner === 'bun' && !process.versions.bun ? 'bun' : process.execPath;
   const tests = request.withAssurance
     ? [...classes.quality, ...classes.assurance]
     : classes.quality;
-  const args = vitestArgs
-    ? vitestArgs(tests, files.directory)
-    : bunRunnerArgs(root, config, tests, files.directory);
-  const argv = [
-    runtime,
-    ...(bun ? ['--preload', join(root, mutationPreloadPath)] : []),
-    join(dirname(entry), 'cli.js'),
-    ...args,
-    '--include',
-    escapeGlob(path),
-    '--config-file',
-    files.config,
-    '--no-arid',
-    '--reporter',
-    'json',
-    '--report-dir',
-    files.report,
-    ...(request.key === undefined ? [] : ['--only', request.key]),
-  ];
-  if (request.key !== undefined) {
-    assertUnrecorded(root, request.key);
+  const temporary = mkdtempSync(join(tmpdir(), 'rein-tmp-'));
+  let files: ReturnType<typeof mutatorFiles>;
+  try {
+    if (config.prepare.length > 0) {
+      await run(config.prepare, {
+        env: withTemporaryDirectory(process.env, temporary),
+        stdout: 'ignore',
+      });
+    }
+    files = mutatorFiles(root);
+    const runtime = config.runner === 'bun' && !process.versions.bun ? 'bun' : process.execPath;
+    const args = vitestArgs
+      ? vitestArgs(tests, files.directory)
+      : bunRunnerArgs(root, config, tests, files.directory);
+    const argv = [
+      runtime,
+      ...(bun ? ['--preload', join(root, mutationPreloadPath)] : []),
+      join(dirname(entry), 'cli.js'),
+      ...args,
+      '--include',
+      escapeGlob(path),
+      '--config-file',
+      files.config,
+      '--no-arid',
+      '--reporter',
+      'json',
+      '--report-dir',
+      files.report,
+      ...(request.key === undefined ? [] : ['--only', request.key]),
+    ];
+    if (request.key !== undefined) {
+      assertUnrecorded(root, request.key);
+    }
+    await run(argv, {
+      cwd: root,
+      env: withTemporaryDirectory(environment, temporary),
+      stdout: 'ignore',
+      allowFailure: true,
+    });
+  } finally {
+    rmSync(temporary, { recursive: true, force: true });
   }
-  await run(argv, { cwd: root, env: environment, stdout: 'ignore', allowFailure: true });
   const judged = readJudged(files.report, path);
   const found = judged.find(({ item }) => item.key === request.key);
   assert(

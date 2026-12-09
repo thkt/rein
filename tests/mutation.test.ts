@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { spawn, spawnSync } from 'node:child_process';
 import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs';
 import { mkdir, rm, symlink, unlink, writeFile } from 'node:fs/promises';
-import { join } from 'node:path';
+import { join, relative } from 'node:path';
 import {
   writeConfig,
   config,
@@ -21,12 +21,16 @@ import { isRecord } from './support/json.ts';
 import { baseEnv, commitFixture, git } from './support/runner-affected.ts';
 import {
   keyOf,
+  leavingTest,
+  leftLocations,
+  leftLog,
   listed,
   mutatorConfig,
   mutatorFiles,
   narrowingItem,
   parseReport,
   prepareCount,
+  temporaryEntries,
   withoutKeys,
 } from './support/mutator.ts';
 import { expectFailure, expectSuccess } from './support/command-exit.ts';
@@ -164,6 +168,64 @@ test('adult', () => expect(adult(30)).toBe(true));`,
     },
   );
 });
+
+const adultFiles = {
+  ...mutatorFiles,
+  'src/adult.ts': 'export const adult = (age: number) => age >= 18;\n',
+  'test/a.test.ts': leavingTest(
+    header,
+    "import { adult } from '../src/adult.ts';",
+    'expect(adult(30)).toBe(true)',
+  ),
+};
+
+test('一覧の実行で導入先のテストが一時ディレクトリに作ったものは、mutationが用意したrein-tmp-のディレクトリの中に作られ、終わると渡したTMPDIRの直下に残らない', async () => {
+  await installedFixtureWithModules(adultFiles, async (f) => {
+    expectSuccess(run(f, ['run', 'mutation', 'src/adult.ts'], { LEFT_LOG: leftLog(f) }, 120000));
+    expect(temporaryEntries(f, ['left-', 'rein-tmp-'])).toEqual([]);
+    expect(leftLocations(f)).toEqual(new Set(['rein-tmp-/left-']));
+  });
+}, 120000);
+
+test('prepareは、os.tmpdir()がrein-tmp-のディレクトリを指し、BUN_OPTIONSがreinを起動したときの値のままの環境で動く', async () => {
+  await installedFixtureWithModules(
+    {
+      ...adultFiles,
+      '.rein.json': JSON.stringify({
+        ...mutatorConfig,
+        prepare: [process.execPath, 'scripts/prepare.ts'],
+      }),
+      'scripts/prepare.ts':
+        "import { writeFileSync } from 'node:fs';\nimport { tmpdir } from 'node:os';\nwriteFileSync(process.env.PREPARE_ENV ?? '/dev/null', JSON.stringify([tmpdir(), process.env.BUN_OPTIONS ?? null]));\n",
+    },
+    async (f) => {
+      const written = join(f.signalsOutsideRepo, 'prepare-env.json');
+      expectSuccess(
+        run(
+          f,
+          ['run', 'mutation', 'src/adult.ts'],
+          { PREPARE_ENV: written, BUN_OPTIONS: '--smol' },
+          120000,
+        ),
+      );
+      const prepared: unknown = JSON.parse(readFileSync(written, 'utf8'));
+      expect(prepared).toEqual([expect.any(String), '--smol']);
+      assert(Array.isArray(prepared) && typeof prepared[0] === 'string');
+      expect(relative(f.runnerTmpdirOutsideRepo, prepared[0])).toMatch(/^rein-tmp-[^/]+$/);
+    },
+  );
+}, 120000);
+
+test('壊す前のテストが落ちて非ゼロで終わるときも、導入先のテストが一時ディレクトリに作ったものとrein-tmp-のディレクトリを、渡したTMPDIRの直下に残さない', async () => {
+  await installedFixtureWithModules({ ...adultFiles, 'test/z.test.ts': failing }, async (f) => {
+    const result = expectFailure(
+      run(f, ['run', 'mutation', 'src/adult.ts'], { LEFT_LOG: leftLog(f) }, 120000),
+    );
+    expect(result.stderr).toContain('never');
+    expect(temporaryEntries(f, ['left-', 'rein-tmp-'])).toEqual([]);
+    expect(leftLocations(f)).toEqual(new Set(['rein-tmp-/left-']));
+  });
+}, 120000);
 
 test('モジュールの壊し方をqualityだけで判定して標準出力のJSONに分け、ログ出力だけの文も判定し、型検査に通らない壊し方と記録した鍵を一覧から外し、追跡ファイルを変えない', async () => {
   await installedFixtureWithModules(mutationFiles, async (f) => {
@@ -992,6 +1054,27 @@ test('子プロセスが拾う壊し方の--keyは、環境を置き換えた子
       expect(untracked.report).toMatchObject({ key: missed, verdict: 'killed' });
       expect(readFileSync(join(f.repo, 'src/rules.ts'), 'utf8')).toBe(childRules);
       expect(copiesLeft(f)).toEqual([]);
+    },
+  );
+}, 600000);
+
+test('写しでの判定で導入先のテストが一時ディレクトリに作ったものは、写しのディレクトリのtmpの中に作られ、終わると渡したTMPDIRの直下に残らない', async () => {
+  await installedFixtureWithModules(
+    {
+      ...childFiles,
+      'test/left.test.ts': leavingTest(
+        header,
+        "import { isAdult } from '../src/rules.ts';",
+        'expect(isAdult(30)).toBe(true)',
+      ),
+    },
+    async (f) => {
+      const env = { LEFT_LOG: leftLog(f) };
+      const { caught } = childKeys(f, env);
+      const killed = expectSuccess(keyReport(f, 'src/rules.ts', caught, env));
+      expect(killed.report).toMatchObject({ key: caught, verdict: 'killed' });
+      expect(temporaryEntries(f, ['left-', 'rein-tmp-', 'rein-mutation-'])).toEqual([]);
+      expect(leftLocations(f)).toEqual(new Set(['rein-tmp-/left-', 'rein-mutation-/tmp/left-']));
     },
   );
 }, 600000);

@@ -35,7 +35,7 @@ type CopyRequest = {
 };
 
 type Head = { top: string; commit: string; branch: string | undefined };
-type Copy = { root: string; report: string };
+type Copy = { root: string; report: string; env: NodeJS.ProcessEnv };
 
 const gitLocationVariables = new Set([
   'GIT_DIR',
@@ -55,6 +55,10 @@ function signalsArrivedDuringSyncWorkDelivered() {
   return new Promise((resolve) => {
     setImmediate(resolve);
   });
+}
+
+export function withTemporaryDirectory(env: NodeJS.ProcessEnv, directory: string) {
+  return { ...env, TMPDIR: directory, TMP: directory, TEMP: directory };
 }
 
 export function withoutGitLocation(env: NodeJS.ProcessEnv) {
@@ -193,7 +197,13 @@ export async function judgeInCopy(request: CopyRequest): Promise<CopyJudgment> {
           throw new Unobserved(`写しを作れません（${errorMessage(error)}）`);
         }
         assertNotCancelled();
-        return await body({ root: join(copyTop, relativeRoot), report: join(temp, 'report.xml') });
+        const temporary = join(temp, 'tmp');
+        mkdirSync(temporary);
+        return await body({
+          root: join(copyTop, relativeRoot),
+          report: join(temp, 'report.xml'),
+          env: withTemporaryDirectory(env, temporary),
+        });
       } finally {
         rmSync(temp, { recursive: true, force: true });
       }
@@ -216,7 +226,7 @@ export async function judgeInCopy(request: CopyRequest): Promise<CopyJudgment> {
       if (config.prepare.length > 0) {
         const prepared = await run(config.prepare, {
           cwd: copy.root,
-          env,
+          env: copy.env,
           stdout: 'ignore',
           allowFailure: true,
         });
@@ -228,7 +238,7 @@ export async function judgeInCopy(request: CopyRequest): Promise<CopyJudgment> {
       const started = performance.now();
       const result = await run([...testCommand(files), copy.report], {
         cwd: copy.root,
-        env,
+        env: copy.env,
         stdout: 'ignore',
         allowFailure: true,
         timeoutMs,
