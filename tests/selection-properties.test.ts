@@ -92,7 +92,7 @@ function reachability({
 }
 
 function expectedOf(generated: Input) {
-  const { runner, changed, verified, outside, dependencies, failing = [] } = generated;
+  const { runner, changed, verified, dependencies, failing = [] } = generated;
   const explicit = (path: string) =>
     dependencies.filter((entry) => entry.inputs.includes(path)).flatMap((entry) => entry.tests);
   const direct = (path: string) => [...(quality.includes(path) ? [path] : []), ...explicit(path)];
@@ -106,12 +106,6 @@ function expectedOf(generated: Input) {
     !existing.has(path) &&
     !verified.includes(path);
   const fullRunKnown = changed.some((path) => fullCause(path) || missingCause(path));
-  const onlyMutantsRecord =
-    changed.length === 1 &&
-    changed[0] === mutantsRecord &&
-    declared(mutantsRecord) &&
-    !(runner === 'vitest' && outside.length > 0) &&
-    failing.length === 0;
   const reach = generated.reach;
   const returned = !(fullRunKnown && reach.omittedWhenFullRunKnown);
   const reachedBy = (path: string) =>
@@ -129,7 +123,6 @@ function expectedOf(generated: Input) {
   const unreached = changed.filter((path) => reachedQuality(path).length === 0);
   const chosen = new Set([...changed.flatMap(reachedQuality), ...always, ...failing]);
   return {
-    onlyMutantsRecord,
     mustRunAll:
       fullRunKnown ||
       generated.fullRunReason !== undefined ||
@@ -148,7 +141,6 @@ test('変更が届くqualityはすべて選ばれ、届く先の分からない�
     }
     await fc.assert(
       fc.asyncProperty(input, async (generated) => {
-        let reachCalls = 0;
         const selected = await selectQuality(
           {
             root,
@@ -181,7 +173,6 @@ test('変更が届くqualityはすべて選ばれ、届く先の分からない�
               : { fullRunReason: generated.fullRunReason }),
             ...(generated.failing === undefined ? {} : { failing: new Set(generated.failing) }),
             reach(_changes, fullRunKnown) {
-              reachCalls += 1;
               return Promise.resolve(
                 fullRunKnown && generated.reach.omittedWhenFullRunKnown
                   ? undefined
@@ -191,18 +182,6 @@ test('変更が届くqualityはすべて選ばれ、届く先の分からない�
           },
         );
         const expected = expectedOf(generated);
-        if (expected.onlyMutantsRecord) {
-          expect(selected, '記録ファイルだけの変更は例外になる').toEqual({
-            kind: 'exempt',
-            ignored: [],
-            mutantsRecord: [mutantsRecord],
-            assurance: [],
-            assuranceReach: [],
-            verified: [],
-          });
-          expect(reachCalls, '記録ファイルだけの変更では届く先を照会しない').toBe(0);
-          return;
-        }
         const files = 'files' in selected ? selected.files : [];
         if (selected.kind === 'all') {
           expect(files, '全件の結果はqualityの全部を選ぶ').toEqual(quality);

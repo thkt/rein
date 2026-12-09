@@ -321,9 +321,7 @@ test('VitestはignoredChangesに当たっても、globalChangesと明示依存�
     const global = await affected(f);
     expect(global.ran, global.output).toEqual(['data', 'explicit', 'imported', 'unrelated']);
     expect(global.output).toContain('docs/note.md');
-    expect(global.output.split('\n')).toContain(
-      reviewIgnoredLine('data/mapped.json', 'docs/note.md'),
-    );
+    expect(global.output.split('\n')).toContain(reviewIgnoredLine('data/mapped.json'));
   });
 }, 120000);
 
@@ -709,7 +707,7 @@ test('Vitestの依存記録にないqualityがあれば、どのテストにも�
   });
 });
 
-test('Vitestの依存記録にないqualityがあっても、壊し方の記録ファイルだけの変更なら、テストを実行せず終了0で終える', async () => {
+test('Vitestの依存記録にないqualityがあれば、壊し方の記録ファイルだけの変更でも、そのqualityを実行する', async () => {
   await afterFullRunRecordsDependencies(async (f) => {
     await pullNewQualityNeverRunLocally(f);
     await writeFile(
@@ -717,10 +715,8 @@ test('Vitestの依存記録にないqualityがあっても、壊し方の記録�
       JSON.stringify({ k1x2y3: { reason: '理由' } }),
     );
     const result = await affected(f);
-    expect(result.output).toContain(
-      '変更なし: 壊し方の記録ファイルの変更だけのため、テストを実行していません',
-    );
-    expect(result.ran, result.output).toEqual([]);
+    expect(result.ran, result.output).toContain('new');
+    expect(result.output).not.toContain('変更なし:');
   });
 });
 

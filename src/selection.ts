@@ -52,9 +52,7 @@ function classifyInputs({ root, quality, changes, config, verified }: QualityRun
     }
     return { path, targets: targets.filter((test) => quality.includes(test)) };
   });
-  const outsideMayReach = config.runner === 'vitest' && changes.otherChangedOutsideRoot.length > 0;
-  const onlyMutants = requests.length === 1 && declared.has(mutantsRecordFile) && !outsideMayReach;
-  return { requests, inputs, deleted, declared, onlyMutants };
+  return { requests, inputs, deleted, declared };
 }
 
 export async function selectQuality(ctx: QualityRunInput, source: Source) {
@@ -77,7 +75,7 @@ export async function selectQuality(ctx: QualityRunInput, source: Source) {
       ignoredButUsed: new Array<string>(),
     };
   }
-  const { requests, inputs, deleted, declared, onlyMutants } = classifyInputs(ctx);
+  const { requests, inputs, deleted, declared } = classifyInputs(ctx);
   const exemptWhenUnreached = {
     ignored: new Array<string>(),
     mutantsRecord: new Array<string>(),
@@ -85,10 +83,6 @@ export async function selectQuality(ctx: QualityRunInput, source: Source) {
     assuranceReach: new Array<string>(),
     verified: new Array<string>(),
   };
-  if (onlyMutants && !source.failing?.size) {
-    exemptWhenUnreached.mutantsRecord.push(mutantsRecordFile);
-    return { kind: 'exempt' as const, ...exemptWhenUnreached };
-  }
   const fullRun = new Set([...inputs, ...deleted]);
   const reachability = await source.reach(requests, fullRun.size > 0);
   const reachQueried = reachability !== undefined;
@@ -144,9 +138,7 @@ export async function selectQuality(ctx: QualityRunInput, source: Source) {
       .filter(
         ({ path, targets }) =>
           matchesAny(path, config.ignoredChanges) &&
-          (targets.length > 0 ||
-            runnerTargets(path).length > 0 ||
-            (!declared.has(path) && !isBuiltInFullRunInput(path, affected, config))),
+          (targets.length > 0 || runnerTargets(path).length > 0),
       )
       .map(({ path }) => path),
   };
@@ -182,10 +174,6 @@ export function isFullRunInput(
     changedAncestorLockfiles.includes(path) ||
     matchesAny(path, [...fullRunGlobs, ...config.globalChanges])
   );
-}
-
-function isBuiltInFullRunInput(path: string, changes: AffectedChanges, config: FeedbackConfig) {
-  return isFullRunInput(path, changes, config) && !matchesAny(path, config.globalChanges);
 }
 
 function shownPath(path: string) {
