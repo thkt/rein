@@ -145,7 +145,9 @@ CIは `proofs/*.lean` のモデルを検証します。`bun run check`は`models
 
 `src/`または手順の正本（`improve-tests.md`、`improve-lint.md`）を変更したら`bun run build:rein`で再生成します。`bun run check`は、静的検査、生成物と正本の照合、全テストを実行します。全テストは 4 並列で実行します。`--parallel`の値を省くと CPU のコア数になり、コア数と同じ並列数では 4 並列より遅くなるためです。
 
-テストファイルを個別に実行するときは、`bun test ./tests/<ファイル名>`を使います。`bunfig.toml`の preload が、テストの既定のタイムアウトを`.rein.json`の`testArgs`の値にします。
+テストファイルを個別に実行するときは、`bun run test:file ./tests/<ファイル名>`を使います。`test:file`の preload が、テストの既定のタイムアウトを`.rein.json`の`testArgs`の値にします。`bun test`を直接呼ぶと、preload が読み込まれず、Bun の既定の 5 秒で動きます。
+
+`bun run mutation <モジュール>`は、モジュールの壊し方の一覧を出します。一覧が判定するのは、`src/`を直接 import するテストだけです。CLI を子プロセスで起動するテストが通る場所の壊し方には、一覧で`childProcess: true`が付きます。`childProcess: true`の壊し方は、`bun run mutation <モジュール> --key '<鍵>'`で 1 件ずつ判定できます。1 件の判定には、全テストを 1 回走らせる時間がかかります。
 
 バージョンを上げるときは、`plugins/setup-rein/.claude-plugin/plugin.json`の`version`と[変更履歴](CHANGELOG.md)を同じ PR で変えます。生成物の先頭にバージョンを書くので、`version`を変えたら`bun run build:rein`で再生成します。このコマンドは導入版の`scripts/rein/`も書きます。
 
