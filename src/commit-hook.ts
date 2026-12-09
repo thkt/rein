@@ -295,35 +295,28 @@ function checkBeforeCommit(
   }
 }
 
-function writeBeforeOutput(failures: string[], notices: string[]) {
-  if (failures.length === 0 && notices.length === 0) {
-    return;
-  }
-  const notice = notices.join('\n');
-  const messages = notices.length ? { systemMessage: notice } : {};
-  const decision = failures.length
-    ? {
-        permissionDecision: 'deny',
-        permissionDecisionReason: [...failures, ...(notices.length ? [notice] : [])].join('\n\n'),
-      }
-    : { additionalContext: notice };
-  const hookSpecificOutput = { hookEventName: 'PreToolUse', ...decision };
-  process.stdout.write(`${JSON.stringify({ ...messages, hookSpecificOutput })}\n`);
+type Findings = { failures: string[]; notices: string[] };
+
+function denyReason({ failures, notices }: Findings) {
+  return [...failures, ...(notices.length ? [notices.join('\n')] : [])].join('\n\n');
 }
 
-function beforeBash(input: Record<string, unknown>, cwd: string, session: string | undefined) {
-  const command = isRecord(input.tool_input) ? input.tool_input.command : undefined;
+function beforeBash(
+  command: unknown,
+  cwd: string,
+  session: string | undefined,
+): Findings | undefined {
   const commits = typeof command === 'string' && invokesGitCommit(command);
   if (!commits && session === undefined) {
-    return;
+    return undefined;
   }
   const top = worktreeOf(cwd);
   if (top === undefined) {
-    return;
+    return undefined;
   }
   const directories = targetDirectories(top);
   if (directories.length === 0) {
-    return;
+    return undefined;
   }
   const notices: string[] = [];
   const tracked = session !== undefined && prepareCursor(session, top, notices);
@@ -331,7 +324,7 @@ function beforeBash(input: Record<string, unknown>, cwd: string, session: string
   if (commits) {
     checkBeforeCommit(top, directories, tracked ? session : undefined, failures, notices);
   }
-  writeBeforeOutput(failures, notices);
+  return { failures, notices };
 }
 
 function newCommits(session: string, top: string) {
@@ -398,33 +391,29 @@ function checkAfterCommit(
   }
 }
 
-function writeAfterOutput(top: string, commits: Entry[], failures: string[], notices: string[]) {
-  const notice = notices.join('\n');
-  const messages = notices.length ? { systemMessage: notice } : {};
-  if (failures.length === 0) {
-    if (notices.length) {
-      process.stdout.write(`${JSON.stringify(messages)}\n`);
-    }
-    return;
-  }
+type AfterFindings = Findings & { top: string; commits: Entry[] };
+
+function blockReason({ top, commits, failures, notices }: AfterFindings) {
   const shas = [...new Set(commits.map((commit) => commit.sha.slice(0, 7)))].join(',');
   const headline = `rein commit hook: 次のcommitの後の作業ディレクトリで、check:feedbackが失敗しました: ${shas}（${top}）`;
-  const reason = [`${headline}\n${failures.join('\n\n')}`, ...(notices.length ? [notice] : [])];
-  const output = { decision: 'block', reason: reason.join('\n\n'), ...messages };
-  process.stdout.write(`${JSON.stringify(output)}\n`);
+  const reason = [
+    `${headline}\n${failures.join('\n\n')}`,
+    ...(notices.length ? [notices.join('\n')] : []),
+  ];
+  return reason.join('\n\n');
 }
 
-function afterBash(cwd: string, session: string | undefined) {
+function afterBash(cwd: string, session: string | undefined): AfterFindings | undefined {
   if (session === undefined) {
-    return;
+    return undefined;
   }
   const top = worktreeOf(cwd);
   if (top === undefined) {
-    return;
+    return undefined;
   }
   const directories = targetDirectories(top);
   if (directories.length === 0) {
-    return;
+    return undefined;
   }
   const notices: string[] = [];
   const failures: string[] = [];
@@ -432,7 +421,98 @@ function afterBash(cwd: string, session: string | undefined) {
   if (commits.length > 0) {
     checkAfterCommit(session, top, directories, commits, failures, notices);
   }
-  writeAfterOutput(top, commits, failures, notices);
+  return { top, commits, failures, notices };
+}
+
+type Location = { session: string | undefined; cwd: string | undefined };
+
+type HookInput =
+  | ({ host: 'claude'; layer: 'front'; command: unknown } & Location)
+  | ({ host: 'claude'; layer: 'back' } & Location)
+  | ({ host: 'agy'; layer: 'front'; command: unknown } & Location)
+  | ({ host: 'agy'; layer: 'back'; result: string | undefined } & Location);
+
+function readInput(input: Record<string, unknown>): HookInput {
+  const cwd = typeof input.cwd === 'string' ? input.cwd : undefined;
+  if (isRecord(input.toolCall)) {
+    const session = typeof input.conversationId === 'string' ? input.conversationId : undefined;
+    if (input.hookEventName === 'PostToolUse') {
+      const result = typeof input.result === 'string' ? input.result : undefined;
+      return { host: 'agy', layer: 'back', session, cwd, result };
+    }
+    const command = isRecord(input.toolCall.args) ? input.toolCall.args.CommandLine : undefined;
+    return { host: 'agy', layer: 'front', command, session, cwd };
+  }
+  const session = typeof input.session_id === 'string' ? input.session_id : undefined;
+  const event = input.hook_event_name;
+  if (event === 'PostToolUse' || event === 'PostToolUseFailure') {
+    return { host: 'claude', layer: 'back', session, cwd };
+  }
+  const command = isRecord(input.tool_input) ? input.tool_input.command : undefined;
+  return { host: 'claude', layer: 'front', command, session, cwd };
+}
+
+function claudeFront(found: Findings | undefined) {
+  if (found === undefined) {
+    return '';
+  }
+  const notice = found.notices.join('\n');
+  const messages = found.notices.length ? { systemMessage: notice } : {};
+  if (found.failures.length) {
+    const hookSpecificOutput = {
+      hookEventName: 'PreToolUse',
+      permissionDecision: 'deny',
+      permissionDecisionReason: denyReason(found),
+    };
+    return `${JSON.stringify({ ...messages, hookSpecificOutput })}\n`;
+  }
+  if (found.notices.length) {
+    const hookSpecificOutput = { hookEventName: 'PreToolUse', additionalContext: notice };
+    return `${JSON.stringify({ ...messages, hookSpecificOutput })}\n`;
+  }
+  return '';
+}
+
+function claudeBack(found: AfterFindings | undefined) {
+  if (found === undefined) {
+    return '';
+  }
+  const messages = found.notices.length ? { systemMessage: found.notices.join('\n') } : {};
+  if (found.failures.length) {
+    return `${JSON.stringify({ decision: 'block', reason: blockReason(found), ...messages })}\n`;
+  }
+  if (found.notices.length) {
+    return `${JSON.stringify(messages)}\n`;
+  }
+  return '';
+}
+
+function agyFront(found: Findings | undefined) {
+  if (found === undefined) {
+    return '';
+  }
+  if (found.failures.length) {
+    return `${JSON.stringify({ decision: 'deny', reason: denyReason(found) })}\n`;
+  }
+  return '';
+}
+
+function agyBack(found: AfterFindings | undefined, result: string | undefined) {
+  if (found === undefined) {
+    return '{}\n';
+  }
+  if (found.failures.length) {
+    const reason = blockReason(found);
+    const text = result === undefined ? reason : `${result}\n\n${reason}`;
+    return `${JSON.stringify({ overwriteResult: text })}\n`;
+  }
+  if (found.notices.length) {
+    if (result === undefined) {
+      return '{}\n';
+    }
+    return `${JSON.stringify({ overwriteResult: `${result}\n\n${found.notices.join('\n')}` })}\n`;
+  }
+  return '{}\n';
 }
 
 function main() {
@@ -440,14 +520,17 @@ function main() {
   if (input === undefined) {
     return;
   }
-  const cwd = typeof input.cwd === 'string' ? input.cwd : process.cwd();
-  const session = typeof input.session_id === 'string' ? input.session_id : undefined;
-  const event = input.hook_event_name;
-  if (event === 'PostToolUse' || event === 'PostToolUseFailure') {
-    afterBash(cwd, session);
-    return;
+  const hook = readInput(input);
+  const cwd = hook.cwd ?? process.cwd();
+  let output;
+  if (hook.layer === 'front') {
+    const found = beforeBash(hook.command, cwd, hook.session);
+    output = hook.host === 'agy' ? agyFront(found) : claudeFront(found);
+  } else {
+    const found = afterBash(cwd, hook.session);
+    output = hook.host === 'agy' ? agyBack(found, hook.result) : claudeBack(found);
   }
-  beforeBash(input, cwd, session);
+  process.stdout.write(output);
 }
 
 main();
