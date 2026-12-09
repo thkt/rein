@@ -1837,8 +1837,9 @@ function openVerified(root, changes) {
   };
 }
 import assert12 from "node:assert/strict";
-import { existsSync as existsSync8, realpathSync as realpathSync4, rmSync as rmSync3, writeFileSync as writeFileSync5 } from "node:fs";
+import { existsSync as existsSync8, mkdtempSync as mkdtempSync2, realpathSync as realpathSync4, rmSync as rmSync3, writeFileSync as writeFileSync5 } from "node:fs";
 import { createRequire as createRequire2 } from "node:module";
+import { tmpdir as tmpdir4 } from "node:os";
 import { dirname as dirname7, join as join14 } from "node:path";
 import { pathToFileURL as pathToFileURL3 } from "node:url";
 import { spawnSync as spawnSync3 } from "node:child_process";
@@ -1875,6 +1876,9 @@ function signalsArrivedDuringSyncWorkDelivered() {
   return new Promise((resolve) => {
     setImmediate(resolve);
   });
+}
+function withTemporaryDirectory(env, directory) {
+  return { ...env, TMPDIR: directory, TMP: directory, TEMP: directory };
 }
 function withoutGitLocation(env) {
   return Object.fromEntries(Object.entries(env).filter(([name]) => !gitLocationVariables.has(name)));
@@ -1991,7 +1995,13 @@ async function judgeInCopy(request) {
           throw new Unobserved(`写しを作れません（${errorMessage(error)}）`);
         }
         assertNotCancelled();
-        return await body({ root: join12(copyTop, relativeRoot), report: join12(temp, "report.xml") });
+        const temporary = join12(temp, "tmp");
+        mkdirSync2(temporary);
+        return await body({
+          root: join12(copyTop, relativeRoot),
+          report: join12(temp, "report.xml"),
+          env: withTemporaryDirectory(env, temporary)
+        });
       } finally {
         rmSync2(temp, { recursive: true, force: true });
       }
@@ -2012,7 +2022,7 @@ async function judgeInCopy(request) {
       if (config.prepare.length > 0) {
         const prepared = await run(config.prepare, {
           cwd: copy.root,
-          env,
+          env: copy.env,
           stdout: "ignore",
           allowFailure: true
         });
@@ -2024,7 +2034,7 @@ async function judgeInCopy(request) {
       const started = performance.now();
       const result = await run([...testCommand(files), copy.report], {
         cwd: copy.root,
-        env,
+        env: copy.env,
         stdout: "ignore",
         allowFailure: true,
         timeoutMs
@@ -2340,33 +2350,47 @@ async function mutation(root, config, run, request) {
   const vitestArgs = bun ? undefined : vitestRunnerArgs(root, config);
   const classes = await classification(root, config, run);
   assert12(classes.quality.length > 0, "候補0件: qualityがありません");
-  if (config.prepare.length > 0) {
-    await run(config.prepare, { stdout: "ignore" });
-  }
-  const files = mutatorFiles(root);
-  const runtime = config.runner === "bun" && !process.versions.bun ? "bun" : process.execPath;
   const tests = request.withAssurance ? [...classes.quality, ...classes.assurance] : classes.quality;
-  const args = vitestArgs ? vitestArgs(tests, files.directory) : bunRunnerArgs(root, config, tests, files.directory);
-  const argv = [
-    runtime,
-    ...bun ? ["--preload", join14(root, mutationPreloadPath)] : [],
-    join14(dirname7(entry), "cli.js"),
-    ...args,
-    "--include",
-    escapeGlob(path),
-    "--config-file",
-    files.config,
-    "--no-arid",
-    "--reporter",
-    "json",
-    "--report-dir",
-    files.report,
-    ...request.key === undefined ? [] : ["--only", request.key]
-  ];
-  if (request.key !== undefined) {
-    assertUnrecorded(root, request.key);
+  const temporary = mkdtempSync2(join14(tmpdir4(), "rein-tmp-"));
+  let files;
+  try {
+    if (config.prepare.length > 0) {
+      await run(config.prepare, {
+        env: withTemporaryDirectory(process.env, temporary),
+        stdout: "ignore"
+      });
+    }
+    files = mutatorFiles(root);
+    const runtime = config.runner === "bun" && !process.versions.bun ? "bun" : process.execPath;
+    const args = vitestArgs ? vitestArgs(tests, files.directory) : bunRunnerArgs(root, config, tests, files.directory);
+    const argv = [
+      runtime,
+      ...bun ? ["--preload", join14(root, mutationPreloadPath)] : [],
+      join14(dirname7(entry), "cli.js"),
+      ...args,
+      "--include",
+      escapeGlob(path),
+      "--config-file",
+      files.config,
+      "--no-arid",
+      "--reporter",
+      "json",
+      "--report-dir",
+      files.report,
+      ...request.key === undefined ? [] : ["--only", request.key]
+    ];
+    if (request.key !== undefined) {
+      assertUnrecorded(root, request.key);
+    }
+    await run(argv, {
+      cwd: root,
+      env: withTemporaryDirectory(environment, temporary),
+      stdout: "ignore",
+      allowFailure: true
+    });
+  } finally {
+    rmSync3(temporary, { recursive: true, force: true });
   }
-  await run(argv, { cwd: root, env: environment, stdout: "ignore", allowFailure: true });
   const judged = readJudged(files.report, path);
   const found = judged.find(({ item }) => item.key === request.key);
   assert12(request.key === undefined || found, `鍵に当たる壊し方が今の${path}から作られません: ${request.key}`);

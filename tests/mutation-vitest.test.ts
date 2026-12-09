@@ -17,10 +17,14 @@ import type { Fixture } from './support/rein-batch.ts';
 import { isRecord } from './support/json.ts';
 import {
   keyOf,
+  leavingTest,
+  leftLocations,
+  leftLog,
   listed,
   narrowingItem,
   parseReport,
   prepareCount,
+  temporaryEntries,
   withoutKeys,
 } from './support/mutator.ts';
 import { baseEnv, git } from './support/runner-affected.ts';
@@ -127,6 +131,24 @@ test('Vitestの導入先で、nodeで起こしたmutationは、assuranceと設�
     expect(caught.report).toEqual({ key: sumKey, ...sumItem, verdict: 'killed' });
     expect(git(f.repo, 'status', '--porcelain')).toBe('?? test/sum.test.ts');
   });
+}, 300000);
+
+test('Vitestの導入先で、一覧の実行で導入先のテストが一時ディレクトリに作ったものは、rein-tmp-のディレクトリの中に作られ、終わると渡したTMPDIRの直下に残らない', async () => {
+  await installedFixtureWithModules(
+    {
+      ...vitestFiles,
+      'test/left.test.ts': leavingTest(
+        vitestHeader,
+        "import { isAdult } from '../src/rules.ts';",
+        'expect(isAdult(30)).toBe(true)',
+      ),
+    },
+    async (f) => {
+      expectSuccess(mutation(f, ['src/rules.ts'], { LEFT_LOG: leftLog(f) }));
+      expect(temporaryEntries(f, ['left-', 'rein-tmp-'])).toEqual([]);
+      expect(leftLocations(f)).toEqual(new Set(['rein-tmp-/left-']));
+    },
+  );
 }, 300000);
 
 const assuranceFiles = {
