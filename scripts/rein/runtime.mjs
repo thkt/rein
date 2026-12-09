@@ -2217,6 +2217,7 @@ var bunDefaultTimeoutMs = 5000;
 var vitestDefaultTimeoutMs = { test: 5000, hook: 1e4 };
 var timeoutFactor = 3;
 var preloadOriginalVariable = "REIN_MUTATION_BUN_OPTIONS";
+var instrumentationPreloadVariable = "REIN_MUTATOR_BUN_PRELOAD";
 var mutatorTestVariables = new Set([
   "MUTATOR_ACTIVE",
   "MUTATOR_BUN_MANIFEST",
@@ -2253,6 +2254,17 @@ function assertInstallOnlyBunfig(root) {
 function resolveMutator(root) {
   const manifest = nearestFile(root, "node_modules/@mizchi/mutator/package.json") ?? assert13.fail(`@mizchi/mutatorを読み込めません。導入先のdevDependenciesに固定版で入れてください: ${root}から親のディレクトリのnode_modulesにありません`);
   return join14(dirname7(realpathSync4(manifest)), "dist", "index.js");
+}
+function resolveInstrumentationPreload(mutatorEntry) {
+  let bunEntry;
+  try {
+    bunEntry = realpathSync4(createRequire2(mutatorEntry).resolve("@mizchi/mutator-bun"));
+  } catch {
+    assert13.fail(`@mizchi/mutator-bunを読み込めません。壊し方を実行せずに止めます。@mizchi/mutatorの版を確かめてください: ${mutatorEntry}から解決できません`);
+  }
+  const preload = join14(dirname7(dirname7(bunEntry)), "src", "preload.js");
+  assert13(isFile(preload), `@mizchi/mutator-bunの計測のpreloadがありません。壊し方を実行せずに止めます。@mizchi/mutatorの版を確かめてください: ${preload}`);
+  return preload;
 }
 function mutatorFiles(root) {
   const directory = join14(recordsDirectory(root), "mutator");
@@ -2295,6 +2307,7 @@ function bunTestEnvironment(root, config) {
   const offending = config.bunArgs.find((arg) => !arg.startsWith("-") || /\s/.test(arg));
   assert13(offending === undefined, `bunArgsの「${offending}」は、mutationでは渡せません。壊し方を実行せずに止めます。bunArgsの各要素は-で始め、空白を含めず、値を取る引数は--env-file=.env.testのように=でつないでください。スクリプトなら、${wrappingGuide}`);
   const options = [
+    `"--preload=${join14(root, mutationPreloadPath)}"`,
     ...user === undefined || user.trim() === "" ? [] : [user],
     `--timeout=${timeout}`,
     ...config.bunArgs
@@ -2414,7 +2427,7 @@ async function mutation(root, config, run, request) {
   if (bun) {
     assert13(isFile(join14(root, mutationPreloadPath)), `${mutationPreloadPath}がありません。setup-reinのapply --updateで置いてください`);
   }
-  const environment = env ?? inheritedEnvironment();
+  const environment = env === undefined ? inheritedEnvironment() : { ...env, [instrumentationPreloadVariable]: resolveInstrumentationPreload(entry) };
   const vitestArgs = bun ? undefined : vitestRunnerArgs(root, config);
   const classes = await classification(root, config, run);
   assert13(classes.quality.length > 0, "候補0件: qualityがありません");

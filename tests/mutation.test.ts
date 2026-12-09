@@ -2,8 +2,8 @@ import { expect, test } from 'bun:test';
 import assert from 'node:assert/strict';
 import { spawn, spawnSync } from 'node:child_process';
 import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs';
-import { mkdir, rm, symlink, unlink, writeFile } from 'node:fs/promises';
-import { join, relative } from 'node:path';
+import { cp, mkdir, rm, symlink, unlink, writeFile } from 'node:fs/promises';
+import { dirname, join, relative } from 'node:path';
 import {
   writeConfig,
   config,
@@ -171,6 +171,128 @@ test('adult', () => expect(adult(30)).toBe(true));`,
     },
   );
 });
+
+const userPreloadOption = '--preload=./scripts/import-target.ts';
+
+const importedByPreloadFiles = {
+  ...mutatorFiles,
+  'src/adult.ts': 'export const adult = (age: number) => age >= 18;\n',
+  'scripts/import-target.ts':
+    "import { adult } from '../src/adult.ts';\nReflect.set(globalThis, 'adultAtPreload', adult(20));\n",
+  ...Object.fromEntries(
+    ['a', 'b', 'c'].map((name) => [
+      `test/${name}.test.ts`,
+      `${header}import { adult } from '../src/adult.ts';
+test('${name}', () => {
+  expect(Reflect.get(globalThis, 'adultAtPreload')).toBe(true);
+  expect(adult(19)).toBe(true);
+  expect(adult(17)).toBe(false);
+});
+`,
+    ]),
+  ),
+};
+
+function preloadConfig(bunWorkers: number, bunArgs: readonly string[]) {
+  return JSON.stringify({ ...mutatorConfig, bunWorkers, bunArgs: [...config.bunArgs, ...bunArgs] });
+}
+
+test.each([
+  { name: 'bunArgs', bunWorkers: 4, bunArgs: [userPreloadOption], env: {}, spaced: false },
+  {
+    name: 'BUN_OPTIONS',
+    bunWorkers: 4,
+    bunArgs: [],
+    env: { BUN_OPTIONS: userPreloadOption },
+    spaced: false,
+  },
+  {
+    name: 'bunWorkersが1のbunArgs',
+    bunWorkers: 1,
+    bunArgs: [userPreloadOption],
+    env: {},
+    spaced: false,
+  },
+  {
+    name: '根のパスが空白を含む導入先のbunArgs',
+    bunWorkers: 4,
+    bunArgs: [userPreloadOption],
+    env: {},
+    spaced: true,
+  },
+])(
+  '利用者のpreloadを $name で渡し、壊す対象を読み込んでも、一覧と--keyは壊し方を実行して判定する',
+  async ({ bunWorkers, bunArgs, env, spaced }) => {
+    await installedFixtureWithModules(
+      { ...importedByPreloadFiles, '.rein.json': preloadConfig(bunWorkers, bunArgs) },
+      async (installedRepo) => {
+        const f = spaced
+          ? { ...installedRepo, repo: join(dirname(installedRepo.repo), 'with space', 'repo') }
+          : installedRepo;
+        if (spaced) {
+          await cp(installedRepo.repo, f.repo, { recursive: true, verbatimSymlinks: true });
+        }
+        const listing = expectSuccess(mutation(f, ['src/adult.ts'], env));
+        expect(listed(listing.report, 'uncovered'), listing.stdout).toEqual([]);
+        const survived = listed(listing.report, 'survived');
+        expect(withoutKeys(survived)).toEqual([
+          {
+            path: 'src/adult.ts',
+            line: 1,
+            rule: 'EqualityOperator',
+            original: 'age >= 18',
+            replacement: 'age > 18',
+          },
+        ]);
+
+        const key = keyOf(survived, 'age >= 18', 'age > 18');
+        const single = mutation(f, ['src/adult.ts', '--key', key], env);
+        assert(isRecord(single.report), single.output);
+        expect(single.report.verdict).toBe('survived');
+      },
+    );
+  },
+  240000,
+);
+
+test('@mizchi/mutator-bunの計測のpreloadが無いと、prepareを起こさず、標準出力に何も書かず、見つからなかったものを標準エラーに書いて非ゼロで終わる', async () => {
+  await installedFixture(
+    {
+      ...importedByPreloadFiles,
+      '.rein.json': JSON.stringify({ ...mutatorConfig, prepare: mutationConfig.prepare }),
+      'scripts/prepare.ts': mutationFiles['scripts/prepare.ts'],
+    },
+    async (f) => {
+      const modules = join(f.repo, 'node_modules/@mizchi');
+      await mkdir(join(modules, 'mutator/dist'), { recursive: true });
+      await writeFile(
+        join(modules, 'mutator/package.json'),
+        JSON.stringify({ name: '@mizchi/mutator', type: 'module', exports: './dist/index.js' }),
+      );
+      await writeFile(join(modules, 'mutator/dist/index.js'), '');
+
+      const unresolved = expectFailure(mutation(f, ['src/adult.ts']));
+      expect(unresolved.stdout).toBe('');
+      expect(unresolved.stderr).toContain('@mizchi/mutator-bun');
+
+      await mkdir(join(modules, 'mutator-bun/dist'), { recursive: true });
+      await writeFile(
+        join(modules, 'mutator-bun/package.json'),
+        JSON.stringify({
+          name: '@mizchi/mutator-bun',
+          type: 'module',
+          exports: { '.': './dist/index.js' },
+        }),
+      );
+      await writeFile(join(modules, 'mutator-bun/dist/index.js'), '');
+
+      const missing = expectFailure(mutation(f, ['src/adult.ts']));
+      expect(missing.stdout).toBe('');
+      expect(missing.stderr).toContain('node_modules/@mizchi/mutator-bun/src/preload.js');
+      expect(prepareCount(f)).toBe(0);
+    },
+  );
+}, 120000);
 
 const adultFiles = {
   ...mutatorFiles,
@@ -744,6 +866,15 @@ async function installFakeMutator(f: Fixture, cli: string) {
   await mkdir(join(mutator, 'dist'), { recursive: true });
   await writeFile(join(mutator, 'package.json'), JSON.stringify({ name: '@mizchi/mutator' }));
   await writeFile(join(mutator, 'dist/cli.js'), cli);
+  const mutatorBun = join(f.repo, 'node_modules/@mizchi/mutator-bun');
+  await mkdir(join(mutatorBun, 'dist'), { recursive: true });
+  await mkdir(join(mutatorBun, 'src'));
+  await writeFile(
+    join(mutatorBun, 'package.json'),
+    JSON.stringify({ name: '@mizchi/mutator-bun', exports: { '.': './dist/index.js' } }),
+  );
+  await writeFile(join(mutatorBun, 'dist/index.js'), '');
+  await writeFile(join(mutatorBun, 'src/preload.js'), '');
 }
 
 const pendingLocation = { start: { line: 10, column: 10 }, end: { line: 10, column: 19 } };
