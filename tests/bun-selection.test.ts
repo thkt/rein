@@ -55,7 +55,7 @@ test('記録と明示対応の和集合、記録のない候補、全件へ広�
         previous,
       );
       const reached = (row: (typeof rows)[number], path: string) =>
-        row.mapped.includes(path) || row.recorded?.includes(path);
+        row.mapped.includes(path) || row.recorded?.includes(path) === true;
       const unknown = paths.filter((path) => !rows.some((row) => reached(row, path)));
       const files = rows
         .filter(

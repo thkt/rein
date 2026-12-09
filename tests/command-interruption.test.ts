@@ -117,7 +117,7 @@ test('監視プロセスだけが強制終了されたら、診断を表示で�
   await seededFixture(filesWithPrepareWaitingUnderCancelTrace, async (f) => {
     const trace = join(f.signalsOutsideRepo, 'cancel-trace.json');
     const [executable, ...args] = affectedRuntimeArgvUnderBun;
-    assert(executable);
+    assert(executable !== undefined && executable !== '');
     const child = spawn(executable, args, {
       cwd: f.repo,
       stdio: ['ignore', 'pipe', 'pipe'],

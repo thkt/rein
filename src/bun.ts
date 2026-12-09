@@ -71,7 +71,7 @@ function batchRecorder(
       const result = results.get(file);
       if (!result || result.failed) {
         const inputs = previous.get(file)?.union(modules);
-        if (inputs === undefined && !result?.failed) {
+        if (inputs === undefined && result?.failed !== true) {
           return 'dropRecord';
         }
         return { inputs: inputs ?? modules, failed: true };

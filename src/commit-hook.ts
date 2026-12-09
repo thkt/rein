@@ -154,7 +154,7 @@ function reflogEntries(top: string): Entry[] {
     'HEAD',
     '--',
   ]);
-  if (!listed) {
+  if (listed === undefined || listed === '') {
     return [];
   }
   return listed
@@ -258,9 +258,9 @@ function fingerprint(top: string) {
   for (const path of paths) {
     const full = join(top, path);
     const stat = lstatSync(full, { throwIfNoEntry: false });
-    if (stat?.isSymbolicLink()) {
+    if (stat?.isSymbolicLink() === true) {
       hash.update(JSON.stringify([path, 'link', readlinkSync(full)]));
-    } else if (stat?.isFile()) {
+    } else if (stat?.isFile() === true) {
       const content = createHash('sha256').update(readFileSync(full)).digest('hex');
       hash.update(JSON.stringify([path, 'file', content]));
     }
@@ -270,7 +270,7 @@ function fingerprint(top: string) {
 
 function worktreeOf(cwd: string) {
   const found = gitOutput(cwd, ['rev-parse', '--show-toplevel']);
-  return found ? realpathSync(found) : undefined;
+  return found !== undefined && found !== '' ? realpathSync(found) : undefined;
 }
 
 function checkBeforeCommit(
@@ -347,9 +347,10 @@ function changedPaths(top: string, commits: Entry[]) {
   const paths = new Set<string>();
   for (const sha of new Set(commits.map((commit) => commit.sha))) {
     const parent = gitOutput(top, ['rev-parse', '--verify', '--quiet', `${sha}^1`]);
-    const listed = parent
-      ? gitText(top, ['diff', '--name-only', '--no-renames', '--no-relative', '-z', parent, sha])
-      : gitText(top, ['diff-tree', '-r', '--root', '--no-commit-id', '--name-only', '-z', sha]);
+    const listed =
+      parent !== undefined && parent !== ''
+        ? gitText(top, ['diff', '--name-only', '--no-renames', '--no-relative', '-z', parent, sha])
+        : gitText(top, ['diff-tree', '-r', '--root', '--no-commit-id', '--name-only', '-z', sha]);
     for (const path of listed.split('\0')) {
       if (path !== '') {
         paths.add(path);

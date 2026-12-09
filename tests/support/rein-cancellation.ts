@@ -77,7 +77,7 @@ export async function cancelWithoutLeftovers(
   env: NodeJS.ProcessEnv = {},
 ) {
   const [executable, ...args] = argv;
-  assert(executable);
+  assert(executable !== undefined && executable !== '');
   const trace = join(f.signalsOutsideRepo, 'cancel-trace.json');
   const child = spawn(executable, args, {
     cwd: f.repo,

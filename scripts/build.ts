@@ -49,7 +49,10 @@ export async function generate() {
   const header = banner + versionLine(version);
   assert(generatedVersion(header) !== undefined, '生成物の先頭行からバージョンを読めません');
   const match = /^bun@(\d+\.\d+\.\d+)$/.exec(String(pkg.packageManager));
-  assert(match?.[1], 'package.jsonのpackageManagerからBunのバージョンを読めません');
+  assert(
+    match?.[1] !== undefined && match[1] !== '',
+    'package.jsonのpackageManagerからBunのバージョンを読めません',
+  );
   assert(isRecord(pkg.devDependencies));
   const mutator = String(pkg.devDependencies['@mizchi/mutator']);
   assert(

@@ -301,9 +301,9 @@ function defaultBase(root) {
     "--short",
     "refs/remotes/origin/HEAD"
   ]);
-  if (remoteHead) {
+  if (remoteHead !== void 0 && remoteHead !== "") {
     const commit = verified(`refs/remotes/${remoteHead}`);
-    return commit ? { base: remoteHead, commit } : { base: null, reason: `origin/HEAD\u306E\u6307\u3059\u5148\u306E${remoteHead}\u304C\u3042\u308A\u307E\u305B\u3093` };
+    return commit !== void 0 && commit !== "" ? { base: remoteHead, commit } : { base: null, reason: `origin/HEAD\u306E\u6307\u3059\u5148\u306E${remoteHead}\u304C\u3042\u308A\u307E\u305B\u3093` };
   }
   for (const [prefix, label] of [
     ["refs/remotes/origin/", "origin/"],
@@ -311,7 +311,7 @@ function defaultBase(root) {
   ]) {
     const found = ["main", "master"].flatMap((name) => {
       const commit = verified(`${prefix}${name}`);
-      return commit ? [{ base: `${label}${name}`, commit }] : [];
+      return commit !== void 0 && commit !== "" ? [{ base: `${label}${name}`, commit }] : [];
     });
     if (found.length === 1 && found[0])
       return found[0];
@@ -395,7 +395,7 @@ function detectPackageManager(root, top, localDeclaration) {
   const names = files.map((file) => file.manager);
   if (typeof declared === "string") {
     const name = declared.split("@")[0];
-    if (!name)
+    if (name === void 0 || name === "")
       return rejectedManager(`${source}\u306EpackageManager\u306E\u5024\u300C${declared}\u300D\u304B\u3089package manager\u3092\u8AAD\u307F\u53D6\u308C\u307E\u305B\u3093`);
     names.unshift(name);
   }
@@ -455,7 +455,7 @@ function readBunSuites(text, root) {
   const suites = new Map;
   for (const suite of elements(report, "testsuite")) {
     const file = suite.attributes.file;
-    assert5(file && file.trim(), "JUnit\u306E\u30C6\u30B9\u30C8\u30D5\u30A1\u30A4\u30EB\u304C\u3042\u308A\u307E\u305B\u3093");
+    assert5(file !== void 0 && file.trim() !== "", "JUnit\u306E\u30C6\u30B9\u30C8\u30D5\u30A1\u30A4\u30EB\u304C\u3042\u308A\u307E\u305B\u3093");
     const owner = repoPath(root, file);
     assert5(!suites.has(owner), `JUnit\u306E\u30D5\u30A1\u30A4\u30EB\u304C\u91CD\u8907\u3057\u3066\u3044\u307E\u3059: ${file}`);
     suites.set(owner, suite);
@@ -491,7 +491,7 @@ var reportedFailureExitCode = 79, cancellationSignals = [
 ], sigkillAfterCancelMs = 1000, pipeCloseWaitMs = 1000;
 function commandRunner(runtime, retryCommand) {
   return async (argv, options = {}) => {
-    assert6(argv[0], "\u5B9F\u884C\u30B3\u30DE\u30F3\u30C9\u304C\u3042\u308A\u307E\u305B\u3093");
+    assert6(argv[0] !== void 0 && argv[0] !== "", "\u5B9F\u884C\u30B3\u30DE\u30F3\u30C9\u304C\u3042\u308A\u307E\u305B\u3093");
     const {
       cwd = process.cwd(),
       env = process.env,
@@ -670,12 +670,11 @@ async function superviseCommand(executable, args, options, command) {
           process.stderr.write(chunk);
         stderr += chunk.slice(0, Math.max(0, keptStderrChars - stderr.length));
       });
-      if (relayed !== null)
-        relay(relayed);
-      else {
+      if (relayed === null) {
         child.stdout?.setEncoding("utf8");
         child.stdout?.on("data", collect);
-      }
+      } else
+        relay(relayed);
       if (!monitorsParent)
         child.on("message", (message) => {
           try {
@@ -742,7 +741,7 @@ function listedFiles(stdout) {
 }
 function projectFile(base, path) {
   const target = resolve2(base, path);
-  return statSync3(target, { throwIfNoEntry: !1 })?.isDirectory() ? join8(target, "tsconfig.json") : target;
+  return statSync3(target, { throwIfNoEntry: !1 })?.isDirectory() === !0 ? join8(target, "tsconfig.json") : target;
 }
 function referencedProjects(tsc, project, repo) {
   const shown = commandJson(tsc, "tsc", ["--showConfig", "-p", project], repo);
@@ -840,7 +839,7 @@ function install(root, inspected, packages) {
     const match = /^(oxlint|oxfmt|fallow)@(\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?)$/.exec(spec);
     assert8(match, `\u81EA\u52D5\u5C0E\u5165\u306Foxlint\u30FBoxfmt\u30FBfallow\u306E\u56FA\u5B9A\u30D0\u30FC\u30B8\u30E7\u30F3\u3060\u3051\u306B\u5BFE\u5FDC\u3057\u307E\u3059: ${spec}`);
     const [, name = "", version] = match;
-    assert8(version);
+    assert8(version !== void 0 && version !== "");
     assert8(!requested.has(name) || requested.get(name) === version, `\u8907\u6570\u306E\u30D0\u30FC\u30B8\u30E7\u30F3\u304C\u6307\u5B9A\u3055\u308C\u3066\u3044\u307E\u3059: ${name}`);
     const current = installed[name];
     assert8(current === void 0 || current === version, `\u65E2\u5B58\u306E\u30D0\u30FC\u30B8\u30E7\u30F3\u3092\u7F6E\u63DB\u3057\u307E\u305B\u3093: ${name}=${current}`);
@@ -893,7 +892,7 @@ function reconcileCommands(config, scripts, feedback) {
   }
   function connect(name, operation, legacy) {
     const command = `${prefix} ${runtimePath} ${operation}`;
-    propose(name, [scripts[name], legacy].find((value) => value?.includes(command)) ?? command);
+    propose(name, [scripts[name], legacy].find((value) => value?.includes(command) === !0) ?? command);
   }
   connect("check:affected", "affected", scripts[affectedScriptNameUntil021]);
   connect("check:classification", "classification");
@@ -914,7 +913,7 @@ function writeFiles(root, updates) {
 function planGeneratedFiles(root, config, manager, mode) {
   const generated = installedFiles((path) => readFileSync2(join9(import.meta.dir, "..", path), "utf8"), manager, config.runner, config.mutation), version = mode === "update" ? generatedVersion(generated.get(runtimePath) ?? "") : void 0, newer = Array.from(mode === "update" ? changedPlacements(root, generated) : [], ({ path, previous, body }) => {
     const placed = generatedVersion(previous ?? ""), bundled = generatedVersion(body);
-    return placed && bundled && !versionAtLeast(bundled, placed) ? `${path}\uFF08${placed}\uFF09` : void 0;
+    return placed !== void 0 && placed !== "" && bundled !== void 0 && bundled !== "" && !versionAtLeast(bundled, placed) ? `${path}\uFF08${placed}\uFF09` : void 0;
   }).filter((path) => path !== void 0), updates = new Map, conflicts = [];
   for (const { path, previous, body } of changedPlacements(root, generated))
     if (previous !== void 0 && (mode === "apply" || gitOutput(root, ["status", "--porcelain", "--untracked-files=all", "--", path]) !== ""))
@@ -1034,14 +1033,14 @@ function parseOptions(args) {
   const values = new Map;
   for (let i = 0;i < args.length; i += 1) {
     const key = args[i];
-    assert8(key, "\u7A7A\u306E\u5F15\u6570\u306F\u6307\u5B9A\u3067\u304D\u307E\u305B\u3093");
+    assert8(key !== void 0 && key !== "", "\u7A7A\u306E\u5F15\u6570\u306F\u6307\u5B9A\u3067\u304D\u307E\u305B\u3093");
     assert8(repeatable.has(key) || !values.has(key), `${key}\u304C\u91CD\u8907\u3057\u3066\u3044\u307E\u3059`);
     const supplied = values.get(key) ?? [];
     values.set(key, supplied);
     if (key === "--update")
       supplied.push("true");
     else {
-      const nextIsAnotherOption = args[i + 1]?.startsWith("-");
+      const nextIsAnotherOption = args[i + 1]?.startsWith("-") === !0;
       supplied.push(nextIsAnotherOption ? "" : args[++i] ?? "");
     }
   }
@@ -1074,7 +1073,7 @@ async function setup(argv) {
     "compare-tests": setupOperation((repo) => compareTests(repo, separator < 0 ? [] : argv.slice(separator + 1)), "--"),
     "test-targets": setupOperation((repo) => testTargets(repo, { tsconfigs, linter, lintPaths }, setupRunner("setup.mjs test-targets\u3092\u540C\u3058\u5F15\u6570\u3067\u518D\u5B9F\u884C")), "--tsconfig", "--linter", "--lint-path")
   }, operation = name === "apply" && values.delete("--update") ? "apply --update" : name, definition = Object.hasOwn(operations, operation) && operations[operation];
-  assert8(definition, "\u64CD\u4F5C\u306Finspect\u30FBinstall\u30FBapply\u30FBcompare-tests\u30FBtest-targets\u3067\u3059");
+  assert8(definition !== !1 && definition !== void 0, "\u64CD\u4F5C\u306Finspect\u30FBinstall\u30FBapply\u30FBcompare-tests\u30FBtest-targets\u3067\u3059");
   for (const [key, supplied] of values) {
     assert8(key === "--repo" || definition.options.includes(key), `${operation}\u3067\u306F${key}\u3092\u6307\u5B9A\u3067\u304D\u307E\u305B\u3093`);
     assert8(supplied.every((value) => value.trim()), `${key}\u306E\u5024\u304C\u3042\u308A\u307E\u305B\u3093`);

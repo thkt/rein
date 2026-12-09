@@ -447,7 +447,7 @@ function assertUnrecorded(root: string, key: string) {
   }
   assert(
     reason === undefined,
-    `この鍵は${mutantsRecordFile}に記録されています${reason ? `（${reason}）` : ''}。記録にある鍵は、壊し方を実行せずに止めます。記録から外すと、結果を標準出力に書きます: ${key}`,
+    `この鍵は${mutantsRecordFile}に記録されています${reason !== undefined && reason !== '' ? `（${reason}）` : ''}。記録にある鍵は、壊し方を実行せずに止めます。記録から外すと、結果を標準出力に書きます: ${key}`,
   );
 }
 
@@ -471,7 +471,7 @@ async function mutationReport(
   }
   const report: MutationReport = { survived: [], uncovered: [], timedOut: [], errors: [] };
   for (const { item, outcome } of judged) {
-    if (errors?.has(item.key)) {
+    if (errors?.has(item.key) === true) {
       continue;
     }
     if (typeof outcome !== 'string') {

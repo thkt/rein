@@ -33,7 +33,7 @@ export function readBunSuites(text: string, root: string) {
   const suites = new Map<string, Bun.XML.Node>();
   for (const suite of elements(report, 'testsuite')) {
     const file = suite.attributes.file;
-    assert(file && file.trim(), 'JUnitのテストファイルがありません');
+    assert(file !== undefined && file.trim() !== '', 'JUnitのテストファイルがありません');
     const owner = repoPath(root, file);
     assert(!suites.has(owner), `JUnitのファイルが重複しています: ${file}`);
     suites.set(owner, suite);
@@ -51,7 +51,9 @@ function suiteResult(root: string, owner: string, suite: Bun.XML.Node) {
   let failedCases = 0;
   for (const item of cases) {
     assert(
-      item.attributes.file && repoPath(root, item.attributes.file) === owner,
+      item.attributes.file !== undefined &&
+        item.attributes.file !== '' &&
+        repoPath(root, item.attributes.file) === owner,
       `JUnitのtestcaseのファイルが一致しません: ${file}`,
     );
     if (elements(item, 'failure').length > 0 || elements(item, 'error').length > 0) {

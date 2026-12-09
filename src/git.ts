@@ -55,9 +55,9 @@ export function defaultBase(root: string): DefaultBase {
     '--short',
     'refs/remotes/origin/HEAD',
   ]);
-  if (remoteHead) {
+  if (remoteHead !== undefined && remoteHead !== '') {
     const commit = verified(`refs/remotes/${remoteHead}`);
-    return commit
+    return commit !== undefined && commit !== ''
       ? { base: remoteHead, commit }
       : { base: null, reason: `origin/HEADの指す先の${remoteHead}がありません` };
   }
@@ -67,7 +67,7 @@ export function defaultBase(root: string): DefaultBase {
   ]) {
     const found = ['main', 'master'].flatMap((name) => {
       const commit = verified(`${prefix}${name}`);
-      return commit ? [{ base: `${label}${name}`, commit }] : [];
+      return commit !== undefined && commit !== '' ? [{ base: `${label}${name}`, commit }] : [];
     });
     if (found.length === 1 && found[0]) {
       return found[0];
