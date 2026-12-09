@@ -33,6 +33,7 @@ import {
   temporaryEntries,
   withoutKeys,
 } from './support/mutator.ts';
+import { alive, waitFor } from './support/rein-cancellation.ts';
 import { expectFailure, expectSuccess } from './support/command-exit.ts';
 import { useGeneratedSkill } from './support/rein-skill.ts';
 import { mutationTestFiles } from '../src/classification.ts';
@@ -1233,9 +1234,10 @@ test('cli', () => {
       expect(String(result.report.unobserved)).toContain('時間の上限');
       const pids = readFileSync(pidLog, 'utf8').split('\n').filter(Boolean).map(Number);
       expect(pids.length).toBeGreaterThanOrEqual(4);
-      for (const pid of pids) {
-        expect(() => process.kill(pid, 0)).toThrow(expect.objectContaining({ code: 'ESRCH' }));
-      }
+      await waitFor(
+        () => pids.every((pid) => !alive(pid)),
+        () => `時間の上限の後も動いているプロセス: ${pids.filter(alive).join(', ')}`,
+      );
       expect(copiesLeft(f)).toEqual([]);
     },
   );

@@ -41,10 +41,12 @@ test('Vitestの報告からは、assertionResultsにfailedを持つファイル�
   expect(failedVitestFiles(report, root)).toEqual(['test/b.test.ts', 'test/d.test.ts']);
 });
 
-test('Vitestの報告がJSONでないか、testResultsが配列でないか、ファイルの名前が写しの中のパスでなければ、読めないことを返す', () => {
-  expect(failedVitestFiles('not json', root)).toBeUndefined();
-  expect(failedVitestFiles(JSON.stringify({ testResults: {} }), root)).toBeUndefined();
-  expect(
+test('Vitestの報告がJSONでないか、testResultsが配列でないか、ファイルの名前が写しの中のパスでなければ、エラーで止まる', () => {
+  expect(() => failedVitestFiles('not json', root)).toThrow(SyntaxError);
+  expect(() => failedVitestFiles(JSON.stringify({ testResults: {} }), root)).toThrow(
+    'VitestのtestResultsが配列ではありません',
+  );
+  expect(() =>
     failedVitestFiles(
       JSON.stringify({
         testResults: [
@@ -53,5 +55,5 @@ test('Vitestの報告がJSONでないか、testResultsが配列でないか、�
       }),
       root,
     ),
-  ).toBeUndefined();
+  ).toThrow('写しの外のテストファイルです: /elsewhere/x.test.ts');
 });

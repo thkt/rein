@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict';
 import { relativeInside } from './config.ts';
-import { assertObject, isRecord, tryRead } from './values.ts';
+import { assertObject, isRecord } from './values.ts';
 
-function readFailedFiles(text: string, root: string) {
+export function failedVitestFiles(text: string, root: string) {
   const report: unknown = JSON.parse(text);
   assertObject(report);
   assert(Array.isArray(report.testResults), 'VitestのtestResultsが配列ではありません');
@@ -21,8 +21,4 @@ function readFailedFiles(text: string, root: string) {
     }
   }
   return failed;
-}
-
-export function failedVitestFiles(text: string, root: string) {
-  return tryRead(() => readFailedFiles(text, root));
 }

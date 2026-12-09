@@ -1866,7 +1866,7 @@ import { tmpdir as tmpdir3 } from "node:os";
 import { basename, dirname as dirname6, join as join12, relative as relative4 } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import assert11 from "node:assert/strict";
-function readFailedFiles(text, root) {
+function failedVitestFiles(text, root) {
   const report = JSON.parse(text);
   assertObject(report);
   assert11(Array.isArray(report.testResults), "VitestのtestResultsが配列ではありません");
@@ -1883,9 +1883,6 @@ function readFailedFiles(text, root) {
     }
   }
   return failed;
-}
-function failedVitestFiles(text, root) {
-  return tryRead(() => readFailedFiles(text, root));
 }
 var gitLocationVariables = new Set([
   "GIT_DIR",
@@ -2006,7 +2003,7 @@ function bunRunner(config, tests) {
     report: { label: "JUnit", file: "report.xml" },
     baselineCommand: testCommand(tests),
     command: (copy, files) => [...testCommand(files), copy.report],
-    failedFiles: (text, root) => tryRead(() => failedBunFiles(text, root))
+    failedFiles: failedBunFiles
   };
 }
 function vitestRunner(config, tests) {
@@ -2043,10 +2040,7 @@ function listedFiles(files) {
 async function judgeInCopy(request) {
   const { root, config, run, env } = request;
   const runner = config.runner === "bun" ? bunRunner(config, request.tests) : vitestRunner(config, request.tests);
-  const failedFiles = (copy) => {
-    const text = tryRead(() => readFileSync3(copy.report, "utf8"));
-    return text === undefined ? undefined : runner.failedFiles(text, copy.root);
-  };
+  const failedFiles = (copy) => tryRead(() => runner.failedFiles(readFileSync3(copy.report, "utf8"), copy.root));
   let cancelled;
   const onSignal = (signal) => {
     cancelled ??= signal;
