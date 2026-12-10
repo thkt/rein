@@ -239,13 +239,7 @@ function prepareCursor(session: string, top: string, notices: string[]) {
     if (existsSync(path)) {
       return true;
     }
-    const created = writeState(path, cursorText(reflogEntries(top)), false);
-    const logging = gitOutput(top, ['config', '--type=bool', '--get', 'core.logAllRefUpdates']);
-    if (created && logging === 'false') {
-      notices.push(
-        'rein commit hook: core.logAllRefUpdatesがfalseのため、commitの後の検査はこのrepoのcommitを見つけられないことがあります',
-      );
-    }
+    writeState(path, cursorText(reflogEntries(top)), false);
     return true;
   });
   return prepared === true;
