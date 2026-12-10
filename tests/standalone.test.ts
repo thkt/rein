@@ -228,18 +228,14 @@ test('導入先に置くlintの手順は、見出しを持ち、ほかの手順�
   expect(procedure).not.toMatch(/\]\((?!https:)[^)]*\)/);
 });
 
-test('導入先に置くlintの手順の終わり方の節は、見直した規則、候補、採らなかった指摘の欄をこの順で決める', async () => {
-  const procedure = await bundledReference('improve-lint.md');
-  const section = /\n## 終わり方\n([\s\S]*?)(?=\n## )/.exec(procedure)?.[1] ?? '';
-  const positions = ['「見直した規則」', '「候補」', '「採らなかった指摘」'].map((field) =>
-    section.indexOf(field),
-  );
-  expect(
-    positions.every((position) => position >= 0),
-    positions.join(','),
-  ).toBe(true);
-  expect(positions).toEqual(positions.toSorted((a, b) => a - b));
-});
+for (const name of ['improve-tests.md', 'improve-lint.md']) {
+  test(`導入先に置く${name}は、終わり方を最後の行に書かせない`, async () => {
+    const procedure = await bundledReference(name);
+    for (const removed of ['終わり方', 'improve-tests: exit', 'improve-lint: exit']) {
+      expect(procedure).not.toContain(removed);
+    }
+  });
+}
 
 test('導入先に置くlintの手順は、判別の基準の例を1か所だけ持ち、指摘を数える節の中に置く', async () => {
   const procedure = await bundledReference('improve-lint.md');
@@ -268,7 +264,7 @@ async function improveUsageForms() {
   const forms = [...usage.stderr.matchAll(/「(improve [^」]+)」/g)].map((match) =>
     String(match[1]),
   );
-  expect(forms, usage.stderr).toHaveLength(6);
+  expect(forms, usage.stderr).toHaveLength(8);
   return forms;
 }
 
@@ -277,6 +273,9 @@ for (const [name, kind, heading] of [
   ['improve-lint.md', 'lint', '足した規則'],
   ['improve-lint.md', 'review', '見直した規則'],
   ['improve-lint.md', 'review', '判断と理由'],
+  ['improve-lint.md', 'report', '見直した規則'],
+  ['improve-lint.md', 'report', '候補'],
+  ['improve-lint.md', 'report', '採らなかった指摘'],
 ] as const) {
   test(`${name}が名前で引く「${heading}」の節は、improve body ${kind}の雛形の見出しにある`, async () => {
     const template = spawnSync(
@@ -291,7 +290,7 @@ for (const [name, kind, heading] of [
   });
 }
 
-test('改善の手順とlintの手順が書くimproveの呼び方は、runtimeの使い方の表示と一致し、自分の種類のstartとprを持ち、相手の種類を持たない', async () => {
+test('改善の手順とlintの手順が書くimproveの呼び方は、runtimeの使い方の表示と一致し、自分の種類のstartとprとfinishを持ち、相手の種類を持たない', async () => {
   const forms = await improveUsageForms();
   for (const [name, own, other] of [
     ['improve-tests.md', 'tests', 'lint'],
@@ -313,7 +312,11 @@ test('改善の手順とlintの手順が書くimproveの呼び方は、runtime�
       name,
     ).toBe(true);
     expect(
-      written.filter((call) => new RegExp(`^improve (start|pr) ${other}( |$)`).test(call)),
+      written.some((call) => call.startsWith(`improve finish ${own} `)),
+      name,
+    ).toBe(true);
+    expect(
+      written.filter((call) => new RegExp(`^improve (start|pr|finish) ${other}( |$)`).test(call)),
       name,
     ).toEqual([]);
   }

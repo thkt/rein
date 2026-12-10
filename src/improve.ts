@@ -1,9 +1,8 @@
 import assert from 'node:assert/strict';
 import { execFile, spawn, spawnSync } from 'node:child_process';
 import { once } from 'node:events';
-import { existsSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
-import { join, posix, relative, resolve } from 'node:path';
-import { createInterface } from 'node:readline';
+import { existsSync, mkdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { dirname, join, posix, relative, resolve } from 'node:path';
 import { isDeepStrictEqual, parseArgs, promisify } from 'node:util';
 import { readConfig } from './config.ts';
 import { changesWithStatus, gitText } from './git.ts';
@@ -11,10 +10,10 @@ import { packageScripts } from './inspect.ts';
 import type { PackageManager } from './installed.ts';
 import { lockfileNames } from './lockfiles.ts';
 import { assertNoChangesOutsideImprovement } from './mutation.ts';
-import { assertObject, isRecord, readObject } from './values.ts';
+import { assertObject, hasErrorCode, isRecord, readObject } from './values.ts';
 
 const usage =
-  'improveは「improve start <tests|lint>」か「improve findings」か「improve ast-grep-init」か「improve body <tests|lint|review>」か「improve pr <tests|lint> --title <題> --body-file <本文のファイル> [--path <変えたパス>]...」か「improve run <tests|lint> [--module <モジュールのpathspec>]... -- <エージェントのコマンド>」の形で呼びます';
+  'improveは「improve start <tests|lint>」か「improve findings」か「improve ast-grep-init」か「improve body <tests|lint|review|report>」か「improve pr <tests|lint> --title <題> --body-file <本文のファイル> [--path <変えたパス>]...」か「improve run <tests|lint> [--module <モジュールのpathspec>]... -- <エージェントのコマンド>」か「improve finish tests --exit <0|1>」か「improve finish lint --exit <0|1> --body-file <報告のファイル>」の形で呼びます';
 
 const branchPrefixes = { tests: 'rein/improve-tests-', lint: 'rein/improve-lint-' } as const;
 
@@ -91,6 +90,20 @@ const bodySections = {
       '限定、書き方の修正、撤回を提案する規則ごとに、違反の例、許容の例、既存のコードの診断の件数を、変える前と後で並べる',
     ],
     ['利用者に尋ねたいこと', '保留にした規則で、確かめたい点'],
+  ],
+  report: [
+    [
+      '見直した規則',
+      '規則ごとに、規則の名前、判断、理由。保留では確かめたい点。中身を集める前に終わったら「<理由>のため数えていない」',
+    ],
+    [
+      '候補',
+      '閾値に届かない指摘の中身と、指摘が出たPRの番号。中身を集める前に終わったら「<理由>のため数えていない」',
+    ],
+    [
+      '採らなかった指摘',
+      'PRの本文が直さなかった、または採らなかったと書いた指摘の中身と、指摘が出たPRの番号。規則にするかは利用者が決める。中身を集める前に終わったら「<理由>のため数えていない」',
+    ],
   ],
 } as const;
 
@@ -418,18 +431,23 @@ type PullRequest = { title: string; bodyFile: string; paths: string[] };
 const codeFile = /\.(?:[cm]?[jt]s|[jt]sx)$/;
 const configFile = /(?:^|\/)(?:\.[^/]+|[^/]+\.config\.[^/]+)$/;
 
-async function openPullRequest(
-  root: string,
-  kind: Kind,
-  manager: PackageManager,
-  { title, bodyFile, paths }: PullRequest,
-) {
+function fileOutsideCheckout(root: string, bodyFile: string) {
   const top = realpathSync(gitText(root, ['rev-parse', '--show-toplevel']).trim());
   const body = realpathSync(resolve(root, bodyFile));
   assert(
     relative(top, body).startsWith('..'),
     `--body-fileはcheckoutの外に置いてください: ${bodyFile}`,
   );
+  return body;
+}
+
+async function openPullRequest(
+  root: string,
+  kind: Kind,
+  manager: PackageManager,
+  { title, bodyFile, paths }: PullRequest,
+) {
+  const body = fileOutsideCheckout(root, bodyFile);
   assertBodyFilled(readFileSync(body, 'utf8'), kind);
   const feedback = spawnSync(manager, ['run', 'check:feedback'], {
     cwd: root,
@@ -479,7 +497,59 @@ const procedures = {
   lint: 'scripts/rein/improve-lint.md',
 } as const;
 
+function resultPath(root: string) {
+  return resolve(
+    root,
+    gitText(root, ['rev-parse', '--git-dir']).trim(),
+    'rein/improve-result.json',
+  );
+}
+
+function finish(root: string, kind: Kind, exit: 0 | 1, bodyFile: string | undefined) {
+  let report: string | undefined;
+  if (bodyFile !== undefined) {
+    report = readFileSync(fileOutsideCheckout(root, bodyFile), 'utf8');
+    const problems = bodyProblems(report, 'report');
+    assert(
+      problems.length === 0,
+      `報告が「improve body report」の雛形の節を持っていません: ${problems.join('、')}`,
+    );
+  }
+  const path = resultPath(root);
+  mkdirSync(dirname(path), { recursive: true });
+  writeFileSync(path, `${JSON.stringify({ kind, exit, report })}\n`);
+  return report;
+}
+
+function readResult(path: string, kind: Kind) {
+  let result: unknown;
+  try {
+    result = JSON.parse(readFileSync(path, 'utf8'));
+  } catch (error) {
+    assert(
+      !hasErrorCode(error, 'ENOENT'),
+      `エージェントが「improve finish ${kind}」を呼ばずに終わりました`,
+    );
+    throw new Error(`improve finishの結果を読めません: ${path}`, { cause: error });
+  }
+  assert(
+    isRecord(result) && (result.exit === 0 || result.exit === 1),
+    `improve finishの結果を読めません: ${path}`,
+  );
+  assert(
+    result.kind === kind,
+    `エージェントが「improve finish ${String(result.kind)}」を呼びました。「improve finish ${kind}」ではありません`,
+  );
+  assert(
+    kind === 'tests' || typeof result.report === 'string',
+    `improve finishの結果に報告がありません: ${path}`,
+  );
+  return { exit: result.exit, report: kind === 'lint' ? String(result.report) : undefined };
+}
+
 async function runAgent(root: string, kind: Kind, modulePathspecs: string[], command: string[]) {
+  const result = resultPath(root);
+  rmSync(result, { force: true });
   gitText(root, ['fetch', 'origin']);
   gitText(root, ['checkout', '--detach', `origin/${await defaultBranch(root)}`]);
   const prompt = [`${procedures[kind]}の手順に従ってください。`];
@@ -510,28 +580,30 @@ async function runAgent(root: string, kind: Kind, modulePathspecs: string[], com
     prompt.push(`モジュール: ${modules.join(' ')}`);
   }
   const [file = '', ...leading] = command;
-  const agent = spawn(file, [...leading, prompt.join('')], {
-    cwd: root,
-    stdio: ['inherit', 'pipe', 'inherit'],
-  });
-  agent.stdout.pipe(process.stdout, { end: false });
-  const reported = new RegExp(`^improve-${kind}: exit ([01])$`);
-  const lastReported = async () => {
-    let code = 1;
-    for await (const line of createInterface({ input: agent.stdout })) {
-      code = Number(reported.exec(line)?.[1] ?? code);
+  const agent = spawn(file, [...leading, prompt.join('')], { cwd: root, stdio: 'inherit' });
+  await once(agent, 'close');
+  try {
+    const { exit, report } = readResult(result, kind);
+    if (report !== undefined) {
+      console.log(report);
     }
-    return code;
-  };
-  const [code] = await Promise.all([lastReported(), once(agent, 'close')]);
-  process.exitCode = code;
+    process.exitCode = exit;
+  } finally {
+    rmSync(result, { force: true });
+  }
 }
 
 type Call = {
   root: string;
   manager: PackageManager;
   kind: string | undefined;
-  options: { title?: string; 'body-file'?: string; path?: string[]; module?: string[] };
+  options: {
+    title?: string;
+    'body-file'?: string;
+    path?: string[];
+    module?: string[];
+    exit?: string;
+  };
   command: string[] | undefined;
 };
 
@@ -551,7 +623,10 @@ const actions: Record<string, (call: Call) => unknown> = {
   },
   body(call) {
     const { kind } = call;
-    assert((kind === 'review' || isKind(kind)) && optionsWithin(call, []), usage);
+    assert(
+      (kind === 'review' || kind === 'report' || isKind(kind)) && optionsWithin(call, []),
+      usage,
+    );
     return bodyTemplate(kind);
   },
   start(call) {
@@ -585,6 +660,18 @@ const actions: Record<string, (call: Call) => unknown> = {
     );
     return runAgent(call.root, kind, modules, command);
   },
+  finish(call) {
+    const { kind } = call;
+    const { exit, 'body-file': bodyFile } = call.options;
+    assert(
+      isKind(kind) &&
+        (exit === '0' || exit === '1') &&
+        (kind === 'tests' || (bodyFile !== undefined && bodyFile !== '')) &&
+        optionsWithin(call, ['exit', ...(kind === 'lint' ? ['body-file'] : [])]),
+      usage,
+    );
+    return finish(call.root, kind, exit === '0' ? 0 : 1, bodyFile);
+  },
 };
 
 export function improve(root: string, args: string[], manager: PackageManager) {
@@ -598,6 +685,7 @@ export function improve(root: string, args: string[], manager: PackageManager) {
       'body-file': { type: 'string' },
       path: { type: 'string', multiple: true },
       module: { type: 'string', multiple: true },
+      exit: { type: 'string' },
     },
   });
   const [action = '', kind, ...rest] = positionals;

@@ -4,19 +4,17 @@
 
 呼び出す側は、既定のブランチの最新のcommitをcheckoutし、改善するモジュールの一覧を渡す。1モジュールの`mutation`に掛けてよい時間の上限も渡せる。モジュールは`package.json`のディレクトリからのパスで渡す。コマンドは、`package.json`のあるディレクトリで実行する。
 
-## 終わり方
-
-手順は、最後の行に`improve-tests: exit 0`か`improve-tests: exit 1`を書いて終わる。呼び出す側は、この行の数字を終了コードにする。この手順で「終了0で終わる」「非ゼロで終わる」と書いた箇所は、それぞれこの行の`0`と`1`を指す。
-
 ## コマンドの呼び方
 
 `mutation`と`check:feedback`は、導入先のpackage managerのscriptとして呼ぶ。npmとpnpmでは`-s`を付け、標準出力を一覧のJSONだけにする。`improve`は`node scripts/rein/runtime.mjs improve start tests`の形で呼ぶ。`.rein.json`の`runner`が`bun`なら、`node`の代わりに`bun`で起こす。
 
+手順は、最後に`improve finish tests --exit 0`か`improve finish tests --exit 1`を実行して終わる。呼び出す側は、最後に実行したときの`--exit`の数字を終了コードにする。
+
 ## 始める前の確認
 
-呼び出す側がモジュールの一覧を渡していなければ、何も変えずに非ゼロで終わる。渡していれば`improve start tests`を実行する。非ゼロで終われば、何も変えずに非ゼロで終わる。
+呼び出す側がモジュールの一覧を渡していなければ、何も変えずに`improve finish tests --exit 1`を実行して終わる。渡していれば`improve start tests`を実行する。非ゼロで終われば、何も変えずに`improve finish tests --exit 1`を実行して終わる。
 
-結果の`proceed`が`false`なら、改善のPRが開いているので、何も変えずに終了0で終わる。前の提案を利用者が判断する前に、同じ壊し方の提案を重ねないためである。lintの規則の提案のPRも数えるのは、改善のPRを同時に1件だけ開くためである。
+結果の`proceed`が`false`なら、改善のPRが開いているので、何も変えずに`improve finish tests --exit 0`を実行して終わる。前の提案を利用者が判断する前に、同じ壊し方の提案を重ねないためである。lintの規則の提案のPRも数えるのは、改善のPRを同時に1件だけ開くためである。
 
 ## モジュールごとの実行
 
@@ -48,6 +46,6 @@ HEADにあるスナップショットのファイル（`__snapshots__/`など）
 
 ## PRを作る
 
-埋めた壊し方と記録へ足した壊し方が1件もなければ、PRを作らない。あれば、`improve body tests`が出す雛形を埋めた本文をcheckoutの外の一時ファイルに書き、`improve pr tests --title '<題>' --body-file '<本文のファイル>'`を実行する。非ゼロで終われば、PRを作らずに非ゼロで終わる。
+埋めた壊し方と記録へ足した壊し方が1件もなければ、PRを作らない。あれば、`improve body tests`が出す雛形を埋めた本文をcheckoutの外の一時ファイルに書き、`improve pr tests --title '<題>' --body-file '<本文のファイル>'`を実行する。非ゼロで終われば、PRを作らずに`improve finish tests --exit 1`を実行して終わる。
 
-PRはdraftのままにし、mergeしない。未完了のモジュールがあれば非ゼロ、なければ終了0で終わる。
+PRはdraftのままにし、mergeしない。未完了のモジュールがあれば`improve finish tests --exit 1`、なければ`improve finish tests --exit 0`を実行して終わる。
