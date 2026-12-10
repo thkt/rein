@@ -65,4 +65,4 @@ bun ${CLAUDE_SKILL_DIR}/scripts/setup.mjs inspect --repo /absolute/project
 - `apply`がGitルートのAGENTS.mdにある以前の版の指示の行を表示したら、その行を利用者に示し、消すかを確かめる。
 - Codexでは`/hooks`で同梱のcommit hookを承認する。旧手順で追加した`scripts/feedback-hook.sh`とClaude・Codexのhook設定の該当項目を外し、二重実行を避ける。hookを切る場合は導入版を更新してから`"commitHook": false`を設定する。
 - 関連選択の確認で変えたソースと、選ばれたテストを報告する。調べた入力の扱い（ignoredChanges・globalChanges・dependencies・残したもの）と、型検査やlintの対象外・確認できなかった項目を「パス・種類・理由」の表にまとめる。
-- `mutation`の値によらず、[CIやスケジュールからの起動](references/mutation.md)を案内する。`apply`は、`mutation`が`false`でもlintの規則の提案の手順を置く。
+- `mutation`の値によらず、[CIやスケジュールからの起動](references/mutation.md)を案内する。

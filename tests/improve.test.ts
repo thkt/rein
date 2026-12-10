@@ -1,0 +1,1242 @@
+import { expect, test } from 'bun:test';
+import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
+import { existsSync } from 'node:fs';
+import { chmod, mkdir, readFile, unlink, writeFile } from 'node:fs/promises';
+import { join } from 'node:path';
+import { packageManagerToken } from '../src/installed.ts';
+import { expectFailure, expectSuccess } from './support/command-exit.ts';
+import { isRecord } from './support/json.ts';
+import {
+  config,
+  files,
+  fixture,
+  header,
+  installed,
+  installedFixture,
+  run,
+} from './support/rein-batch.ts';
+import type { Fixture } from './support/rein-batch.ts';
+import { skillSetup, useGeneratedSkill } from './support/rein-skill.ts';
+import { baseEnv, commitFixture, git } from './support/runner-affected.ts';
+import { useDefaultTimeout } from './support/default-timeout.ts';
+
+useDefaultTimeout();
+useGeneratedSkill();
+
+type Responses = Record<string, string | { status: number; stderr: string }>;
+
+const authenticated = { 'auth status': '' };
+const defaultBranchIsMain = { 'repo view --json defaultBranchRef': 'main\n' };
+const pullRequestUrl = 'https://github.com/owner/repo/pull/7';
+
+async function fakeGh(f: Fixture, responses: Responses) {
+  const bin = join(f.signalsOutsideRepo, 'bin');
+  await mkdir(bin, { recursive: true });
+  const calls = join(f.signalsOutsideRepo, 'gh-calls.log');
+  const answers = join(f.signalsOutsideRepo, 'gh-responses.json');
+  await writeFile(calls, '');
+  await writeFile(answers, JSON.stringify(responses));
+  const command = join(bin, 'gh');
+  await writeFile(
+    command,
+    `#!${process.execPath}
+import { appendFileSync, readFileSync } from 'node:fs';
+const args = process.argv.slice(2).join(' ');
+appendFileSync(${JSON.stringify(calls)}, args + '\\n');
+const responses = JSON.parse(readFileSync(${JSON.stringify(answers)}, 'utf8'));
+const prefix = Object.keys(responses)
+  .filter((candidate) => args.startsWith(candidate))
+  .sort((a, b) => b.length - a.length)[0];
+if (prefix === undefined) {
+  console.error('fakeのghが知らない呼び出し: ' + args);
+  process.exit(1);
+}
+const response = responses[prefix];
+if (typeof response === 'string') {
+  process.stdout.write(response);
+} else {
+  console.error(response.stderr);
+  process.exit(response.status);
+}
+`,
+  );
+  await chmod(command, 0o755);
+  return {
+    env: {
+      PATH: `${bin}:${baseEnv(f).PATH}`,
+      GIT_AUTHOR_NAME: 'test',
+      GIT_AUTHOR_EMAIL: 'test@example.com',
+      GIT_COMMITTER_NAME: 'test',
+      GIT_COMMITTER_EMAIL: 'test@example.com',
+    },
+    calls: async () => (await readFile(calls, 'utf8')).split('\n').filter(Boolean),
+  };
+}
+
+async function fakeCommand(f: Fixture, name: string, body: string) {
+  const bin = join(f.signalsOutsideRepo, 'bin');
+  await mkdir(bin, { recursive: true });
+  const command = join(bin, name);
+  await writeFile(command, `#!${process.execPath}\n${body}`);
+  await chmod(command, 0o755);
+  return `${bin}:${baseEnv(f).PATH}`;
+}
+
+async function fakeManager(f: Fixture, manager: string) {
+  const log = join(f.signalsOutsideRepo, 'install-args.json');
+  const PATH = await fakeCommand(
+    f,
+    manager,
+    `import { readFileSync, writeFileSync } from 'node:fs';
+writeFileSync(${JSON.stringify(log)}, JSON.stringify(process.argv.slice(2)));
+if (process.env.INSTALL_FAILS === '1') process.exit(1);
+const pkg = JSON.parse(readFileSync('package.json', 'utf8'));
+pkg.devDependencies = { ...pkg.devDependencies, '@ast-grep/cli': '0.40.0' };
+writeFileSync('package.json', JSON.stringify(pkg));
+`,
+  );
+  return { env: { PATH }, log };
+}
+
+async function installRuntimeFor(f: Fixture, manager: string) {
+  const generated = await readFile(join(skillSetup, '../runtime.mjs'), 'utf8');
+  await writeFile(
+    join(f.repo, 'scripts/rein/runtime.mjs'),
+    generated.replaceAll(packageManagerToken, manager),
+  );
+  if (manager !== 'bun') {
+    commitFixture(f.repo, `${manager}のruntime`);
+  }
+}
+
+async function readPackage(f: Fixture) {
+  const pkg: unknown = JSON.parse(await readFile(join(f.repo, 'package.json'), 'utf8'));
+  assert(isRecord(pkg) && isRecord(pkg.scripts) && isRecord(pkg.devDependencies));
+  return { ...pkg, scripts: pkg.scripts, devDependencies: pkg.devDependencies };
+}
+
+function improve(f: Fixture, args: string[], env: NodeJS.ProcessEnv) {
+  return run(f, ['scripts/rein/runtime.mjs', 'improve', ...args], env, 60_000);
+}
+
+function parsed(stdout: string): Record<string, unknown> {
+  const value: unknown = JSON.parse(stdout);
+  assert(isRecord(value));
+  return value;
+}
+
+async function setScript(f: Fixture, name: string, command: string | undefined) {
+  const path = join(f.repo, 'package.json');
+  const pkg: unknown = JSON.parse(await readFile(path, 'utf8'));
+  assert(isRecord(pkg) && isRecord(pkg.scripts));
+  const { [name]: _removed, ...rest } = pkg.scripts;
+  pkg.scripts = command === undefined ? rest : { ...rest, [name]: command };
+  await writeFile(path, JSON.stringify(pkg));
+  commitFixture(f.repo, `script ${name}`);
+}
+
+function addOrigin(f: Fixture) {
+  const origin = join(f.signalsOutsideRepo, 'origin.git');
+  git(f.signalsOutsideRepo, 'init', '--bare', '-b', 'main', origin);
+  git(f.repo, 'remote', 'add', 'origin', origin);
+  git(f.repo, 'push', 'origin', 'main');
+  return origin;
+}
+
+function branchesOf(origin: string) {
+  return git(origin, 'branch', '--format=%(refname:short)').split('\n').filter(Boolean);
+}
+
+const bodyHeadings = {
+  tests: ['埋めた壊し方', '記録へ足した壊し方', '埋めていない壊し方', '飛ばしたモジュール'],
+  lint: [
+    '足した規則',
+    '元になった指摘',
+    '規則を確かめた結果',
+    '閾値に届かない候補',
+    '表せなかった指摘',
+  ],
+  review: ['見直した規則', '判断と理由', '変える前と後の診断の件数', '利用者に尋ねたいこと'],
+};
+
+async function writeBody(f: Fixture, text: string) {
+  const path = join(f.signalsOutsideRepo, 'body.md');
+  await writeFile(path, text);
+  return path;
+}
+
+function filledBody(headings: string[]) {
+  return headings.map((heading) => `## ${heading}\n\nなし\n`).join('\n');
+}
+
+function bodyFile(f: Fixture, kind: keyof typeof bodyHeadings) {
+  return writeBody(f, filledBody(bodyHeadings[kind]));
+}
+
+const passingTest = `${header}test('a', () => expect(2).toBe(2));\n`;
+
+for (const [kind, script] of [
+  ['tests', 'mutation'],
+  ['lint', 'check:feedback'],
+] as const) {
+  test(`improve start ${kind}は、package.jsonのscriptsに${script}が無いと、ghを呼ばずに終了1で終わる`, async () => {
+    await installedFixture(files, async (f) => {
+      await setScript(f, script, undefined);
+      const gh = await fakeGh(f, {});
+
+      const result = expectFailure(improve(f, ['start', kind], gh.env));
+
+      expect(result.stderr).toContain(`package.jsonのscriptsに${script}がありません`);
+      expect(await gh.calls()).toEqual([]);
+    });
+  });
+}
+
+test('improve startは、作業ツリーに変更があると、ghを呼ばずに終了1で終わり、変更のあるパスを示す', async () => {
+  await installedFixture(files, async (f) => {
+    await writeFile(join(f.repo, 'src/input.ts'), 'export const value = 2;\n');
+    const gh = await fakeGh(f, {});
+
+    const result = expectFailure(improve(f, ['start', 'tests'], gh.env));
+
+    expect(result.stderr).toContain('作業ツリーに変更があります');
+    expect(result.stderr).toContain('src/input.ts');
+    expect(await gh.calls()).toEqual([]);
+  });
+});
+
+test('improve startは、ghが認証されていないと、開いているPRを数えずに終了1で終わる', async () => {
+  await installedFixture(files, async (f) => {
+    const gh = await fakeGh(f, {
+      'auth status': { status: 1, stderr: 'You are not logged into any GitHub hosts.' },
+    });
+
+    const result = expectFailure(improve(f, ['start', 'lint'], gh.env));
+
+    expect(result.stderr).toContain('You are not logged into any GitHub hosts.');
+    expect(await gh.calls()).toEqual(['auth status']);
+  });
+});
+
+for (const open of ['rein/improve-tests-20260101000000', 'rein/improve-lint-20260101000000']) {
+  test(`improve start testsは、${open}のPRが開いていると、proceedをfalseにして終了0で終わる`, async () => {
+    await installedFixture(files, async (f) => {
+      const gh = await fakeGh(f, {
+        ...authenticated,
+        'pr list --state open': JSON.stringify([
+          { headRefName: 'feat/other' },
+          { headRefName: open },
+        ]),
+      });
+
+      const result = expectSuccess(improve(f, ['start', 'tests'], gh.env));
+
+      expect(parsed(result.stdout)).toEqual({ proceed: false, openPullRequests: [open] });
+    });
+  });
+}
+
+const managers = [
+  ['bun', 'bun run check:feedback', 'bun x ast-grep', ['add', '--dev', '--exact', '--trust']],
+  ['npm', 'npm run check:feedback', 'npx ast-grep', ['install', '--save-dev', '--save-exact']],
+  [
+    'pnpm',
+    'pnpm check:feedback',
+    'pnpm exec ast-grep',
+    ['add', '--save-dev', '--save-exact', '--allow-build=@ast-grep/cli'],
+  ],
+] as const;
+
+for (const [manager, checkFeedback, astGrep] of managers) {
+  test(`improve start lintは、${manager}のrepoで改善のPRが開いていなければ、接頭辞の違うPRを数えず、proceedをtrueにして、check:feedbackとast-grepの呼び方を返す`, async () => {
+    await installedFixture(files, async (f) => {
+      await installRuntimeFor(f, manager);
+      const gh = await fakeGh(f, {
+        ...authenticated,
+        'pr list --state open': JSON.stringify([{ headRefName: 'feat/rein/improve-tests-1' }]),
+      });
+
+      const result = expectSuccess(improve(f, ['start', 'lint'], gh.env));
+
+      expect(parsed(result.stdout)).toEqual({
+        proceed: true,
+        commands: { checkFeedback, astGrep },
+      });
+    });
+  });
+}
+
+test('improve start testsは、改善のPRが開いていなければ、proceedだけをtrueで返す', async () => {
+  await installedFixture(files, async (f) => {
+    const gh = await fakeGh(f, { ...authenticated, 'pr list --state open': '[]' });
+
+    const result = expectSuccess(improve(f, ['start', 'tests'], gh.env));
+
+    expect(parsed(result.stdout)).toEqual({ proceed: true });
+  });
+});
+
+const sgconfig = 'ruleDirs:\n  - ast-grep/rules\ntestConfigs:\n  - testDir: ast-grep/rule-tests\n';
+
+for (const [manager, , , install] of managers) {
+  test(`improve ast-grep-initは、${manager}のrepoにsgconfig.ymlが無ければ、@ast-grep/cliを固定の版で入れ、sgconfig.ymlと規則のディレクトリを作り、check:feedbackの先頭でast-grep scanを走らせる`, async () => {
+    await installedFixture(files, async (f) => {
+      await setScript(f, 'check:feedback', 'echo ok');
+      await installRuntimeFor(f, manager);
+      const { env, log } = await fakeManager(f, manager);
+
+      const result = expectSuccess(improve(f, ['ast-grep-init'], env));
+
+      expect(parsed(result.stdout)).toEqual({
+        created: true,
+        ruleDirectory: 'ast-grep/rules',
+        testDirectory: 'ast-grep/rule-tests',
+      });
+      expect(JSON.parse(await readFile(log, 'utf8'))).toEqual([...install, '@ast-grep/cli']);
+      expect(await readFile(join(f.repo, 'sgconfig.yml'), 'utf8')).toBe(sgconfig);
+      expect(existsSync(join(f.repo, 'ast-grep/rules'))).toBe(true);
+      expect(existsSync(join(f.repo, 'ast-grep/rule-tests'))).toBe(true);
+      const pkg = await readPackage(f);
+      expect(pkg.scripts['check:feedback']).toBe('ast-grep scan && echo ok');
+      expect(pkg.devDependencies).toMatchObject({ '@ast-grep/cli': '0.40.0' });
+    });
+  });
+}
+
+test('improve ast-grep-initは、sgconfig.ymlが既にあれば、何も入れず、package.jsonも変えずに、createdをfalseで返す', async () => {
+  await installedFixture(files, async (f) => {
+    await setScript(f, 'check:feedback', 'echo ok');
+    await writeFile(join(f.repo, 'sgconfig.yml'), 'ruleDirs:\n  - rules\n');
+    const { env, log } = await fakeManager(f, 'bun');
+
+    const result = expectSuccess(improve(f, ['ast-grep-init'], env));
+
+    expect(parsed(result.stdout)).toEqual({ created: false });
+    expect(existsSync(log)).toBe(false);
+    expect((await readPackage(f)).scripts['check:feedback']).toBe('echo ok');
+  });
+});
+
+test('improve ast-grep-initは、@ast-grep/cliを入れるコマンドが落ちると、sgconfig.ymlを作らず、check:feedbackも変えずに終了1で終わる', async () => {
+  await installedFixture(files, async (f) => {
+    await setScript(f, 'check:feedback', 'echo ok');
+    const { env } = await fakeManager(f, 'bun');
+
+    const result = expectFailure(improve(f, ['ast-grep-init'], { ...env, INSTALL_FAILS: '1' }));
+
+    expect(result.stderr).toContain('@ast-grep/cliを入れられません');
+    expect(existsSync(join(f.repo, 'sgconfig.yml'))).toBe(false);
+    expect((await readPackage(f)).scripts['check:feedback']).toBe('echo ok');
+  });
+});
+
+test('improve ast-grep-initは、package.jsonのscriptsにcheck:feedbackが無いと、何も入れずに終了1で終わる', async () => {
+  await installedFixture(files, async (f) => {
+    await setScript(f, 'check:feedback', undefined);
+    const { env, log } = await fakeManager(f, 'bun');
+
+    const result = expectFailure(improve(f, ['ast-grep-init'], env));
+
+    expect(result.stderr).toContain('package.jsonのscriptsにcheck:feedbackがありません');
+    expect(existsSync(log)).toBe(false);
+  });
+});
+
+test('improve pr testsは、テストのファイルの変更だけを、rein/improve-tests-にUTCの14桁を続けたbranchへcommitしてoriginへpushし、既定のブランチへのdraft PRを作る', async () => {
+  await installedFixture(files, async (f) => {
+    const origin = addOrigin(f);
+    await writeFile(join(f.repo, 'test/a.test.ts'), passingTest);
+    await writeFile(join(f.repo, 'test/new.test.ts'), passingTest);
+    const body = await bodyFile(f, 'tests');
+    const gh = await fakeGh(f, { ...defaultBranchIsMain, 'pr create': `${pullRequestUrl}\n` });
+
+    const result = expectSuccess(
+      improve(f, ['pr', 'tests', '--title', 'テストを足す', '--body-file', body], gh.env),
+    );
+
+    const { branch, url } = parsed(result.stdout);
+    assert(typeof branch === 'string');
+    expect(branch).toMatch(/^rein\/improve-tests-\d{14}$/);
+    expect(url).toBe(pullRequestUrl);
+    expect(branchesOf(origin)).toContain(branch);
+    expect(git(origin, 'show', '--format=%s', '--name-only', branch).split('\n')).toEqual([
+      'テストを足す',
+      '',
+      'test/a.test.ts',
+      'test/new.test.ts',
+    ]);
+    expect(await gh.calls()).toContain(
+      `pr create --draft --base main --head ${branch} --title テストを足す --body-file ${body}`,
+    );
+    expect(git(f.repo, 'status', '--porcelain')).toBe('');
+  });
+});
+
+test('improve pr testsは、テストでないファイルの変更があると、branchもpushもPRも作らずに終了1で終わる', async () => {
+  await installedFixture(files, async (f) => {
+    const origin = addOrigin(f);
+    await writeFile(join(f.repo, 'test/a.test.ts'), passingTest);
+    await writeFile(join(f.repo, 'src/input.ts'), 'export const value = 2;\n');
+    const gh = await fakeGh(f, { ...defaultBranchIsMain, 'pr create': `${pullRequestUrl}\n` });
+
+    const result = expectFailure(
+      improve(
+        f,
+        ['pr', 'tests', '--title', 't', '--body-file', await bodyFile(f, 'tests')],
+        gh.env,
+      ),
+    );
+
+    expect(result.stderr).toContain(
+      '改善の処理が変えてよいファイルの外の変更があります: src/input.ts',
+    );
+    expect(branchesOf(origin)).toEqual(['main']);
+    expect(git(f.repo, 'branch', '--show-current')).toBe('main');
+    expect(await gh.calls()).toEqual([]);
+  });
+});
+
+const changeFiles = { ...files, 'mutator.accepted.json': '{}\n' };
+const outsideMessage = '改善の処理が変えてよいファイルの外の変更があります: ';
+
+async function refusedTestsPullRequest(f: Fixture) {
+  const gh = await fakeGh(f, {});
+  const result = expectFailure(
+    improve(f, ['pr', 'tests', '--title', 't', '--body-file', await bodyFile(f, 'tests')], gh.env),
+  );
+  expect(await gh.calls()).toEqual([]);
+  return result;
+}
+
+test('improve pr testsは、比較元にあるテストと記録ファイルの変更と、追跡外と追加した新しいファイルを、1つのcommitにしてPRを作る', async () => {
+  await installedFixture(changeFiles, async (f) => {
+    await setScript(f, 'check:feedback', 'echo ok');
+    const origin = addOrigin(f);
+    await writeFile(join(f.repo, 'test/a.test.ts'), passingTest);
+    await writeFile(join(f.repo, 'mutator.accepted.json'), '{\n  "abc": { "reason": "理由" }\n}\n');
+    await mkdir(join(f.repo, 'test/fixtures'));
+    await writeFile(join(f.repo, 'test/fixtures/helper.ts'), 'export const helper = 1;\n');
+    await writeFile(join(f.repo, 'test/staged.json'), '{}\n');
+    git(f.repo, 'add', 'test/staged.json');
+    const gh = await fakeGh(f, { ...defaultBranchIsMain, 'pr create': `${pullRequestUrl}\n` });
+
+    const result = expectSuccess(
+      improve(
+        f,
+        ['pr', 'tests', '--title', 't', '--body-file', await bodyFile(f, 'tests')],
+        gh.env,
+      ),
+    );
+
+    const { branch } = parsed(result.stdout);
+    assert(typeof branch === 'string');
+    expect(git(origin, 'show', '--name-only', '--format=', branch).split('\n').toSorted()).toEqual([
+      'mutator.accepted.json',
+      'test/a.test.ts',
+      'test/fixtures/helper.ts',
+      'test/staged.json',
+    ]);
+  });
+});
+
+test('improve pr testsは、比較元にあるテストでないファイルの変更、テストの削除、テストの改名を、パスを示して拒否する', async () => {
+  await installedFixture(changeFiles, async (f) => {
+    await setScript(f, 'check:feedback', 'echo ok');
+    await writeFile(join(f.repo, 'src/input.ts'), 'export const value = 3;\n');
+    await unlink(join(f.repo, 'test/b.test.ts'));
+    git(f.repo, 'mv', 'test/a.test.ts', 'test/renamed.test.ts');
+    await writeFile(join(f.repo, 'test/helper.ts'), 'export const helper = 1;\n');
+
+    const result = await refusedTestsPullRequest(f);
+
+    expect(result.stderr).toContain(outsideMessage);
+    for (const reported of [
+      'src/input.ts（テストのファイルとmutator.accepted.jsonの外の変更）',
+      'test/a.test.ts（比較元にあるファイルの削除）',
+      'test/b.test.ts（比較元にあるファイルの削除）',
+    ]) {
+      expect(result.stderr).toContain(reported);
+    }
+    for (const allowed of ['test/renamed.test.ts', 'test/helper.ts']) {
+      expect(result.stderr).not.toContain(allowed);
+    }
+  });
+});
+
+test('package.jsonがGitのルートより下にあるrepoでも、improve pr testsはパスをpackage.jsonのディレクトリから読み、ディレクトリの外の変更と新しいファイルを外の変更とする', async () => {
+  const nested = Object.fromEntries(
+    Object.entries({
+      ...changeFiles,
+      '.rein.json': JSON.stringify({ ...config, testGlobs: ['**/*.test.ts'] }),
+    }).map(([path, body]) => [`workspace/${path}`, body]),
+  );
+  const sibling = `${header}test('x', () => expect(1).toBe(1));\n`;
+  await fixture(
+    { ...nested, 'other/file.txt': 'outside\n', 'other/x.test.ts': sibling },
+    async (root) => {
+      const f = { ...root, repo: join(root.repo, 'workspace') };
+      installed(f);
+      await setScript(f, 'check:feedback', 'echo ok');
+      await writeFile(join(f.repo, 'test/a.test.ts'), passingTest);
+      await writeFile(join(root.repo, 'other/file.txt'), 'changed\n');
+      await writeFile(join(root.repo, 'other/new.txt'), 'new\n');
+      await writeFile(join(root.repo, 'other/x.test.ts'), `${sibling}export {};\n`);
+
+      const result = await refusedTestsPullRequest(f);
+
+      expect(result.stderr).toContain(outsideMessage);
+      for (const reported of [
+        '../other/file.txt（package.jsonのディレクトリの外の変更）',
+        '../other/x.test.ts（package.jsonのディレクトリの外の変更）',
+        '../other/new.txt（package.jsonのディレクトリの外の変更）',
+      ]) {
+        expect(result.stderr).toContain(reported);
+      }
+      expect(result.stderr).not.toContain('test/a.test.ts');
+    },
+  );
+});
+
+test('improve pr testsは、branchへcommitしたテストでないファイルの変更も、比較元との分岐点から数えて外の変更とする', async () => {
+  await installedFixture(changeFiles, async (f) => {
+    await setScript(f, 'check:feedback', 'echo ok');
+    git(f.repo, 'checkout', '-b', 'rein/improve-tests-1');
+    await writeFile(join(f.repo, 'src/input.ts'), 'export const value = 3;\n');
+    git(f.repo, 'commit', '-am', 'change');
+
+    const result = await refusedTestsPullRequest(f);
+
+    expect(result.stderr).toContain(
+      `${outsideMessage}src/input.ts（テストのファイルとmutator.accepted.jsonの外の変更）`,
+    );
+  });
+});
+
+test('improve pr testsは、.github/の下に足した新しいファイルを外の変更とする', async () => {
+  await installedFixture(changeFiles, async (f) => {
+    await setScript(f, 'check:feedback', 'echo ok');
+    await mkdir(join(f.repo, '.github/workflows'), { recursive: true });
+    await writeFile(join(f.repo, '.github/workflows/x.yml'), 'on: push\n');
+
+    const result = await refusedTestsPullRequest(f);
+
+    expect(result.stderr).toContain(
+      `${outsideMessage}.github/workflows/x.yml（.github/の下の変更）`,
+    );
+  });
+});
+
+test('improve prは、check:feedbackが落ちると、branchもpushもPRも作らずに終了1で終わる', async () => {
+  await installedFixture(files, async (f) => {
+    await setScript(f, 'check:feedback', 'exit 1');
+    const origin = addOrigin(f);
+    await writeFile(join(f.repo, 'test/a.test.ts'), passingTest);
+    const gh = await fakeGh(f, { ...defaultBranchIsMain, 'pr create': `${pullRequestUrl}\n` });
+
+    const result = expectFailure(
+      improve(
+        f,
+        ['pr', 'tests', '--title', 't', '--body-file', await bodyFile(f, 'tests')],
+        gh.env,
+      ),
+    );
+
+    expect(result.stderr).toContain('check:feedbackが通りません。PRを作りません');
+    expect(branchesOf(origin)).toEqual(['main']);
+    expect(await gh.calls()).toEqual([]);
+  });
+});
+
+test('improve prは、--body-fileがcheckoutの中にあると、check:feedbackを走らせずに終了1で終わる', async () => {
+  await installedFixture(files, async (f) => {
+    await setScript(f, 'check:feedback', 'echo FEEDBACK_RAN');
+    await writeFile(join(f.repo, 'test/a.test.ts'), passingTest);
+    await writeFile(join(f.repo, 'body.md'), 'body\n');
+    const gh = await fakeGh(f, {});
+
+    const result = expectFailure(
+      improve(f, ['pr', 'tests', '--title', 't', '--body-file', 'body.md'], gh.env),
+    );
+
+    expect(result.stderr).toContain('--body-fileはcheckoutの外に置いてください: body.md');
+    expect(result.output).not.toContain('FEEDBACK_RAN');
+  });
+});
+
+test('improve pr lintは、--pathに無い変更があると、branchもPRも作らずに終了1で終わり、そのパスを示す', async () => {
+  await installedFixture(files, async (f) => {
+    await setScript(f, 'check:feedback', 'echo ok');
+    const origin = addOrigin(f);
+    await writeFile(join(f.repo, 'sgconfig.yml'), 'ruleDirs:\n  - rules\n');
+    await writeFile(join(f.repo, 'scratch.ts'), 'export {};\n');
+    const gh = await fakeGh(f, { ...defaultBranchIsMain, 'pr create': `${pullRequestUrl}\n` });
+
+    const result = expectFailure(
+      improve(
+        f,
+        [
+          'pr',
+          'lint',
+          '--title',
+          't',
+          '--body-file',
+          await bodyFile(f, 'lint'),
+          '--path',
+          'sgconfig.yml',
+        ],
+        gh.env,
+      ),
+    );
+
+    expect(result.stderr).toContain('--pathに無い変更があります: scratch.ts');
+    expect(branchesOf(origin)).toEqual(['main']);
+    expect(await gh.calls()).toEqual([]);
+  });
+});
+
+test('improve pr lintは、変更がすべて--pathにあると、rein/improve-lint-のbranchへcommitしてdraft PRを作る', async () => {
+  await installedFixture(files, async (f) => {
+    await setScript(f, 'check:feedback', 'echo ok');
+    const origin = addOrigin(f);
+    await mkdir(join(f.repo, 'rules'));
+    await writeFile(join(f.repo, 'sgconfig.yml'), 'ruleDirs:\n  - rules\n');
+    await writeFile(join(f.repo, 'rules/no-x.yml'), 'id: no-x\n');
+    const body = await bodyFile(f, 'lint');
+    const gh = await fakeGh(f, { ...defaultBranchIsMain, 'pr create': `${pullRequestUrl}\n` });
+
+    const result = expectSuccess(
+      improve(
+        f,
+        [
+          'pr',
+          'lint',
+          '--title',
+          '規則を足す',
+          '--body-file',
+          body,
+          '--path',
+          './sgconfig.yml',
+          '--path',
+          'rules/no-x.yml',
+        ],
+        gh.env,
+      ),
+    );
+
+    const { branch } = parsed(result.stdout);
+    assert(typeof branch === 'string');
+    expect(branch).toMatch(/^rein\/improve-lint-\d{14}$/);
+    expect(git(origin, 'show', '--format=', '--name-only', branch).split('\n').toSorted()).toEqual([
+      'rules/no-x.yml',
+      'sgconfig.yml',
+    ]);
+  });
+});
+
+test('improve pr lintは、--pathにlinterの設定でないコードのファイルがあると、branchもPRも作らずに終了1で終わり、そのパスを示す', async () => {
+  await installedFixture(files, async (f) => {
+    await setScript(f, 'check:feedback', 'echo ok');
+    const origin = addOrigin(f);
+    await writeFile(join(f.repo, '.oxlintrc.json'), '{}\n');
+    await writeFile(join(f.repo, 'src/input.ts'), 'export const value = 2;\n');
+    await mkdir(join(f.repo, 'web'));
+    await writeFile(join(f.repo, 'web/view.jsx'), 'export {};\n');
+    const gh = await fakeGh(f, { ...defaultBranchIsMain, 'pr create': `${pullRequestUrl}\n` });
+
+    const result = expectFailure(
+      improve(
+        f,
+        [
+          'pr',
+          'lint',
+          '--title',
+          't',
+          '--body-file',
+          await bodyFile(f, 'lint'),
+          '--path',
+          '.oxlintrc.json',
+          '--path',
+          './src/input.ts',
+          '--path',
+          'web/view.jsx',
+        ],
+        gh.env,
+      ),
+    );
+
+    expect(result.stderr).toContain(
+      '--pathに、linterの設定でないコードのファイルがあります: src/input.ts, web/view.jsx\n',
+    );
+    expect(branchesOf(origin)).toEqual(['main']);
+    expect(await gh.calls()).toEqual([]);
+  });
+});
+
+test('improve pr lintは、--pathのコードのファイルの名前が、.で始まるか.config.を含めば、linterの設定としてdraft PRにする', async () => {
+  await installedFixture(files, async (f) => {
+    await setScript(f, 'check:feedback', 'echo ok');
+    const origin = addOrigin(f);
+    await mkdir(join(f.repo, 'packages/web'), { recursive: true });
+    await writeFile(join(f.repo, 'eslint.config.mjs'), 'export default [];\n');
+    await writeFile(join(f.repo, 'packages/web/.eslintrc.cjs'), 'module.exports = {};\n');
+    const gh = await fakeGh(f, { ...defaultBranchIsMain, 'pr create': `${pullRequestUrl}\n` });
+
+    const result = expectSuccess(
+      improve(
+        f,
+        [
+          'pr',
+          'lint',
+          '--title',
+          '規則を足す',
+          '--body-file',
+          await bodyFile(f, 'lint'),
+          '--path',
+          'eslint.config.mjs',
+          '--path',
+          'packages/web/.eslintrc.cjs',
+        ],
+        gh.env,
+      ),
+    );
+
+    const { branch } = parsed(result.stdout);
+    assert(typeof branch === 'string');
+    expect(git(origin, 'show', '--format=', '--name-only', branch).split('\n').toSorted()).toEqual([
+      'eslint.config.mjs',
+      'packages/web/.eslintrc.cjs',
+    ]);
+  });
+});
+
+async function astGrepSetUp(
+  f: Fixture,
+  edit: (pkg: Awaited<ReturnType<typeof readPackage>>) => Record<string, unknown>,
+) {
+  await setScript(f, 'check:feedback', 'echo ok');
+  const origin = addOrigin(f);
+  const pkg = await readPackage(f);
+  await writeFile(join(f.repo, 'package.json'), JSON.stringify(edit(pkg)));
+  await writeFile(join(f.repo, 'bun.lock'), '{}\n');
+  await writeFile(join(f.repo, 'sgconfig.yml'), sgconfig);
+  await mkdir(join(f.repo, 'ast-grep/rules'), { recursive: true });
+  await writeFile(join(f.repo, 'ast-grep/rules/no-x.yml'), 'id: no-x\n');
+  const gh = await fakeGh(f, { ...defaultBranchIsMain, 'pr create': `${pullRequestUrl}\n` });
+  await fakeCommand(f, 'ast-grep', '');
+  const args = ['pr', 'lint', '--title', '規則を足す', '--body-file', await bodyFile(f, 'lint')];
+  return { origin, gh, args, env: gh.env };
+}
+
+test('improve pr lintは、ast-grep-initが変えるpackage.jsonの3か所とlockfile、sgconfig.yml、ast-grep/の下の変更を、--pathが無くてもdraft PRにする', async () => {
+  await installedFixture(files, async (f) => {
+    const { origin, args, env } = await astGrepSetUp(f, (pkg) => ({
+      ...pkg,
+      scripts: { ...pkg.scripts, 'check:feedback': 'ast-grep scan && echo ok' },
+      devDependencies: { ...pkg.devDependencies, '@ast-grep/cli': '0.40.0' },
+      trustedDependencies: ['@ast-grep/cli'],
+    }));
+
+    const result = expectSuccess(improve(f, args, env));
+
+    const { branch } = parsed(result.stdout);
+    assert(typeof branch === 'string');
+    expect(git(origin, 'show', '--format=', '--name-only', branch).split('\n').toSorted()).toEqual([
+      'ast-grep/rules/no-x.yml',
+      'bun.lock',
+      'package.json',
+      'sgconfig.yml',
+    ]);
+  });
+});
+
+for (const [name, edit] of [
+  [
+    'ほかの依存を足す',
+    (pkg) => ({ ...pkg, devDependencies: { ...pkg.devDependencies, 'left-pad': '1.3.0' } }),
+  ],
+  [
+    'check:feedbackを別のコマンドに置き換える',
+    (pkg) => ({ ...pkg, scripts: { ...pkg.scripts, 'check:feedback': 'ast-grep scan && true' } }),
+  ],
+  ['ほかのscriptを変える', (pkg) => ({ ...pkg, scripts: { ...pkg.scripts, check: 'true' } })],
+  ['scriptsのほかの欄を変える', (pkg) => ({ ...pkg, private: false })],
+] as const satisfies [string, Parameters<typeof astGrepSetUp>[1]][]) {
+  test(`improve pr lintは、package.jsonで${name}変更があると、--pathにpackage.jsonを書いても、branchもPRも作らずに終了1で終わる`, async () => {
+    await installedFixture(files, async (f) => {
+      const { origin, gh, args, env } = await astGrepSetUp(f, edit);
+
+      const result = expectFailure(improve(f, [...args, '--path', 'package.json'], env));
+
+      expect(result.stderr).toContain(
+        'package.jsonに、@ast-grep/cliの追加とcheck:feedbackの先頭の「ast-grep scan &&」のほかの変更があります',
+      );
+      expect(branchesOf(origin)).toEqual(['main']);
+      expect(await gh.calls()).toEqual([]);
+    });
+  });
+}
+
+const scanFirst: Parameters<typeof astGrepSetUp>[1] = (pkg) => ({
+  ...pkg,
+  scripts: { ...pkg.scripts, 'check:feedback': 'ast-grep scan && echo ok' },
+});
+
+for (const [name, atHead, edit] of [
+  ['package.jsonを変えていない', {}, (pkg) => pkg],
+  ['check:feedbackの先頭にast-grep scanを足しただけで、@ast-grep/cliを入れていない', {}, scanFirst],
+  ['@ast-grep/cliがHEADのpackage.jsonに既にある', { '@ast-grep/cli': '0.40.0' }, scanFirst],
+] as const satisfies [string, Record<string, string>, Parameters<typeof astGrepSetUp>[1]][]) {
+  test(`improve pr lintは、${name}のにlockfileが変わっていると、--pathに無い変更としてそのパスを示して終了1で終わる`, async () => {
+    await installedFixture(files, async (f) => {
+      const pkg = await readPackage(f);
+      await writeFile(
+        join(f.repo, 'package.json'),
+        JSON.stringify({ ...pkg, devDependencies: { ...pkg.devDependencies, ...atHead } }),
+      );
+      const { origin, args, env } = await astGrepSetUp(f, edit);
+
+      const result = expectFailure(improve(f, args, env));
+
+      expect(result.stderr).toContain('--pathに無い変更があります: bun.lock');
+      expect(branchesOf(origin)).toEqual(['main']);
+    });
+  });
+}
+
+test('improve prは、作業ツリーに変更が無いと、branchを作らずに終了1で終わる', async () => {
+  await installedFixture(files, async (f) => {
+    await setScript(f, 'check:feedback', 'echo ok');
+    const gh = await fakeGh(f, {});
+
+    const result = expectFailure(
+      improve(f, ['pr', 'lint', '--title', 't', '--body-file', await bodyFile(f, 'lint')], gh.env),
+    );
+
+    expect(result.stderr).toContain('作業ツリーに変更がありません。PRを作りません');
+    expect(git(f.repo, 'branch', '--show-current')).toBe('main');
+  });
+});
+
+for (const kind of ['tests', 'lint', 'review'] as const) {
+  test(`improve body ${kind}は、本文の節の見出しを決まった順に並べた雛形を、JSONにせずに出す`, async () => {
+    await installedFixture(files, async (f) => {
+      const gh = await fakeGh(f, {});
+
+      const result = expectSuccess(improve(f, ['body', kind], gh.env));
+
+      expect(
+        result.stdout
+          .split('\n')
+          .filter((line) => line.startsWith('## '))
+          .map((line) => line.slice(3)),
+      ).toEqual(bodyHeadings[kind]);
+      expect(result.stdout.startsWith('## ')).toBe(true);
+      expect(await gh.calls()).toEqual([]);
+    });
+  });
+}
+
+async function expectRefusedBody(kind: 'tests' | 'lint', body: string, messages: string[]) {
+  await installedFixture(files, async (f) => {
+    const origin = addOrigin(f);
+    await setScript(f, 'check:feedback', 'touch feedback-ran');
+    await writeFile(join(f.repo, 'test/b.test.ts'), passingTest);
+    const gh = await fakeGh(f, { ...defaultBranchIsMain, 'pr create': `${pullRequestUrl}\n` });
+
+    const result = expectFailure(
+      improve(f, ['pr', kind, '--title', 't', '--body-file', await writeBody(f, body)], gh.env),
+    );
+
+    for (const message of messages) {
+      expect(result.stderr).toContain(message);
+    }
+    expect(existsSync(join(f.repo, 'feedback-ran'))).toBe(false);
+    expect(branchesOf(origin)).toEqual(['main']);
+    expect(await gh.calls()).toEqual([]);
+  });
+}
+
+test('improve pr testsは、本文に雛形の節が1つ欠けていると、欠けた見出しを示し、check:feedbackを走らせずに終了1で終わる', async () => {
+  await expectRefusedBody('tests', filledBody(bodyHeadings.tests.slice(0, 3)), [
+    'improve body tests: 「## 飛ばしたモジュール」の節がありません',
+  ]);
+});
+
+test('improve pr testsは、lintの節を持つ本文を拒否する', async () => {
+  await expectRefusedBody('tests', filledBody(bodyHeadings.lint), [
+    'improve body tests: 「## 埋めた壊し方」の節がありません',
+  ]);
+});
+
+test('improve pr lintは、足した規則の節も見直しの節も揃わない本文に、両方の雛形で足りない見出しを示す', async () => {
+  await expectRefusedBody(
+    'lint',
+    filledBody([...bodyHeadings.lint.slice(1), ...bodyHeadings.review.slice(0, 3)]),
+    [
+      'improve body lint: 「## 足した規則」の節がありません',
+      'improve body review: 「## 利用者に尋ねたいこと」の節がありません',
+    ],
+  );
+});
+
+test('improve prは、improve bodyの雛形の節を1つ埋めないままの本文を拒否する', async () => {
+  await installedFixture(files, async (f) => {
+    const gh = await fakeGh(f, {});
+    const template = expectSuccess(improve(f, ['body', 'tests'], gh.env)).stdout;
+    const [first, ...others] = template.split('\n\n## ');
+    assert(first !== undefined && others.length === 3);
+    const body = [
+      first,
+      ...others.map((section) => `${String(section.split('\n')[0])}\n\nなし`),
+    ].join('\n\n## ');
+
+    await expectRefusedBody('tests', body, [
+      'improve body tests: 「## 埋めた壊し方」の節を埋めていません',
+    ]);
+  });
+});
+
+test('improve pr lintは、見直しの節が揃った本文でdraft PRを作る', async () => {
+  await installedFixture(files, async (f) => {
+    const origin = addOrigin(f);
+    await writeFile(join(f.repo, '.oxlintrc.json'), '{}\n');
+    const gh = await fakeGh(f, { ...defaultBranchIsMain, 'pr create': `${pullRequestUrl}\n` });
+
+    const result = expectSuccess(
+      improve(
+        f,
+        [
+          'pr',
+          'lint',
+          '--title',
+          '規則を見直す',
+          '--body-file',
+          await bodyFile(f, 'review'),
+          '--path',
+          '.oxlintrc.json',
+        ],
+        gh.env,
+      ),
+    );
+
+    expect(parsed(result.stdout).url).toBe(pullRequestUrl);
+    expect(branchesOf(origin)).toHaveLength(2);
+  });
+});
+
+async function fakeAgent(f: Fixture) {
+  const log = join(f.signalsOutsideRepo, 'agent-args.json');
+  await fakeCommand(
+    f,
+    'agent',
+    `import { writeFileSync } from 'node:fs';
+writeFileSync(${JSON.stringify(log)}, JSON.stringify(process.argv.slice(2)));
+process.stdout.write(process.env.AGENT_OUTPUT ?? '');
+process.exit(Number(process.env.AGENT_EXIT ?? 0));
+`,
+  );
+  return {
+    args: async () => {
+      const args: unknown = JSON.parse(await readFile(log, 'utf8'));
+      return args;
+    },
+    log,
+  };
+}
+
+function commitDaysAgo(f: Fixture, days: number) {
+  const date = new Date(Date.now() - days * 24 * 60 * 60 * 1000).toISOString();
+  git(f.repo, 'add', '-A');
+  const committed = spawnSync(
+    'git',
+    ['-c', 'user.name=test', '-c', 'user.email=test@example.com', 'commit', '-m', `${days}日前`],
+    {
+      cwd: f.repo,
+      encoding: 'utf8',
+      env: { ...process.env, GIT_AUTHOR_DATE: date, GIT_COMMITTER_DATE: date },
+    },
+  );
+  expect(committed.status, committed.stderr).toBe(0);
+}
+
+const moduleOptions = ['--module', 'src/*.ts', '--module', ':!*.test.ts'];
+
+test('improve run testsは、originの既定のブランチの最新のcommitをcheckoutし、7日より前の最後のcommitから追加・変更したモジュールだけを、手順のパスと並べてエージェントのコマンドの最後の引数にする', async () => {
+  await installedFixture(files, async (f) => {
+    await writeFile(join(f.repo, 'src/kept.ts'), 'export const kept = 1;\n');
+    await writeFile(join(f.repo, 'src/removed.ts'), 'export const removed = 1;\n');
+    commitDaysAgo(f, 10);
+    await writeFile(join(f.repo, 'src/input.ts'), 'export const value = 2;\n');
+    await writeFile(join(f.repo, 'src/new.ts'), 'export const added = 1;\n');
+    await writeFile(join(f.repo, 'src/new.test.ts'), passingTest);
+    await writeFile(join(f.repo, 'notes.ts'), 'export const note = 1;\n');
+    git(f.repo, 'rm', '-q', 'src/removed.ts');
+    commitFixture(f.repo, '直近の変更');
+    addOrigin(f);
+    await writeFile(join(f.repo, 'src/unpushed.ts'), 'export const unpushed = 1;\n');
+    commitFixture(f.repo, 'pushしていない変更');
+    const gh = await fakeGh(f, defaultBranchIsMain);
+    const agent = await fakeAgent(f);
+
+    const result = expectSuccess(
+      improve(f, ['run', 'tests', ...moduleOptions, '--', 'agent', '-p', '--flag'], {
+        ...gh.env,
+        AGENT_OUTPUT: '作業の記録\nimprove-tests: exit 0\n',
+      }),
+    );
+
+    expect(await agent.args()).toEqual([
+      '-p',
+      '--flag',
+      'scripts/rein/improve-tests.mdの手順に従ってください。モジュール: src/input.ts src/new.ts',
+    ]);
+    expect(result.stdout).toBe('作業の記録\nimprove-tests: exit 0\n');
+    expect(git(f.repo, 'rev-parse', 'HEAD')).toBe(git(f.repo, 'rev-parse', 'origin/main'));
+    expect(git(f.repo, 'rev-parse', '--abbrev-ref', 'HEAD')).toBe('HEAD');
+  });
+});
+
+test('improve run testsは、7日より前のcommitが無いと、pathspecに合うすべてのモジュールを渡す', async () => {
+  await installedFixture(files, async (f) => {
+    await writeFile(join(f.repo, 'src/other.ts'), 'export const other = 1;\n');
+    await writeFile(join(f.repo, 'src/other.test.ts'), passingTest);
+    commitFixture(f.repo, 'モジュールを足す');
+    addOrigin(f);
+    const gh = await fakeGh(f, defaultBranchIsMain);
+    const agent = await fakeAgent(f);
+
+    expectSuccess(
+      improve(f, ['run', 'tests', ...moduleOptions, '--', 'agent'], {
+        ...gh.env,
+        AGENT_OUTPUT: 'improve-tests: exit 0\n',
+      }),
+    );
+
+    expect(await agent.args()).toEqual([
+      'scripts/rein/improve-tests.mdの手順に従ってください。モジュール: src/input.ts src/other.ts',
+    ]);
+  });
+});
+
+test('improve run testsは、渡すモジュールが無いと、エージェントを起動せずに終了0で終わる', async () => {
+  await installedFixture(files, async (f) => {
+    await writeFile(join(f.repo, 'src/old.ts'), 'export const old = 1;\n');
+    commitDaysAgo(f, 10);
+    await writeFile(join(f.repo, 'notes.ts'), 'export const note = 1;\n');
+    await writeFile(join(f.repo, 'src/old.test.ts'), passingTest);
+    commitFixture(f.repo, 'モジュールでない変更');
+    addOrigin(f);
+    const gh = await fakeGh(f, defaultBranchIsMain);
+    const agent = await fakeAgent(f);
+
+    const result = expectSuccess(
+      improve(f, ['run', 'tests', ...moduleOptions, '--', 'agent'], gh.env),
+    );
+
+    expect(result.stderr).toContain('エージェントを起動しません');
+    expect(existsSync(agent.log)).toBe(false);
+  });
+});
+
+test('improve run lintは、モジュールを付けずに手順のパスだけを渡す', async () => {
+  await installedFixture(files, async (f) => {
+    addOrigin(f);
+    const gh = await fakeGh(f, defaultBranchIsMain);
+    const agent = await fakeAgent(f);
+
+    expectSuccess(
+      improve(f, ['run', 'lint', '--', 'agent', 'exec'], {
+        ...gh.env,
+        AGENT_OUTPUT: 'improve-lint: exit 0\n',
+      }),
+    );
+
+    expect(await agent.args()).toEqual([
+      'exec',
+      'scripts/rein/improve-lint.mdの手順に従ってください。',
+    ]);
+  });
+});
+
+for (const [output, agentExit, code] of [
+  ['improve-lint: exit 0\nimprove-lint: exit 1\n', '0', 1],
+  ['improve-lint: exit 1\nimprove-lint: exit 0\n', '0', 0],
+  ['improve-lint: exit 0', '0', 0],
+  ['improve-lint: exit 0\r\n', '0', 0],
+  ['improve-lint: exit 0\n', '3', 0],
+  ['終わりました\n', '0', 1],
+  ['', '0', 1],
+  ['improve-lint: exit 0 です\n', '0', 1],
+  ['  improve-lint: exit 0\n', '0', 1],
+  ['improve-lint: exit 2\n', '0', 1],
+  ['improve-tests: exit 0\n', '0', 1],
+] as const) {
+  test(`improve run lintは、エージェントが終了${agentExit}で${JSON.stringify(output)}を出すと、終了${code}で終わる`, async () => {
+    await installedFixture(files, async (f) => {
+      addOrigin(f);
+      const gh = await fakeGh(f, defaultBranchIsMain);
+      await fakeAgent(f);
+
+      const result = improve(f, ['run', 'lint', '--', 'agent'], {
+        ...gh.env,
+        AGENT_OUTPUT: output,
+        AGENT_EXIT: agentExit,
+      });
+
+      expect(result.code, result.output).toBe(code);
+      expect(result.stdout).toBe(output);
+    });
+  });
+}
+
+test('improve runは、エージェントのコマンドを起動できないと、終了1で終わる', async () => {
+  await installedFixture(files, async (f) => {
+    addOrigin(f);
+    const gh = await fakeGh(f, defaultBranchIsMain);
+
+    const result = expectFailure(improve(f, ['run', 'lint', '--', 'no-such-agent'], gh.env));
+
+    expect(result.stderr).toContain('no-such-agent');
+  });
+});
+
+for (const args of [
+  [],
+  ['start'],
+  ['run'],
+  ['run', 'tests', '--module', 'src/*.ts'],
+  ['run', 'tests', '--', 'agent'],
+  ['run', 'lint', '--module', 'src/*.ts', '--', 'agent'],
+  ['run', 'tests', '--module', 'src/*.ts', '--title', 't', '--', 'agent'],
+  ['run', 'both', '--', 'agent'],
+  ['start', 'tests', '--', 'agent'],
+  ['start', 'tests', '--module', 'src/*.ts'],
+  ['pr', 'lint', '--title', 't', '--body-file', 'b', '--module', 'src/*.ts'],
+  ['body'],
+  ['body', 'both'],
+  ['body', 'tests', '--title', 't'],
+  ['start', 'both'],
+  ['start', 'tests', '--title', 't'],
+  ['findings', 'lint'],
+  ['ast-grep-init', 'lint'],
+  ['ast-grep-init', '--title', 't'],
+  ['pr', 'tests', '--title', 't'],
+  ['pr', 'tests', '--title', 't', '--body-file', 'b', '--path', 'p'],
+  ['close', 'tests'],
+]) {
+  test(`improveは、「${args.join(' ')}」の形では、ghを呼ばずに使い方を示して終了1で終わる`, async () => {
+    await installedFixture(files, async (f) => {
+      const gh = await fakeGh(f, {});
+
+      const result = expectFailure(improve(f, args, gh.env));
+
+      expect(result.stderr).toContain('improveは「improve start <tests|lint>」か');
+      expect(await gh.calls()).toEqual([]);
+    });
+  });
+}
+
+function mergedPullRequests(count: number) {
+  return Array.from({ length: count }, (_, index) => ({
+    number: index + 1,
+    mergedAt: `2020-01-01T00:${String(index % 60).padStart(2, '0')}:${String(Math.floor(index / 60)).padStart(2, '0')}Z`,
+    headRefName: index === 4 ? 'rein/improve-lint-20200101000000' : `feat/${index + 1}`,
+  }));
+}
+
+test('improve findingsは、mergeした日時の新しい順の100件だけのレビューとコメントと本文と変えたファイルを読み、それより古いPRは番号と日時だけを返す', async () => {
+  await installedFixture(files, async (f) => {
+    const merged = mergedPullRequests(101);
+    const newest = merged.toSorted((a, b) => b.mergedAt.localeCompare(a.mergedAt))[0];
+    const oldest = merged.toSorted((a, b) => a.mergedAt.localeCompare(b.mergedAt))[0];
+    assert(newest && oldest);
+    const gh = await fakeGh(f, {
+      ...defaultBranchIsMain,
+      'pr list --state merged --base main --limit 1000 --json number,mergedAt,headRefName':
+        JSON.stringify(merged),
+      'pr view ': JSON.stringify({ body: '', reviews: [], comments: [], files: [] }),
+      [`pr view ${newest.number} --json body,reviews,comments,files`]: JSON.stringify({
+        body: '## Review\n- 余白を利用側で変えない',
+        reviews: [{ author: { login: 'reviewer' }, state: 'CHANGES_REQUESTED', body: '直す' }],
+        comments: [{ author: { login: 'agent' }, body: '指摘の一覧', url: 'https://c/1' }],
+        files: [{ path: 'src/input.ts', additions: 1 }],
+      }),
+      'api --paginate repos/{owner}/{repo}/pulls/': '',
+      [`api --paginate repos/{owner}/{repo}/pulls/${newest.number}/comments`]:
+        '{"author":"reviewer","body":"ここ","path":"src/input.ts","line":3,"url":"https://r/1"}\n',
+    });
+
+    const result = expectSuccess(improve(f, ['findings'], gh.env));
+
+    const report = parsed(result.stdout);
+    assert(Array.isArray(report.merged) && Array.isArray(report.pullRequests));
+    expect(report.merged).toHaveLength(101);
+    expect(report.pullRequests).toHaveLength(100);
+    expect(report.pullRequests[0]).toEqual({
+      ...newest,
+      body: '## Review\n- 余白を利用側で変えない',
+      reviews: [{ author: 'reviewer', state: 'CHANGES_REQUESTED', body: '直す' }],
+      comments: [{ author: 'agent', body: '指摘の一覧', url: 'https://c/1' }],
+      reviewComments: [
+        { author: 'reviewer', body: 'ここ', path: 'src/input.ts', line: 3, url: 'https://r/1' },
+      ],
+      files: ['src/input.ts'],
+    });
+    const calls = await gh.calls();
+    expect(calls).not.toContain(`pr view ${oldest.number} --json body,reviews,comments,files`);
+    expect(calls.filter((call) => call.startsWith('pr view '))).toHaveLength(100);
+    expect(report.reverts).toEqual([]);
+  });
+});
+
+test('improve findingsは、読んだPRの一番古いmergeより後のrevertだけを、戻したcommit、それを持ち込んだPRの番号、revertの本文とともに返す', async () => {
+  await installedFixture(files, async (f) => {
+    const revertedCommit = git(f.repo, 'rev-parse', 'HEAD');
+    const revert = (date: string) => {
+      const dated = spawnSync(
+        'git',
+        [
+          '-c',
+          'user.name=test',
+          '-c',
+          'user.email=test@example.com',
+          'commit',
+          '--allow-empty',
+          '-m',
+          `Revert "base"\n\nThis reverts commit ${revertedCommit}.\n\n本番で落ちたので戻す。`,
+        ],
+        {
+          cwd: f.repo,
+          encoding: 'utf8',
+          env: { ...process.env, GIT_AUTHOR_DATE: date, GIT_COMMITTER_DATE: date },
+        },
+      );
+      expect(dated.status, dated.stderr).toBe(0);
+      return git(f.repo, 'rev-parse', 'HEAD');
+    };
+    revert('2019-06-01T00:00:00Z');
+    const afterOldestMerge = revert('2021-06-01T00:00:00Z');
+    const gh = await fakeGh(f, {
+      ...defaultBranchIsMain,
+      'pr list --state merged --base main': JSON.stringify(mergedPullRequests(2)),
+      'pr view ': JSON.stringify({ body: '', reviews: [], comments: [], files: [] }),
+      'api --paginate': '',
+      [`pr list --state merged --search ${revertedCommit} --json number`]: JSON.stringify([
+        { number: 2 },
+      ]),
+    });
+
+    const result = expectSuccess(improve(f, ['findings'], gh.env));
+
+    expect(parsed(result.stdout).reverts).toEqual([
+      {
+        commit: afterOldestMerge,
+        subject: 'Revert "base"',
+        reverted: revertedCommit,
+        body: `This reverts commit ${revertedCommit}.\n\n本番で落ちたので戻す。`,
+        pullRequests: [2],
+      },
+    ]);
+  });
+});

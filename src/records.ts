@@ -113,6 +113,13 @@ function readDependencyRecords(
   }
 }
 
+export function recordedInputs(root: string) {
+  const loaded = readDependencyRecords(root);
+  return loaded.kind === 'valid'
+    ? new Set([...loaded.entries.values()].flatMap(({ inputs }) => Object.keys(inputs)))
+    : undefined;
+}
+
 export function localFailedQuality(root: string, quality: string[]) {
   const loaded = readDependencyRecords(root);
   return loaded.kind === 'valid' ? quality.filter((file) => loaded.entries.get(file)?.failed) : [];

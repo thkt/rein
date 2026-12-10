@@ -10,25 +10,13 @@
 
 ## コマンドの呼び方
 
-`mutation`と`check:feedback`は、導入先のpackage managerのscriptとして呼ぶ。npmとpnpmでは`-s`を付け、標準出力を一覧のJSONだけにする。鍵は、mutatorが作る短い文字列である（例: `c46dn6mavs`）。一覧のJSONの`key`を、単一引用符で囲んで渡す。
-
-| 呼び方 | 使う場面 |
-| --- | --- |
-| `mutation <モジュール>` | モジュールの壊し方のうち、既存のテストがすり抜けるものと、どのテストも実行しないものを一覧にする |
-| `mutation <モジュール> --key '<鍵>'` | モジュールの鍵の壊し方1件を、今のテストが拾うか確かめる |
-| `mutation --check-changes` | 作業ツリーの変更が、この手順で変えてよいファイルに収まるか確かめる |
+`mutation`と`check:feedback`は、導入先のpackage managerのscriptとして呼ぶ。npmとpnpmでは`-s`を付け、標準出力を一覧のJSONだけにする。`improve`は`node scripts/rein/runtime.mjs improve start tests`の形で呼ぶ。`.rein.json`の`runner`が`bun`なら、`node`の代わりに`bun`で起こす。
 
 ## 始める前の確認
 
-次のどれかに当たれば、何も変えずに非ゼロで終わる。`package.json`の`scripts`に`mutation`が無い。作業ツリーに変更がある。`gh`が認証されていない。呼び出す側がモジュールの一覧を渡していない。
+呼び出す側がモジュールの一覧を渡していなければ、何も変えずに非ゼロで終わる。渡していれば`improve start tests`を実行する。非ゼロで終われば、何も変えずに非ゼロで終わる。
 
-次に、開いている改善のPRを探す。改善のPRは、branchの名前が`rein/improve-tests-`か`rein/improve-lint-`で始まるPRである。
-
-```sh
-gh pr list --state open --limit 1000 --json headRefName --jq '[.[] | select(.headRefName | startswith("rein/improve-tests-") or startswith("rein/improve-lint-"))] | length'
-```
-
-結果が1以上なら、何も変えずに終了0で終わる。前の提案を利用者が判断する前に、同じ壊し方の提案を重ねないためである。lintの規則の提案のPRも数えるのは、改善のPRを同時に1件だけ開くためである。
+結果の`proceed`が`false`なら、改善のPRが開いているので、何も変えずに終了0で終わる。前の提案を利用者が判断する前に、同じ壊し方の提案を重ねないためである。lintの規則の提案のPRも数えるのは、改善のPRを同時に1件だけ開くためである。
 
 ## モジュールごとの実行
 
@@ -54,28 +42,12 @@ gh pr list --state open --limit 1000 --json headRefName --jq '[.[] | select(.hea
 
 ## 変えてよいファイル
 
-改善の処理が変えてよいのは、次のとおりである。
-
-- HEADにあるファイルのうち、`.rein.json`の`testGlobs`に当たるテストのファイルと、記録ファイル`mutator.accepted.json`の中身
-- 新しいファイル。テストのファイルか、テストの補助（fixture、補助モジュール）として足す
-
-HEADにあるファイルは消さない。改名は、元のパスの削除にあたるので行わない。HEADにあるスナップショットのファイル（`__snapshots__/`など）を持つテストには、スナップショットの比較を足さない。そのファイルが変わるためである。
+HEADにあるスナップショットのファイル（`__snapshots__/`など）を持つテストには、スナップショットの比較を足さない。比較を足すとそのファイルが変わり、PRを作るときに拒否される。
 
 新しいファイルは、テストだけが読む前提で足す。ツールが名前で探す設定ファイルと、製品のコードが読むディレクトリには、ファイルを足さない。
 
 ## PRを作る
 
-埋めた壊し方と記録へ足した壊し方が1件もなければ、PRを作らない。`check:feedback`か`mutation --check-changes`が通らなければ、PRを作らずに非ゼロで終わる。
+埋めた壊し方と記録へ足した壊し方が1件もなければ、PRを作らない。あれば、`improve body tests`が出す雛形を埋めた本文をcheckoutの外の一時ファイルに書き、`improve pr tests --title '<題>' --body-file '<本文のファイル>'`を実行する。非ゼロで終われば、PRを作らずに非ゼロで終わる。
 
-`rein/improve-tests-`に、UTCの日時（`YYYYMMDDHHMMSS`）を続けた名前のbranchを作る。変えたパスだけをcommitし、既定のブランチへのdraft PRを作る。PRはdraftのままにし、mergeしない。未完了のモジュールがあれば非ゼロ、なければ終了0で終わる。本文には次の節を置く。該当がない節には「なし」と書く。
-
-| 節 | 書くこと |
-| --- | --- |
-| 埋めた壊し方 | 鍵、パスと行、規則、置き換えの前後、足したテスト、`--key`で確かめた`verdict` |
-| 記録へ足した壊し方 | 鍵、パスと行、置き換えの前後、動作が変わらない理由 |
-| 埋めていない壊し方 | 鍵、パスと行、置き換えの前後、埋めなかった理由 |
-| 飛ばしたモジュール | 未完了に数えたモジュールのパスと、`mutation`が非ゼロで終わった理由か、時間の上限で止めたこと。一覧のJSONの`errors`があれば、各壊し方の鍵、パスと行、`reason` |
-
-## 閉じたPRの壊し方
-
-mergeせずに閉じたPRの壊し方は、次の実行でまた`survived`か`uncovered`に出る。出さないようにするには、その壊し方を理由を付けて記録ファイルへ足す。
+PRはdraftのままにし、mergeしない。未完了のモジュールがあれば非ゼロ、なければ終了0で終わる。

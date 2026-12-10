@@ -774,7 +774,7 @@ test('package.jsonがGitのルートより下にあり、mutatorが親のディ�
 }, 180000);
 
 const usage =
-  'mutationは「mutation <モジュール> [--with-assurance]」か「mutation <モジュール> --key <鍵> [--with-assurance]」か「mutation --check-changes」の形で呼びます';
+  'mutationは「mutation <モジュール> [--with-assurance]」か「mutation <モジュール> --key <鍵> [--with-assurance]」の形で呼びます';
 
 const assuranceFiles = {
   ...mutatorFiles,
@@ -840,8 +840,7 @@ test('使えない呼び方と設定では、mutatorを起こさずに理由を�
       [['--with-assurance'], usage],
       [['src/rules.ts', '--with-assurance', '--with-assurance'], usage],
       [['src/rules.ts', '--key', '--with-assurance'], usage],
-      [['--check-changes', '--with-assurance'], usage],
-      [['--with-assurance', '--check-changes'], usage],
+      [['--check-changes'], usage],
       [['../outside.ts'], 'repo相対パスが必要です'],
       [['src/missing.ts'], '対象のモジュールがrepoの中のファイルではありません'],
     ] as const) {
@@ -1082,114 +1081,6 @@ test('mutatorの報告に項目が1つも無ければ、空の一覧を書いて
     expect(result.stderr).toContain('mutatorはsrc/rules.tsから壊し方を作りませんでした');
   });
 }, 120000);
-
-function checkChanges(f: Fixture) {
-  return run(f, ['--no-env-file', 'scripts/rein/runtime.mjs', 'mutation', '--check-changes']);
-}
-
-const changeFiles = { ...files, 'mutator.accepted.json': '{}\n' };
-const outsideMessage = '改善の処理が変えてよいファイルの外の変更があります: ';
-
-test('--check-changesは、比較元にあるテストと記録ファイルの変更と、追跡外と追加した新しいファイルだけなら、終了0で終わる', async () => {
-  await installedFixture(changeFiles, async (f) => {
-    await writeFile(
-      join(f.repo, 'test/a.test.ts'),
-      `${header}test('a', () => expect(2).toBe(2));\n`,
-    );
-    await writeFile(join(f.repo, 'mutator.accepted.json'), '{\n  "abc": { "reason": "理由" }\n}\n');
-    await mkdir(join(f.repo, 'test/fixtures'));
-    await writeFile(join(f.repo, 'test/fixtures/helper.ts'), 'export const helper = 1;\n');
-    await writeFile(join(f.repo, 'test/staged.json'), '{}\n');
-    git(f.repo, 'add', 'test/staged.json');
-
-    const result = expectSuccess(checkChanges(f));
-    expect(result.stdout).toBe('');
-    expect(result.stderr).toContain('改善の処理が変えてよいファイルの外の変更はありません');
-  });
-});
-
-test('--check-changesは、比較元にあるテストでないファイルの変更、テストの削除、テストの改名を、パスを示して非ゼロで終わる', async () => {
-  await installedFixture(changeFiles, async (f) => {
-    await writeFile(join(f.repo, 'src/input.ts'), 'export const value = 3;\n');
-    await unlink(join(f.repo, 'test/b.test.ts'));
-    git(f.repo, 'mv', 'test/a.test.ts', 'test/renamed.test.ts');
-    await writeFile(join(f.repo, 'test/helper.ts'), 'export const helper = 1;\n');
-
-    const result = expectFailure(checkChanges(f));
-    expect(result.stdout).toBe('');
-    expect(result.stderr).toContain(outsideMessage);
-    for (const reported of [
-      'src/input.ts（テストのファイルとmutator.accepted.jsonの外の変更）',
-      'test/a.test.ts（比較元にあるファイルの削除）',
-      'test/b.test.ts（比較元にあるファイルの削除）',
-    ]) {
-      expect(result.stderr).toContain(reported);
-    }
-    for (const allowed of ['test/renamed.test.ts', 'test/helper.ts']) {
-      expect(result.stderr).not.toContain(allowed);
-    }
-  });
-});
-
-test('package.jsonがGitのルートより下にあるrepoでも、--check-changesはパスをpackage.jsonのディレクトリから読み、ディレクトリの外の変更と新しいファイルを外の変更とする', async () => {
-  const nested = Object.fromEntries(
-    Object.entries({
-      ...changeFiles,
-      '.rein.json': JSON.stringify({ ...config, testGlobs: ['**/*.test.ts'] }),
-    }).map(([path, body]) => [`workspace/${path}`, body]),
-  );
-  const sibling = `${header}test('x', () => expect(1).toBe(1));\n`;
-  await fixture(
-    { ...nested, 'other/file.txt': 'outside\n', 'other/x.test.ts': sibling },
-    async (root) => {
-      const f = { ...root, repo: join(root.repo, 'workspace') };
-      installed(f);
-      await writeFile(
-        join(f.repo, 'test/a.test.ts'),
-        `${header}test('a', () => expect(2).toBe(2));\n`,
-      );
-      await writeFile(join(root.repo, 'other/file.txt'), 'changed\n');
-      await writeFile(join(root.repo, 'other/new.txt'), 'new\n');
-      await writeFile(join(root.repo, 'other/x.test.ts'), `${sibling}// changed\n`);
-
-      const result = expectFailure(checkChanges(f));
-      expect(result.stderr).toContain(outsideMessage);
-      for (const reported of [
-        '../other/file.txt（package.jsonのディレクトリの外の変更）',
-        '../other/x.test.ts（package.jsonのディレクトリの外の変更）',
-        '../other/new.txt（package.jsonのディレクトリの外の変更）',
-      ]) {
-        expect(result.stderr).toContain(reported);
-      }
-      expect(result.stderr).not.toContain('test/a.test.ts');
-    },
-  );
-});
-
-test('--check-changesは、branchへcommitしたテストでないファイルの変更も、比較元との分岐点から数えて外の変更とする', async () => {
-  await installedFixture(changeFiles, async (f) => {
-    git(f.repo, 'checkout', '-b', 'rein/improve-tests-1');
-    await writeFile(join(f.repo, 'src/input.ts'), 'export const value = 3;\n');
-    git(f.repo, 'commit', '-am', 'change');
-
-    const result = expectFailure(checkChanges(f));
-    expect(result.stderr).toContain(
-      `${outsideMessage}src/input.ts（テストのファイルとmutator.accepted.jsonの外の変更）`,
-    );
-  });
-});
-
-test('--check-changesは、.github/の下に足した新しいファイルを外の変更とする', async () => {
-  await installedFixture(changeFiles, async (f) => {
-    await mkdir(join(f.repo, '.github/workflows'), { recursive: true });
-    await writeFile(join(f.repo, '.github/workflows/x.yml'), 'on: push\n');
-
-    const result = expectFailure(checkChanges(f));
-    expect(result.stderr).toContain(
-      `${outsideMessage}.github/workflows/x.yml（.github/の下の変更）`,
-    );
-  });
-});
 
 test('mutationがBunの実行から外すテストの候補は、テストの名前を持つシンボリックリンクを含み、テストの名前でないファイルを含まない', async () => {
   await fixture({ 'test/real.test.ts': '', 'src/plain.ts': '' }, async (f) => {
