@@ -15,7 +15,7 @@ assuranceに選んだ全ファイルは、分類に参加していない別の�
 
 ## 関連選択を補う
 
-自動選択でテストに届かない入力は、**誰が読むか**を調べて扱いを決める。
+自動選択でテストに届かない入力は、誰が読むかを調べて扱いを決める。
 
 | 入力を読むもの | 設定 |
 | --- | --- |
@@ -26,24 +26,9 @@ assuranceに選んだ全ファイルは、分類に参加していない別の�
 
 ### 候補を探す
 
-1. 対象packageで全qualityの `check:affected` を成功させる。
-2. `git ls-files --cached --others --exclude-standard` の結果から、テスト、設定済みの `globalChanges`・`dependencies.inputs`・`ignoredChanges`、package.json、lockfile、tsconfig.json、.rein.json、scripts/rein/、mutator.accepted.jsonを除く。
-3. 残ったファイルについて、次の方法で関連が見つからなかったものを読む。記録にないだけで `ignoredChanges` に入れない。
-
-**Bun**では対象packageで次を実行する。
-
-```sh
-bun -e '
-  const records = await Bun.file(".rein-records/records.json").json();
-  const read = new Set(Object.values(records.tests).flatMap(test => Object.keys(test.inputs)));
-  const files = await Bun.$`git ls-files -z --cached --others --exclude-standard`.text();
-  console.log(JSON.stringify(files.split("\0").filter(path => path && !read.has(path))));
-'
-```
-
-出力は、Gitの一覧から依存記録にあるファイルを除いたパスである。手順2の除外を適用してから、残った候補の読み手を確かめる。
-
-**Vitest**では手順2で残った各パスを `vitest related <パス> --run --passWithNoTests -t '^rein-never-matches$'` に渡す。通常の `testArgs` も渡し、`No affected test files found` が出たものを候補にする。この照会では関連テストのファイルをimportする。
+1. 対象packageで全qualityの`check:affected`を成功させる。
+2. `setup.mjs`の`unread-inputs`を実行する。Vitestでは、この操作が関連テストのファイルをimportする。
+3. 出力に並んだファイルを読み、読み手を確かめる。記録にないだけで`ignoredChanges`に入れない。
 
 ### 候補の読み手を確かめる
 

@@ -26,7 +26,7 @@ import {
   reportedFailureExitCode,
   runMonitor,
 } from './command.ts';
-import { changesOutsideImprovement } from './mutation.ts';
+import { improve } from './improve.ts';
 import { openVerified } from './verified.ts';
 import { mutation } from './mutator.ts';
 import type { KeyReport, MutationReport, MutationRequest } from './mutator.ts';
@@ -292,13 +292,9 @@ async function affected(root: string, args: string[]) {
   console.log(`変更なし: ${subjects.join('と')}だけのため、テストを実行していません`);
 }
 
-function mutationRequest(args: string[]): MutationRequest | 'check-changes' {
-  const usage = `mutationは「mutation <モジュール> [--with-assurance]」か「mutation <モジュール> --key <鍵> [--with-assurance]」か「mutation --check-changes」の形で呼びます: ${args.join(' ')}`;
+function mutationRequest(args: string[]): MutationRequest {
+  const usage = `mutationは「mutation <モジュール> [--with-assurance]」か「mutation <モジュール> --key <鍵> [--with-assurance]」の形で呼びます: ${args.join(' ')}`;
   const given = args.filter((arg) => arg !== '--');
-  if (given.includes('--check-changes')) {
-    assert(given.length === 1, usage);
-    return 'check-changes';
-  }
   const [module, ...options] = given;
   const rest = options.filter((option) => option !== '--with-assurance');
   const withAssurance = rest.length < options.length;
@@ -356,7 +352,7 @@ function runnerFor(
   );
 }
 
-const operations: Record<Operation, (root: string, args: string[]) => Promise<void>> = {
+const operations: Record<Operation | 'improve', (root: string, args: string[]) => Promise<void>> = {
   async classification(root, args) {
     const json = jsonRequested(args);
     const run = runnerFor(root, 'classification', json ? ['--json'] : []);
@@ -371,21 +367,18 @@ const operations: Record<Operation, (root: string, args: string[]) => Promise<vo
   changed: runOnChanged,
   async mutation(root, args) {
     const request = mutationRequest(args);
-    if (request === 'check-changes') {
-      const outside = await changesOutsideImprovement(root, readConfig(root));
-      assert(
-        outside.length === 0,
-        `改善の処理が変えてよいファイルの外の変更があります: ${outside.join(', ')}`,
-      );
-      console.error('改善の処理が変えてよいファイルの外の変更はありません');
-      return;
-    }
     const run = runnerFor(root, 'mutation', []);
     reportMutation(await mutation(root, readConfig(root), run, request));
   },
+  async improve(root, args) {
+    const result = await improve(root, args, targetPackageManager);
+    if (result !== undefined) {
+      console.log(typeof result === 'string' ? result : JSON.stringify(result, null, 2));
+    }
+  },
 };
 
-function isOperation(name: string | undefined): name is Operation {
+function isOperation(name: string | undefined): name is keyof typeof operations {
   return name !== undefined && Object.hasOwn(operations, name);
 }
 
@@ -401,7 +394,7 @@ try {
     }
     assert(
       isOperation(operation),
-      '操作はclassification・affected・changed・mutationのいずれかです',
+      '操作はclassification・affected・changed・mutation・improveのいずれかです',
     );
     await operations[operation](process.cwd(), args);
   }

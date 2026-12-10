@@ -3,6 +3,7 @@ import { spawnSync } from 'node:child_process';
 import { existsSync, mkdtempSync, rmSync, readFileSync, realpathSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { isAbsolute, join } from 'node:path';
+import { bunfigHasSettingsOutsideInstall } from './bunfig.ts';
 import { classification } from './classification.ts';
 import { readConfig } from './config.ts';
 import type { FeedbackConfig } from './config.ts';
@@ -21,6 +22,7 @@ import type { PackageManager } from './installed.ts';
 import { readBunSuites } from './bun-report.ts';
 import { commandRunner, FailureAlreadyReported } from './command.ts';
 import { testTargets } from './test-targets.ts';
+import { unreadInputs } from './unread-inputs.ts';
 import { errorMessage, hasErrorCode, shellQuote, versionAtLeast } from './values.ts';
 
 declare const minimumBun: string;
@@ -254,6 +256,10 @@ function update(root: string, inspected: ManagedInspection) {
 async function apply(root: string, inspected: ManagedInspection, feedback: string) {
   assert(feedback, '--feedback-commandに診断用コマンドを指定してください');
   const config = readConfig(root);
+  assert(
+    !(config.runner === 'bun' && config.mutation && bunfigHasSettingsOutsideInstall(root)),
+    'bunfig.tomlが[install]のほかの設定を持つため、mutationを接続できません。mutationは[install]だけのbunfig.tomlで動きます。テストが頼るpreloadは、bunfig.tomlの[test]から.rein.jsonのbunArgsへ、--preload=./<根からの相対パス>の形で移してください。移せなければ、.rein.jsonのmutationをfalseにしてください',
+  );
   const retryCommand = [
     process.execPath,
     ...process.execArgv,
@@ -345,6 +351,8 @@ const usage = `使い方: bun setup.mjs <操作> --repo <package.jsonがある�
                 --linter <oxlint|biome|eslint>
                 --lint-path <lintのコマンドが検査するパスの--repoからの相対パス>（複数指定可、--linterと併用）
 
+  unread-inputs  Gitが持つファイルと未追跡のファイルのうち、どのテストも読まず、設定にも当たらないものをJSONで表示します。ファイルは変更しません
+
 共通:
   --repo <パス>   Git checkoutの中で、対象のpackage.jsonがあるディレクトリの絶対パス
   -h, --help      この一覧を表示します`;
@@ -416,12 +424,16 @@ async function setup(argv: string[]) {
       '--linter',
       '--lint-path',
     ),
+    'unread-inputs': setupOperation(async (repo) => {
+      const run = setupRunner('setup.mjs unread-inputsを同じ引数で再実行');
+      console.log(JSON.stringify(await unreadInputs(repo, run), null, 2));
+    }),
   };
   const operation = name === 'apply' && values.delete('--update') ? 'apply --update' : name;
   const definition = Object.hasOwn(operations, operation) && operations[operation];
   assert(
     definition !== false && definition !== undefined,
-    '操作はinspect・install・apply・compare-tests・test-targetsです',
+    '操作はinspect・install・apply・compare-tests・test-targets・unread-inputsです',
   );
   for (const [key, supplied] of values) {
     assert(

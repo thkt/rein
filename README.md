@@ -16,7 +16,7 @@ claude plugin install setup-rein@rein
 
 導入後は、対象 repo の Claude Code で`setup-rein`スキルを呼びます。導入手順は[スキル本体](plugins/setup-rein/skills/setup-rein/SKILL.md)にあります。
 
-プラグインを入れると、`improve-tests`スキルも使えます。`mutation`を接続した対象 repo の Claude Code で`/improve-tests src/x.ts`のように改善するモジュールを渡して呼ぶと、エージェントは対象 repo の[改善の手順](plugins/setup-rein/skills/setup-rein/references/improve-tests.md)`scripts/rein/improve-tests.md`に従います。
+プラグインを入れると、`improve-tests`スキルも使えます。`mutation`を接続した対象 repo の Claude Code で`/improve-tests src/x.ts`のように改善するモジュールを渡して呼ぶと、エージェントは対象 repo の[改善の手順](plugins/setup-rein/skills/setup-rein/references/improve-tests.md)`scripts/rein/improve-tests.md`に従います。merge せずに閉じた PR の壊し方は、次の実行でまた出ます。出さないようにするには、その壊し方を理由を付けて`mutator.accepted.json`へ足します。
 
 ## Codex へ導入する
 
