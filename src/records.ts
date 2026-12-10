@@ -1,7 +1,6 @@
 import assert from 'node:assert/strict';
 import { scanPaths } from './classification.ts';
 import {
-  constants,
   readdirSync,
   readFileSync,
   realpathSync,
@@ -89,9 +88,6 @@ function readDependencyRecords(
   try {
     const parsed: unknown = JSON.parse(text);
     assertObject(parsed);
-    if (parsed.version === 2 || parsed.version === 3) {
-      return { kind: 'rejected', reason: '依存記録の形が古いため採用しません' };
-    }
     assert(parsed.version === recordsVersion);
     assertObject(parsed.tests);
     const entries = new Map<string, Entry>();
@@ -155,14 +151,6 @@ function listedPaths(workspace: Workspace, absolute: string, kind: ListingKind) 
   );
 }
 
-const specialTypes = new Map([
-  [constants.S_IFDIR, 'type:directory'],
-  [constants.S_IFIFO, 'type:fifo'],
-  [constants.S_IFSOCK, 'type:socket'],
-  [constants.S_IFCHR, 'type:device'],
-  [constants.S_IFBLK, 'type:device'],
-]);
-
 function inputHash(workspace: Workspace, key: string): string {
   const { path, kind } = parsedKey(key);
   const absolute = resolve(workspace.root, path);
@@ -174,9 +162,7 @@ function inputHash(workspace: Workspace, key: string): string {
     const listed = listedPaths(workspace, absolute, kind);
     return `${kind}:${sha256(JSON.stringify(listed.sort()))}`;
   }
-  return stats.isFile()
-    ? sha256(readFileSync(absolute))
-    : (specialTypes.get(stats.mode & constants.S_IFMT) ?? 'type:other');
+  return stats.isFile() ? sha256(readFileSync(absolute)) : 'type:other';
 }
 
 function worktreeEntries(root: string, top: string): Map<string, Entry>[] {

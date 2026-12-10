@@ -245,7 +245,9 @@ for (const { version, body } of [
 
       await write(f, 'src/other.ts', 'export const other = 2;\n');
       const result = expectSuccess(affected(f));
-      expect(result.output).toContain('依存記録の形が古いため採用しません');
+      expect(result.output).toContain(
+        `${internalRecordFile(f.repo)} の形が不正なため、記録なしとして扱います`,
+      );
       expect(result.output).toContain('A_RAN');
       expect(result.output).toContain('B_RAN');
       expect(result.output).toContain('C_RAN');
