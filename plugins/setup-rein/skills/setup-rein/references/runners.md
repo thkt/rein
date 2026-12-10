@@ -52,17 +52,12 @@ bun -e '
 - Bunでは `Bun.Glob`、fsの `glob`・`cp`・`copyFile`、mockを介した読み込み、Bun以外の子プロセスを確認する。子Bunの環境を置き換えるテストは `BUN_OPTIONS` を引き継ぐか、子が読む入力を明示する。
 - 対応が分からない入力は未設定のまま残す。`dependencies.inputs` に広いglobを指定すると、そこに含まれる別の入力を変更しても、それを読むqualityが選ばれなくなる。
 
-## Vitestの収集用コマンド
+## Vitestのテストの収集
 
-対象repoに導入済みのVitestで、`vitest list`の出力をrepo相対パスのJSON文字列配列へ整えるコマンドを用意し、`collect`へ指定する。通常checkと同じconfig・global setup・環境変数・codegen・DB準備を保ち、収集集合を通常checkと照合する。
+`collect`を省くと、`vitest list`でテストファイルを集める。テストの除外パターンは、Vitestの設定ファイルの`exclude`か`.rein.json`の`testArgs`のどちらか1か所に置く。既存のテストscriptが同じglobを別に持つと、1か所だけ変えたときに、分類検査がCIと違う集合を比べる。
 
-収集用コマンドは標準出力にJSONの文字列配列だけを出す。package managerの警告が混ざる場合は、`node node_modules/vitest/vitest.mjs list` のようにVitestを直接起動する。
+通常checkが`vitest list`と違う集合を集めるときだけ、収集用コマンドを書いて`collect`へ指定する。収集用コマンドとそのテストは、次の書き方にする。
 
-テストの除外パターンは1か所に置く。Vitestの設定ファイルの`exclude`に置けば、`vitest list`、通常check、`check:affected`が同じ値を読む。コマンドの引数で渡す場合は`.rein.json`の`testArgs`に置き、収集用コマンドはその値を読む。収集用コマンド、`testArgs`、既存のテストscriptが同じglobを別々に持つと、1か所だけ変えたときに、分類検査がCIと違う集合を比べる。
-
-## 導入先で書く補助スクリプト
-
-収集用コマンドや変更ファイルの整形検査のように、導入先で書く補助スクリプトとそのテストは、次の書き方にする。
-
+- 標準出力に、repo相対パスのJSON文字列配列だけを出す。通常checkと同じconfig・global setup・環境変数・codegen・DB準備を保つ。
 - 直接実行の判定には `import.meta.main` を使う。固定した実行系が未対応なら、引数の有無を確認し、`import.meta.url` と `pathToFileURL(realpathSync(process.argv[1])).href` を比べる。空白やシンボリックリンクを含むcheckoutでも起動を確かめる。
 - 子プロセスを起動するテストのタイムアウトは、子プロセスを待つ時間の合計より長くする。

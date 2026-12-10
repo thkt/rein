@@ -47,7 +47,7 @@ export function readConfig(root: string) {
   assert(unknownKeys.length === 0, `.rein.jsonの未知のキーです: ${unknownKeys.join(', ')}`);
   assert(runner === 'bun' || runner === 'vitest', 'runnerはbunまたはvitestです');
   assert(base === undefined || nonblank(base), '比較元baseが必要です');
-  if (collect !== undefined || runner === 'vitest') {
+  if (collect !== undefined) {
     assertStringArray(collect, 'collect');
     assert(collect.length > 0, '収集コマンドは空にできません');
   }

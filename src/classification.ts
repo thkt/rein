@@ -5,6 +5,7 @@ import { matchesAny } from './config.ts';
 import type { FeedbackConfig } from './config.ts';
 import type { Run } from './command.ts';
 import { assertRepoRelativePath, isStringArray, errorMessage, tryRead } from './values.ts';
+import { listVitestTests } from './vitest.ts';
 
 function excluded(name: string, hiddenDirectory: boolean) {
   return name === '.git' || name === 'node_modules' || (hiddenDirectory && name.startsWith('.'));
@@ -78,11 +79,15 @@ function mismatchDiagnostic(
   describe('収集にあって実在しない', missing);
   describe('収集にあってtestGlobsに当たらない', unmatched);
   if (unmatched.length > 0) {
+    let exclusion = 'テストでなければ、収集用コマンドの出力から外してください';
+    if (config.collect === undefined) {
+      exclusion =
+        config.runner === 'vitest'
+          ? 'テストでなければ、Vitestの設定のexcludeへ足してください'
+          : 'テストでなければ、拡張子の前が.test・_test・.spec・_specにならない名前へ変えてください';
+    }
     lines.push(
-      '直し方: 上のパスがテストなら、.rein.jsonのtestGlobsへ、そのパスに当たるglobを足してください。globに当たるテストは、同じファイルのassuranceへ登録しなければqualityになります。' +
-        (config.collect === undefined
-          ? 'テストでなければ、拡張子の前が.test・_test・.spec・_specにならない名前へ変えてください'
-          : 'テストでなければ、収集用コマンドの出力から外してください'),
+      `直し方: 上のパスがテストなら、.rein.jsonのtestGlobsへ、そのパスに当たるglobを足してください。globに当たるテストは、同じファイルのassuranceへ登録しなければqualityになります。${exclusion}`,
     );
   }
   describe(
@@ -134,7 +139,7 @@ export function mutationTestFiles(root: string) {
 
 export async function classification(root: string, config: FeedbackConfig, run: Run) {
   const { collect } = config;
-  const builtin = collect === undefined;
+  const builtin = collect === undefined && config.runner === 'bun';
   const prefixes = config.testGlobs.map((glob) => {
     const fixed = glob.split(/[*?]/, 1)[0] ?? '';
     return fixed.slice(0, fixed.lastIndexOf('/') + 1);
@@ -152,9 +157,15 @@ export async function classification(root: string, config: FeedbackConfig, run: 
     .flatMap((prefix) => filesUnder(root, prefix, builtin ? 'builtin' : 'collect'));
   const expected = files.filter((path) => matchesAny(path, config.testGlobs)).sort();
   const inExpected = new Set(expected);
-  const actual = builtin
-    ? files.filter((file) => bunTestPattern.test(file))
-    : await collectedTests(root, collect, run);
+  const collected = async () => {
+    if (collect !== undefined) {
+      return collectedTests(root, collect, run);
+    }
+    const listed = await listVitestTests(root, config, run);
+    listed.forEach(assertRepoRelativePath);
+    return listed;
+  };
+  const actual = builtin ? files.filter((file) => bunTestPattern.test(file)) : await collected();
   const sameSet = actual.length === expected.length && actual.every((path) => inExpected.has(path));
   if (!sameSet) {
     assert.fail(mismatchDiagnostic(root, config, actual, expected));

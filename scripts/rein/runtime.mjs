@@ -289,7 +289,7 @@ function readConfig(root) {
   assert3(unknownKeys.length === 0, `.rein.jsonの未知のキーです: ${unknownKeys.join(", ")}`);
   assert3(runner === "bun" || runner === "vitest", "runnerはbunまたはvitestです");
   assert3(base === undefined || nonblank(base), "比較元baseが必要です");
-  if (collect !== undefined || runner === "vitest") {
+  if (collect !== undefined) {
     assertStringArray(collect, "collect");
     assert3(collect.length > 0, "収集コマンドは空にできません");
   }
@@ -495,431 +495,17 @@ async function affectedChanges(root, base, manager) {
     existingAncestorLockfiles
   };
 }
-import assert5 from "node:assert/strict";
-import { lstatSync, readdirSync, statSync as statSync2 } from "node:fs";
-import { join as join7 } from "node:path";
-function excluded(name, hiddenDirectory) {
-  return name === ".git" || name === "node_modules" || hiddenDirectory && name.startsWith(".");
-}
-var bunTestPattern = /(?:\.test|_test|\.spec|_spec)\.(?:js|jsx|ts|tsx|mjs|cjs|mts|cts)$/;
-function scanPaths(prefix, read, accept, mode = "leaves") {
-  const paths = [];
-  function visit(directory) {
-    for (const entry of read(directory)) {
-      const path = directory + entry.name;
-      if (!accept(entry, path)) {
-        continue;
-      }
-      if (mode !== "leaves" || !entry.isDirectory()) {
-        paths.push(path);
-      }
-      if (mode !== "list" && entry.isDirectory()) {
-        visit(path + "/");
-      }
-    }
-  }
-  visit(prefix);
-  return paths;
-}
-function filesUnder(root, prefix, mode) {
-  return scanPaths(prefix, (dir) => readdirSync(join7(root, dir), { withFileTypes: true }), (entry) => !excluded(entry.name, mode !== "collect" && entry.isDirectory()) && (entry.isDirectory() || (mode === "mutation" ? bunTestPattern.test(entry.name) : entry.isFile())));
-}
-function mismatchDiagnostic(root, config, collected, scannedMatchingTestGlobs) {
-  const inCollected = new Set(collected);
-  const inScanned = new Set(scannedMatchingTestGlobs);
-  const missing = [];
-  const unmatched = [];
-  const unlisted = [];
-  for (const path of collected.filter((candidate) => !inScanned.has(candidate))) {
-    const entryExists = tryRead(() => lstatSync(join7(root, path), { throwIfNoEntry: false }));
-    if (!entryExists) {
-      missing.push(path);
-    } else if (matchesAny(path, config.testGlobs)) {
-      unlisted.push(path);
-    } else {
-      unmatched.push(path);
-    }
-  }
-  const lines = ["通常収集とtestGlobsの集合が一致しません"];
-  function describe(label, paths) {
-    if (paths.length > 0) {
-      lines.push(`${label}: ${JSON.stringify(paths.sort())}`);
-    }
-  }
-  describe("収集にあって実在しない", missing);
-  describe("収集にあってtestGlobsに当たらない", unmatched);
-  if (unmatched.length > 0) {
-    lines.push("直し方: 上のパスがテストなら、.rein.jsonのtestGlobsへ、そのパスに当たるglobを足してください。globに当たるテストは、同じファイルのassuranceへ登録しなければqualityになります。" + (config.collect === undefined ? "テストでなければ、拡張子の前が.test・_test・.spec・_specにならない名前へ変えてください" : "テストでなければ、収集用コマンドの出力から外してください"));
-  }
-  describe("収集にあってtestGlobsに当たるが、探索で見つからない（シンボリックリンク、ディレクトリ、node_modules・.gitの下、表記の違いなど）", unlisted);
-  describe("testGlobsに当たって収集にない", scannedMatchingTestGlobs.filter((path) => !inCollected.has(path)));
-  return lines.join(`
-`);
-}
-var shownOutputChars = 200;
-function outputEnds(stdout) {
-  const head = `標準出力の先頭: ${JSON.stringify(stdout.slice(0, shownOutputChars))}`;
-  return stdout.length > shownOutputChars ? `${head}。標準出力の末尾: ${JSON.stringify(stdout.slice(-shownOutputChars))}` : head;
-}
-async function collectedTests(root, command, run) {
-  const { stdout } = await run(command, { cwd: root, stdout: "capture" });
-  let collected;
-  try {
-    collected = JSON.parse(stdout);
-  } catch (error) {
-    const oneLineReason = errorMessage(error).replaceAll(/\p{Cc}+/gu, " ").slice(0, shownOutputChars);
-    assert5.fail(`収集用コマンドの標準出力をJSONとして読めません。標準出力にはJSONの文字列配列だけを出し、診断は標準エラーへ出してください。理由: ${oneLineReason}。${outputEnds(stdout)}`);
-  }
-  if (!isStringArray(collected)) {
-    assert5.fail(`収集用コマンドの標準出力はJSONですが、空でない文字列だけの配列ではありません。${outputEnds(stdout)}`);
-  }
-  collected.forEach(assertRepoRelativePath);
-  assert5(new Set(collected).size === collected.length, "収集結果が重複しています");
-  return collected;
-}
-function mutationTestFiles(root) {
-  return filesUnder(root, "", "mutation").sort();
-}
-async function classification(root, config, run) {
-  const { collect } = config;
-  const builtin = collect === undefined;
-  const prefixes = config.testGlobs.map((glob) => {
-    const fixed = glob.split(/[*?]/, 1)[0] ?? "";
-    return fixed.slice(0, fixed.lastIndexOf("/") + 1);
-  });
-  const roots = [...new Set(prefixes)].filter((prefix, _, all) => !all.some((parent) => parent !== prefix && prefix.startsWith(parent)));
-  const files = roots.filter((prefix) => !prefix.split("/").some((part) => excluded(part, builtin))).filter((prefix) => {
-    const found = statSync2(join7(root, prefix), { throwIfNoEntry: false })?.isDirectory() ?? false;
-    assert5(found || !builtin, `testGlobsの探索場所がありません: ${prefix}`);
-    return found;
-  }).flatMap((prefix) => filesUnder(root, prefix, builtin ? "builtin" : "collect"));
-  const expected = files.filter((path) => matchesAny(path, config.testGlobs)).sort();
-  const inExpected = new Set(expected);
-  const actual = builtin ? files.filter((file) => bunTestPattern.test(file)) : await collectedTests(root, collect, run);
-  const sameSet = actual.length === expected.length && actual.every((path) => inExpected.has(path));
-  if (!sameSet) {
-    assert5.fail(mismatchDiagnostic(root, config, actual, expected));
-  }
-  const assurance = new Set(config.assurance);
-  assert5(assurance.size === config.assurance.length, "assurance指定が重複しています");
-  assert5([...assurance].every((path) => inExpected.has(path)), "assuranceに存在しないテストか集合外の指定があります");
-  assert5(config.dependencies.every((item) => item.tests.every((path) => inExpected.has(path))), "依存対応に集合外のテストがあります");
-  return {
-    all: expected,
-    quality: expected.filter((path) => !assurance.has(path)),
-    assurance: [...assurance]
-  };
-}
 import assert6 from "node:assert/strict";
-import {
-  constants,
-  readdirSync as readdirSync2,
-  readFileSync as readFileSync2,
-  realpathSync as realpathSync2,
-  renameSync,
-  rmSync,
-  writeFileSync as writeFileSync2
-} from "node:fs";
-import { dirname as dirname4, isAbsolute as isAbsolute3, join as join8, posix as posix2, resolve as resolve3 } from "node:path";
-import { fileURLToPath } from "node:url";
-var recordsDirectoryName = ".rein-records";
-var recordsVersion = 4;
-var unlistedNames = new Set([".git", recordsDirectoryName]);
-var unrecordedSegments = new Set(["node_modules", ...unlistedNames]);
-function verifiedPath(root) {
-  return join8(root, recordsDirectoryName, "verified.json");
-}
-function recordsDirectory(root) {
-  const directory = join8(root, recordsDirectoryName);
-  writePlaced(join8(directory, ".gitignore"), `*
-`);
-  return directory;
-}
-function inputKey(root, path) {
-  return tryRead(() => repoPath(root, path) || ".") ?? resolve3(root, path);
-}
-function listingKey(path, kind) {
-  return kind === undefined ? path : `${path}\x00${kind}`;
-}
-function parsedKey(key) {
-  const [path = key, kind] = key.split("\x00");
-  return { path, kind: kind === "list" || kind === "tree" ? kind : undefined };
-}
-function readDependencyRecords(root, relocate) {
-  const path = join8(root, recordsDirectoryName, "records.json");
-  let text;
-  try {
-    text = readFileSync2(path, "utf8");
-  } catch (error) {
-    if (hasErrorCode(error, "ENOENT")) {
-      return { kind: "missing" };
-    }
-    return {
-      kind: "rejected",
-      error,
-      reason: `${path} を読めないため、記録なしとして扱います: ${errorMessage(error)}`
-    };
-  }
-  try {
-    const parsed = JSON.parse(text);
-    assertObject(parsed);
-    if (parsed.version === 2 || parsed.version === 3) {
-      return { kind: "rejected", reason: "依存記録の形が古いため採用しません" };
-    }
-    assert6(parsed.version === recordsVersion);
-    assertObject(parsed.tests);
-    const entries = new Map;
-    for (const [file, value] of Object.entries(parsed.tests)) {
-      assertObject(value);
-      assert6(typeof value.basis === "string");
-      assert6(value.failed === undefined || value.failed === true);
-      let inputs = stringRecord(value.inputs);
-      if (relocate) {
-        inputs = Object.fromEntries(Object.entries(inputs).map(([key, digest]) => [relocate(key), digest]));
-      }
-      entries.set(file, { basis: value.basis, inputs, ...value.failed ? { failed: true } : {} });
-    }
-    return { kind: "valid", entries };
-  } catch {
-    return { kind: "rejected", reason: `${path} の形が不正なため、記録なしとして扱います` };
-  }
-}
-function localFailedQuality(root, quality) {
-  const loaded = readDependencyRecords(root);
-  return loaded.kind === "valid" ? quality.filter((file) => loaded.entries.get(file)?.failed) : [];
-}
-function ignoredPaths(top) {
-  let ignored;
-  return (fromTop) => {
-    ignored ??= new Set(gitText(top, ["ls-files", "--others", "--ignored", "--exclude-standard", "--directory", "-z"]).split("\x00").filter((path) => path !== "").map((path) => path.replace(/\/$/, "")));
-    const segments = fromTop.split("/");
-    return segments.some((_, index) => ignored?.has(segments.slice(0, index + 1).join("/")) === true);
-  };
-}
-function listedPaths(workspace, absolute, kind) {
-  return scanPaths("", (prefix) => readdirSync2(resolve3(absolute, prefix), { withFileTypes: true }), (entry, path) => {
-    const local = relativeInside(workspace.top, join8(absolute, path));
-    return !unlistedNames.has(entry.name) && (local === undefined || !workspace.ignored(local));
-  }, kind);
-}
-var specialTypes = new Map([
-  [constants.S_IFDIR, "type:directory"],
-  [constants.S_IFIFO, "type:fifo"],
-  [constants.S_IFSOCK, "type:socket"],
-  [constants.S_IFCHR, "type:device"],
-  [constants.S_IFBLK, "type:device"]
-]);
-function inputHash(workspace, key) {
-  const { path, kind } = parsedKey(key);
-  const absolute = resolve3(workspace.root, path);
-  const stats = pathStat(absolute, "record");
-  if (stats === undefined) {
-    return "missing";
-  }
-  if (kind !== undefined && stats.isDirectory()) {
-    const listed = listedPaths(workspace, absolute, kind);
-    return `${kind}:${sha256(JSON.stringify(listed.sort()))}`;
-  }
-  return stats.isFile() ? sha256(readFileSync2(absolute)) : specialTypes.get(stats.mode & constants.S_IFMT) ?? "type:other";
-}
-function worktreeEntries(root, top) {
-  const prefix = gitOutput(root, ["rev-parse", "--show-prefix"]) ?? "";
-  const common = gitOutput(root, ["rev-parse", "--path-format=absolute", "--git-common-dir"]);
-  const listed = (gitOutput(root, ["worktree", "list", "--porcelain"]) ?? "").split(`
-`).filter((line) => line.startsWith("worktree ")).map((line) => line.slice("worktree ".length));
-  const submoduleTop = common === undefined ? undefined : gitOutput(common, ["rev-parse", "--show-toplevel"]);
-  const candidates = [
-    ...common === undefined ? [] : [dirname4(common)],
-    ...submoduleTop === undefined ? [] : [submoduleTop],
-    ...listed
-  ];
-  const resolved = candidates.map((candidate) => tryRead(() => realpathSync2(candidate)));
-  const others = new Set(resolved.filter((path) => path !== undefined));
-  others.delete(top);
-  return [...others].flatMap((other) => {
-    const loaded = readDependencyRecords(join8(other, prefix), (key) => {
-      const { path, kind } = parsedKey(key);
-      const local = isAbsolute3(path) ? relativeInside(other, path) : undefined;
-      return listingKey(local === undefined ? path : join8(top, local), kind);
-    });
-    return loaded.kind === "valid" ? [loaded.entries] : [];
-  });
-}
-var noRecords = "依存記録がありません";
-var staleRecords = "依存記録が古いため採用しません";
-function readInputs(workspace, reads, kind) {
-  return [...reads].flatMap((path) => {
-    const key = inputKey(workspace.root, path);
-    const fromTop = relativeInside(workspace.top, resolve3(workspace.root, key));
-    const recordable = fromTop !== undefined && !fromTop.split("/").some((segment) => unrecordedSegments.has(segment)) && !workspace.ignored(fromTop);
-    return recordable ? [listingKey(key, kind)] : [];
-  });
-}
-function diffHashes(workspace, paths) {
-  return new Map(paths.map((path) => {
-    const key = inputKey(workspace.root, path);
-    return [key, tryRead(() => inputHash(workspace, key)) ?? "unreadable"];
-  }));
-}
-function changedDuringRun(before, after) {
-  const changed = new Set;
-  const listings = { list: new Set, tree: new Set };
-  for (const path of new Set([...before.keys(), ...after.keys()])) {
-    const was = before.get(path);
-    const now = after.get(path);
-    if (was === now) {
-      continue;
-    }
-    changed.add(path);
-    const contentEditOnly = was !== undefined && now !== undefined && was !== "missing" && now !== "missing";
-    if (contentEditOnly) {
-      continue;
-    }
-    let parent = posix2.dirname(path);
-    listings.list.add(parent);
-    while (!listings.tree.has(parent)) {
-      listings.tree.add(parent);
-      parent = posix2.dirname(parent);
-    }
-  }
-  return (key) => {
-    const { path, kind } = parsedKey(key);
-    return changed.has(path) || kind !== undefined && listings[kind].has(path);
-  };
-}
-function snapshot(root, paths, ancestorLockfiles) {
-  const top = realpathSync2(gitText(root, ["rev-parse", "--show-toplevel"]).trim());
-  const workspace = { root, top, ignored: ignoredPaths(top) };
-  const cache = new Map;
-  const hash = (path) => {
-    let value = cache.get(path);
-    if (value === undefined) {
-      value = inputHash(workspace, path);
-      cache.set(path, value);
-    }
-    return value;
-  };
-  const contents = diffHashes(workspace, paths);
-  const bundledRuntime = fileURLToPath(import.meta.url);
-  const files = [
-    bundledRuntime,
-    join8(dirname4(bundledRuntime), "record-modules.ts"),
-    ".rein.json",
-    "bunfig.toml",
-    "package.json",
-    ...lockfileNames,
-    ...ancestorLockfiles
-  ];
-  const basis = sha256(JSON.stringify([process.version, process.versions.bun, ...files.map(hash)]));
-  return { workspace, contents, hash, basis };
-}
-function treeState(root, paths, ancestorLockfiles) {
-  const { contents, basis } = snapshot(root, paths, ancestorLockfiles);
-  return {
-    basis,
-    hashes: new Map(paths.map((path) => [path, contents.get(inputKey(root, path)) ?? "unreadable"]))
-  };
-}
-function openRecords(root, current, testFiles) {
-  const loaded = readDependencyRecords(root);
-  const { workspace, contents, hash, basis } = snapshot(root, [...current.changedInRootAndAncestorLockfiles, ...current.otherChangedOutsideRoot], current.existingAncestorLockfiles);
-  const seed = loaded.kind === "valid" ? loaded.entries : new Map;
-  const sources = loaded.kind === "missing" ? worktreeEntries(root, workspace.top) : [seed];
-  const previous = new Map;
-  const failing = new Set;
-  const inDiff = new Set(current.changedInRootAndAncestorLockfiles);
-  let stale = 0;
-  for (const file of new Set(testFiles)) {
-    const found = sources.flatMap((entries) => entries.get(file) ?? []);
-    const first = found.find(({ basis: recorded, inputs }) => recorded === basis && Object.entries(inputs).every(([path, digest]) => inDiff.has(path) || tryRead(() => hash(path)) === digest));
-    if (first !== undefined) {
-      seed.set(file, first);
-      previous.set(file, new Set(Object.keys(first.inputs)));
-      if (first.failed) {
-        failing.add(file);
-      }
-    } else if (found.length > 0) {
-      stale++;
-    }
-  }
-  let fullRunReason;
-  if (loaded.kind === "rejected") {
-    fullRunReason = loaded.reason;
-  } else if (previous.size > 0) {
-    fullRunReason = undefined;
-  } else if (stale > 0) {
-    fullRunReason = staleRecords;
-  } else {
-    fullRunReason = noRecords;
-  }
-  return {
-    previous,
-    failing,
-    stale,
-    fullRunReason,
-    top: workspace.top,
-    inputsOf: ({ modules, reads, lists, trees }) => new Set([
-      ...[...modules].map((module) => inputKey(root, module)),
-      ...readInputs(workspace, reads),
-      ...readInputs(workspace, lists, "list"),
-      ...readInputs(workspace, trees, "tree")
-    ]),
-    save: (updates, changedAfterRun, settled) => {
-      if ("error" in loaded) {
-        throw loaded.error;
-      }
-      const entries = new Map(seed);
-      const during = changedAfterRun === undefined ? undefined : changedDuringRun(contents, diffHashes(workspace, changedAfterRun));
-      const savedEntry = ({
-        inputs,
-        failed
-      }) => {
-        const paths = [...inputs].sort();
-        if (!settled || during === undefined || paths.some(during)) {
-          return;
-        }
-        const hashed = tryRead(() => Object.fromEntries(paths.map((path) => [path, hash(path)])));
-        return hashed && { basis, inputs: hashed, ...failed ? { failed: true } : {} };
-      };
-      for (const [file, update] of updates) {
-        if (update === "keepPrevious") {
-          continue;
-        }
-        const entry = update === "dropRecord" ? undefined : savedEntry(update);
-        if (entry === undefined) {
-          entries.delete(file);
-        } else {
-          entries.set(file, entry);
-        }
-      }
-      saveRecordFile(root, "records.json", {
-        version: recordsVersion,
-        tests: Object.fromEntries(entries)
-      });
-    }
-  };
-}
-function saveRecordFile(root, name, data) {
-  const path = join8(recordsDirectory(root), name);
-  const content = JSON.stringify(data, null, 2) + `
-`;
-  const temp = `${path}.${process.pid}.tmp`;
-  try {
-    writeFileSync2(temp, content);
-    renameSync(temp, path);
-  } finally {
-    rmSync(temp, { force: true });
-  }
-}
-import assert8 from "node:assert/strict";
-import { existsSync as existsSync6 } from "node:fs";
-import { mkdir, mkdtemp, readFile, rm } from "node:fs/promises";
-import { tmpdir } from "node:os";
-import { join as join10 } from "node:path";
-import { pathToFileURL } from "node:url";
-import { stripVTControlCharacters } from "node:util";
-import { existsSync as existsSync5 } from "node:fs";
+import { lstatSync, readdirSync, statSync as statSync2 } from "node:fs";
 import { join as join9 } from "node:path";
+import assert5 from "node:assert/strict";
+import { dirname as dirname4, join as join8 } from "node:path";
+import { mkdtemp, readFile, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { createRequire } from "node:module";
+import { pathToFileURL } from "node:url";
+import { existsSync as existsSync5 } from "node:fs";
+import { join as join7 } from "node:path";
 function classifyInputs({ root, quality, changes, config, verified }) {
   const declared = new Set;
   const inputs = [];
@@ -932,7 +518,7 @@ function classifyInputs({ root, quality, changes, config, verified }) {
       }
     } else if (!targets.length && (matchesAny(path, config.ignoredChanges) || path === mutantsRecordFile)) {
       declared.add(path);
-    } else if (config.runner === "vitest" && !existsSync5(join9(root, path)) && !verified.has(path)) {
+    } else if (config.runner === "vitest" && !existsSync5(join7(root, path)) && !verified.has(path)) {
       deleted.push(path);
     }
     return { path, targets: targets.filter((test) => quality.includes(test)) };
@@ -1069,7 +655,602 @@ async function runSelection(selected, execute) {
   await execute(selected);
   return { kind: "ran", full: selected.kind === "all" };
 }
+function vitestAPI(value) {
+  assertObject(value);
+  assert5(typeof value.parseCLI === "function" && typeof value.createVitest === "function", "導入版Vitestの公開収集APIを利用できません");
+}
+async function reachByImportGraphAndRecords(context, { root, config, quality, changes: { otherChangedOutsideRoot: outside } }, inside) {
+  const reached = new Map;
+  const assuranceOnly = new Map;
+  const resolvedExperimental = context.config.experimental;
+  const recordsEnabled = Boolean(resolvedExperimental?.recordDependencies);
+  const query = async (paths, by) => {
+    if (resolvedExperimental !== undefined && recordsEnabled) {
+      resolvedExperimental.recordDependencies = by === "records";
+    }
+    context.config.related = paths.map((path) => join8(root, path));
+    const specs = await context.getRelevantTestSpecifications();
+    const files = specs.map((spec) => repoPath(root, spec.moduleId));
+    const neitherQualityNorAssurance = files.filter((file) => !quality.includes(file) && !isAssurance(file, config));
+    assert5(neitherQualityNorAssurance.length === 0, `Vitestの到達先がquality集合と一致しません: ${neitherQualityNorAssurance.join(", ")}`);
+    return files;
+  };
+  const fileNoTestImports = runtimePath;
+  const testsWithoutRecords = new Set(recordsEnabled ? await query([fileNoTestImports], "records") : []);
+  const unrecordedQuality = quality.filter((file) => testsWithoutRecords.has(file));
+  const targetsFor = async (paths, insidePath) => {
+    const graph = await query(paths, "importGraph");
+    const saved = recordsEnabled ? (await query(paths, "records")).filter((file) => !testsWithoutRecords.has(file)) : [];
+    const evidence = new Set([...graph, ...saved]);
+    const targets = quality.filter((file) => evidence.has(file));
+    if (insidePath !== undefined && !targets.length && evidence.size && !isAssurance(insidePath, config)) {
+      assuranceOnly.set(insidePath, saved.length ? "reachedByRecords" : graph);
+    }
+    return targets;
+  };
+  for (const path of inside) {
+    reached.set(path, await targetsFor([path], path));
+  }
+  const appearingInGraphForAnyInput = new Set(assuranceOnly.size ? await query([fileNoTestImports], "importGraph") : []);
+  const reachingOnlyAssurance = new Set([...assuranceOnly].filter(([, evidence]) => evidence === "reachedByRecords" || evidence.some((file) => !appearingInGraphForAnyInput.has(file))).map(([path]) => path));
+  const outsideTargets = outside.length ? await targetsFor(outside) : [];
+  return {
+    reached,
+    alwaysSelected: [...unrecordedQuality, ...outsideTargets],
+    unrecorded: unrecordedQuality,
+    reachingOnlyAssurance
+  };
+}
+async function selectVitest(ctx, apiPath) {
+  const { config, quality } = ctx;
+  return selectQuality(ctx, {
+    async reach(changes, fullRunKnown) {
+      if (fullRunKnown) {
+        return;
+      }
+      const inside = changes.map(({ path }) => path).filter((path) => !quality.includes(path) && !isFullRunInput(path, ctx.changes, config));
+      const pending = [...inside, ...ctx.changes.otherChangedOutsideRoot];
+      if (pending.length === 0) {
+        return {};
+      }
+      const api = await import(pathToFileURL(apiPath).href);
+      vitestAPI(api);
+      const parsed = api.parseCLI(["vitest", "related", ...pending, ...config.testArgs, "--run"]);
+      const {
+        exclude: excludeThatWouldReplaceConfigExclude,
+        related: _relatedSetPerQuery,
+        ...options
+      } = parsed.options;
+      const context = await api.createVitest("test", {
+        ...options,
+        ...excludeThatWouldReplaceConfigExclude === undefined ? {} : { cliExclude: [excludeThatWouldReplaceConfigExclude].flat() },
+        watch: false
+      });
+      try {
+        return await reachByImportGraphAndRecords(context, ctx, inside);
+      } finally {
+        await context.close();
+      }
+    }
+  });
+}
+function excludePattern(root, path) {
+  const rootEscapedLikeTinyglobby = root.replace(/(?<!\\)([()[\]{}*?|]|^!|[!+@](?=\())/g, "\\$&");
+  const pathMatchedLiterally = path.replace(/[\\()[\]{}!*+?@|]/g, "\\$&");
+  return `${rootEscapedLikeTinyglobby}/${pathMatchedLiterally}`;
+}
+function excludeArgs(root, paths) {
+  return paths.flatMap((path) => ["--exclude", excludePattern(root, path)]);
+}
+function vitestPackage(root) {
+  const require2 = createRequire(join8(root, "package.json"));
+  const packagePath = require2.resolve("vitest/package.json");
+  const installed = readObject(packagePath);
+  assertObject(installed.bin);
+  assert5(typeof installed.bin.vitest === "string", "Vitestの公開CLIがありません");
+  const cli = join8(dirname4(packagePath), installed.bin.vitest);
+  assert5(typeof installed.version === "string", "Vitestのバージョンがありません");
+  return { require: require2, cli, version: installed.version };
+}
+async function listVitestTests(root, config, run) {
+  const { cli } = vitestPackage(root);
+  const dir = await mkdtemp(join8(tmpdir(), "rein-vitest-list-"));
+  try {
+    const listed = join8(dir, "tests.json");
+    const node = process.versions.bun === undefined ? process.execPath : "node";
+    await run([node, cli, "list", "--filesOnly", `--json=${listed}`, ...config.testArgs], {
+      cwd: root,
+      stdout: "capture"
+    });
+    const files = JSON.parse(await readFile(listed, "utf8"));
+    assert5(Array.isArray(files), "vitest listの結果がテストファイルの配列ではありません");
+    return [
+      ...new Set(files.map((item) => {
+        assertObject(item);
+        assert5(typeof item.file === "string", "vitest listの結果にファイルのパスがありません");
+        return repoPath(root, item.file);
+      }))
+    ];
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+}
+async function runVitestTests(ctx) {
+  const { root, config, quality, run } = ctx;
+  const { require: require2, cli, version } = vitestPackage(root);
+  const relatedCommand = versionAtLeast(version, "5.1.0") ? ["related", "--no-since-last-run"] : ["related"];
+  const exclude = excludeArgs(root, config.assurance);
+  const envBeforeReachQuery = { ...process.env };
+  const selected = await selectVitest(ctx, require2.resolve("vitest/node"));
+  return runSelection(selected, async (ready) => {
+    const selection = ready.kind === "all" ? ["run", ...quality] : [...relatedCommand, ...ready.files, "--run"];
+    const dir = await mkdtemp(join8(tmpdir(), "feedback-vitest-"));
+    try {
+      const report = join8(dir, "results.json");
+      await run([
+        process.execPath,
+        cli,
+        ...selection,
+        ...config.testArgs,
+        ...exclude,
+        "--reporter=default",
+        "--reporter=json",
+        `--outputFile=${report}`
+      ], { env: envBeforeReachQuery });
+      const result = JSON.parse(await readFile(report, "utf8"));
+      assertObject(result);
+      assert5(result.success === true && typeof result.numTotalTests === "number" && result.numTotalTests > 0, "Vitestが完了していません。候補0件または結果欠落");
+      assert5(Array.isArray(result.testResults), "Vitestのファイル結果がありません");
+      assert5(typeof result.numPassedTests === "number" && result.numPassedTests > 0, "未実行: Vitestで成功したテストがありません");
+      if (!config.allowSkipped) {
+        assert5(result.numPassedTests === result.numTotalTests, "未実行: Vitestにskipまたはtodoがあります");
+      }
+      const completed = new Set(result.testResults.map((item) => {
+        assertObject(item);
+        assert5(typeof item.name === "string", "Vitest結果のファイル名が不正です");
+        return repoPath(root, item.name);
+      }));
+      assert5(completed.size > 0 && [...completed].every((file) => quality.includes(file)), "Vitestの実行結果がquality集合と一致しません");
+      assert5(ready.files.every((file) => completed.has(file)), "Vitestの選択したテストの結果が欠落しています");
+      console.log(`quality選択: ${completed.size}件（Vitestの実行結果）`);
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
+}
+function excluded(name, hiddenDirectory) {
+  return name === ".git" || name === "node_modules" || hiddenDirectory && name.startsWith(".");
+}
+var bunTestPattern = /(?:\.test|_test|\.spec|_spec)\.(?:js|jsx|ts|tsx|mjs|cjs|mts|cts)$/;
+function scanPaths(prefix, read, accept, mode = "leaves") {
+  const paths = [];
+  function visit(directory) {
+    for (const entry of read(directory)) {
+      const path = directory + entry.name;
+      if (!accept(entry, path)) {
+        continue;
+      }
+      if (mode !== "leaves" || !entry.isDirectory()) {
+        paths.push(path);
+      }
+      if (mode !== "list" && entry.isDirectory()) {
+        visit(path + "/");
+      }
+    }
+  }
+  visit(prefix);
+  return paths;
+}
+function filesUnder(root, prefix, mode) {
+  return scanPaths(prefix, (dir) => readdirSync(join9(root, dir), { withFileTypes: true }), (entry) => !excluded(entry.name, mode !== "collect" && entry.isDirectory()) && (entry.isDirectory() || (mode === "mutation" ? bunTestPattern.test(entry.name) : entry.isFile())));
+}
+function mismatchDiagnostic(root, config, collected, scannedMatchingTestGlobs) {
+  const inCollected = new Set(collected);
+  const inScanned = new Set(scannedMatchingTestGlobs);
+  const missing = [];
+  const unmatched = [];
+  const unlisted = [];
+  for (const path of collected.filter((candidate) => !inScanned.has(candidate))) {
+    const entryExists = tryRead(() => lstatSync(join9(root, path), { throwIfNoEntry: false }));
+    if (!entryExists) {
+      missing.push(path);
+    } else if (matchesAny(path, config.testGlobs)) {
+      unlisted.push(path);
+    } else {
+      unmatched.push(path);
+    }
+  }
+  const lines = ["通常収集とtestGlobsの集合が一致しません"];
+  function describe(label, paths) {
+    if (paths.length > 0) {
+      lines.push(`${label}: ${JSON.stringify(paths.sort())}`);
+    }
+  }
+  describe("収集にあって実在しない", missing);
+  describe("収集にあってtestGlobsに当たらない", unmatched);
+  if (unmatched.length > 0) {
+    let exclusion = "テストでなければ、収集用コマンドの出力から外してください";
+    if (config.collect === undefined) {
+      exclusion = config.runner === "vitest" ? "テストでなければ、Vitestの設定のexcludeへ足してください" : "テストでなければ、拡張子の前が.test・_test・.spec・_specにならない名前へ変えてください";
+    }
+    lines.push(`直し方: 上のパスがテストなら、.rein.jsonのtestGlobsへ、そのパスに当たるglobを足してください。globに当たるテストは、同じファイルのassuranceへ登録しなければqualityになります。${exclusion}`);
+  }
+  describe("収集にあってtestGlobsに当たるが、探索で見つからない（シンボリックリンク、ディレクトリ、node_modules・.gitの下、表記の違いなど）", unlisted);
+  describe("testGlobsに当たって収集にない", scannedMatchingTestGlobs.filter((path) => !inCollected.has(path)));
+  return lines.join(`
+`);
+}
+var shownOutputChars = 200;
+function outputEnds(stdout) {
+  const head = `標準出力の先頭: ${JSON.stringify(stdout.slice(0, shownOutputChars))}`;
+  return stdout.length > shownOutputChars ? `${head}。標準出力の末尾: ${JSON.stringify(stdout.slice(-shownOutputChars))}` : head;
+}
+async function collectedTests(root, command, run) {
+  const { stdout } = await run(command, { cwd: root, stdout: "capture" });
+  let collected;
+  try {
+    collected = JSON.parse(stdout);
+  } catch (error) {
+    const oneLineReason = errorMessage(error).replaceAll(/\p{Cc}+/gu, " ").slice(0, shownOutputChars);
+    assert6.fail(`収集用コマンドの標準出力をJSONとして読めません。標準出力にはJSONの文字列配列だけを出し、診断は標準エラーへ出してください。理由: ${oneLineReason}。${outputEnds(stdout)}`);
+  }
+  if (!isStringArray(collected)) {
+    assert6.fail(`収集用コマンドの標準出力はJSONですが、空でない文字列だけの配列ではありません。${outputEnds(stdout)}`);
+  }
+  collected.forEach(assertRepoRelativePath);
+  assert6(new Set(collected).size === collected.length, "収集結果が重複しています");
+  return collected;
+}
+function mutationTestFiles(root) {
+  return filesUnder(root, "", "mutation").sort();
+}
+async function classification(root, config, run) {
+  const { collect } = config;
+  const builtin = collect === undefined && config.runner === "bun";
+  const prefixes = config.testGlobs.map((glob) => {
+    const fixed = glob.split(/[*?]/, 1)[0] ?? "";
+    return fixed.slice(0, fixed.lastIndexOf("/") + 1);
+  });
+  const roots = [...new Set(prefixes)].filter((prefix, _, all) => !all.some((parent) => parent !== prefix && prefix.startsWith(parent)));
+  const files = roots.filter((prefix) => !prefix.split("/").some((part) => excluded(part, builtin))).filter((prefix) => {
+    const found = statSync2(join9(root, prefix), { throwIfNoEntry: false })?.isDirectory() ?? false;
+    assert6(found || !builtin, `testGlobsの探索場所がありません: ${prefix}`);
+    return found;
+  }).flatMap((prefix) => filesUnder(root, prefix, builtin ? "builtin" : "collect"));
+  const expected = files.filter((path) => matchesAny(path, config.testGlobs)).sort();
+  const inExpected = new Set(expected);
+  const collected = async () => {
+    if (collect !== undefined) {
+      return collectedTests(root, collect, run);
+    }
+    const listed = await listVitestTests(root, config, run);
+    listed.forEach(assertRepoRelativePath);
+    return listed;
+  };
+  const actual = builtin ? files.filter((file) => bunTestPattern.test(file)) : await collected();
+  const sameSet = actual.length === expected.length && actual.every((path) => inExpected.has(path));
+  if (!sameSet) {
+    assert6.fail(mismatchDiagnostic(root, config, actual, expected));
+  }
+  const assurance = new Set(config.assurance);
+  assert6(assurance.size === config.assurance.length, "assurance指定が重複しています");
+  assert6([...assurance].every((path) => inExpected.has(path)), "assuranceに存在しないテストか集合外の指定があります");
+  assert6(config.dependencies.every((item) => item.tests.every((path) => inExpected.has(path))), "依存対応に集合外のテストがあります");
+  return {
+    all: expected,
+    quality: expected.filter((path) => !assurance.has(path)),
+    assurance: [...assurance]
+  };
+}
 import assert7 from "node:assert/strict";
+import {
+  constants,
+  readdirSync as readdirSync2,
+  readFileSync as readFileSync2,
+  realpathSync as realpathSync2,
+  renameSync,
+  rmSync,
+  writeFileSync as writeFileSync2
+} from "node:fs";
+import { dirname as dirname5, isAbsolute as isAbsolute3, join as join10, posix as posix2, resolve as resolve3 } from "node:path";
+import { fileURLToPath } from "node:url";
+var recordsDirectoryName = ".rein-records";
+var recordsVersion = 4;
+var unlistedNames = new Set([".git", recordsDirectoryName]);
+var unrecordedSegments = new Set(["node_modules", ...unlistedNames]);
+function verifiedPath(root) {
+  return join10(root, recordsDirectoryName, "verified.json");
+}
+function recordsDirectory(root) {
+  const directory = join10(root, recordsDirectoryName);
+  writePlaced(join10(directory, ".gitignore"), `*
+`);
+  return directory;
+}
+function inputKey(root, path) {
+  return tryRead(() => repoPath(root, path) || ".") ?? resolve3(root, path);
+}
+function listingKey(path, kind) {
+  return kind === undefined ? path : `${path}\x00${kind}`;
+}
+function parsedKey(key) {
+  const [path = key, kind] = key.split("\x00");
+  return { path, kind: kind === "list" || kind === "tree" ? kind : undefined };
+}
+function readDependencyRecords(root, relocate) {
+  const path = join10(root, recordsDirectoryName, "records.json");
+  let text;
+  try {
+    text = readFileSync2(path, "utf8");
+  } catch (error) {
+    if (hasErrorCode(error, "ENOENT")) {
+      return { kind: "missing" };
+    }
+    return {
+      kind: "rejected",
+      error,
+      reason: `${path} を読めないため、記録なしとして扱います: ${errorMessage(error)}`
+    };
+  }
+  try {
+    const parsed = JSON.parse(text);
+    assertObject(parsed);
+    if (parsed.version === 2 || parsed.version === 3) {
+      return { kind: "rejected", reason: "依存記録の形が古いため採用しません" };
+    }
+    assert7(parsed.version === recordsVersion);
+    assertObject(parsed.tests);
+    const entries = new Map;
+    for (const [file, value] of Object.entries(parsed.tests)) {
+      assertObject(value);
+      assert7(typeof value.basis === "string");
+      assert7(value.failed === undefined || value.failed === true);
+      let inputs = stringRecord(value.inputs);
+      if (relocate) {
+        inputs = Object.fromEntries(Object.entries(inputs).map(([key, digest]) => [relocate(key), digest]));
+      }
+      entries.set(file, { basis: value.basis, inputs, ...value.failed ? { failed: true } : {} });
+    }
+    return { kind: "valid", entries };
+  } catch {
+    return { kind: "rejected", reason: `${path} の形が不正なため、記録なしとして扱います` };
+  }
+}
+function localFailedQuality(root, quality) {
+  const loaded = readDependencyRecords(root);
+  return loaded.kind === "valid" ? quality.filter((file) => loaded.entries.get(file)?.failed) : [];
+}
+function ignoredPaths(top) {
+  let ignored;
+  return (fromTop) => {
+    ignored ??= new Set(gitText(top, ["ls-files", "--others", "--ignored", "--exclude-standard", "--directory", "-z"]).split("\x00").filter((path) => path !== "").map((path) => path.replace(/\/$/, "")));
+    const segments = fromTop.split("/");
+    return segments.some((_, index) => ignored?.has(segments.slice(0, index + 1).join("/")) === true);
+  };
+}
+function listedPaths(workspace, absolute, kind) {
+  return scanPaths("", (prefix) => readdirSync2(resolve3(absolute, prefix), { withFileTypes: true }), (entry, path) => {
+    const local = relativeInside(workspace.top, join10(absolute, path));
+    return !unlistedNames.has(entry.name) && (local === undefined || !workspace.ignored(local));
+  }, kind);
+}
+var specialTypes = new Map([
+  [constants.S_IFDIR, "type:directory"],
+  [constants.S_IFIFO, "type:fifo"],
+  [constants.S_IFSOCK, "type:socket"],
+  [constants.S_IFCHR, "type:device"],
+  [constants.S_IFBLK, "type:device"]
+]);
+function inputHash(workspace, key) {
+  const { path, kind } = parsedKey(key);
+  const absolute = resolve3(workspace.root, path);
+  const stats = pathStat(absolute, "record");
+  if (stats === undefined) {
+    return "missing";
+  }
+  if (kind !== undefined && stats.isDirectory()) {
+    const listed = listedPaths(workspace, absolute, kind);
+    return `${kind}:${sha256(JSON.stringify(listed.sort()))}`;
+  }
+  return stats.isFile() ? sha256(readFileSync2(absolute)) : specialTypes.get(stats.mode & constants.S_IFMT) ?? "type:other";
+}
+function worktreeEntries(root, top) {
+  const prefix = gitOutput(root, ["rev-parse", "--show-prefix"]) ?? "";
+  const common = gitOutput(root, ["rev-parse", "--path-format=absolute", "--git-common-dir"]);
+  const listed = (gitOutput(root, ["worktree", "list", "--porcelain"]) ?? "").split(`
+`).filter((line) => line.startsWith("worktree ")).map((line) => line.slice("worktree ".length));
+  const submoduleTop = common === undefined ? undefined : gitOutput(common, ["rev-parse", "--show-toplevel"]);
+  const candidates = [
+    ...common === undefined ? [] : [dirname5(common)],
+    ...submoduleTop === undefined ? [] : [submoduleTop],
+    ...listed
+  ];
+  const resolved = candidates.map((candidate) => tryRead(() => realpathSync2(candidate)));
+  const others = new Set(resolved.filter((path) => path !== undefined));
+  others.delete(top);
+  return [...others].flatMap((other) => {
+    const loaded = readDependencyRecords(join10(other, prefix), (key) => {
+      const { path, kind } = parsedKey(key);
+      const local = isAbsolute3(path) ? relativeInside(other, path) : undefined;
+      return listingKey(local === undefined ? path : join10(top, local), kind);
+    });
+    return loaded.kind === "valid" ? [loaded.entries] : [];
+  });
+}
+var noRecords = "依存記録がありません";
+var staleRecords = "依存記録が古いため採用しません";
+function readInputs(workspace, reads, kind) {
+  return [...reads].flatMap((path) => {
+    const key = inputKey(workspace.root, path);
+    const fromTop = relativeInside(workspace.top, resolve3(workspace.root, key));
+    const recordable = fromTop !== undefined && !fromTop.split("/").some((segment) => unrecordedSegments.has(segment)) && !workspace.ignored(fromTop);
+    return recordable ? [listingKey(key, kind)] : [];
+  });
+}
+function diffHashes(workspace, paths) {
+  return new Map(paths.map((path) => {
+    const key = inputKey(workspace.root, path);
+    return [key, tryRead(() => inputHash(workspace, key)) ?? "unreadable"];
+  }));
+}
+function changedDuringRun(before, after) {
+  const changed = new Set;
+  const listings = { list: new Set, tree: new Set };
+  for (const path of new Set([...before.keys(), ...after.keys()])) {
+    const was = before.get(path);
+    const now = after.get(path);
+    if (was === now) {
+      continue;
+    }
+    changed.add(path);
+    const contentEditOnly = was !== undefined && now !== undefined && was !== "missing" && now !== "missing";
+    if (contentEditOnly) {
+      continue;
+    }
+    let parent = posix2.dirname(path);
+    listings.list.add(parent);
+    while (!listings.tree.has(parent)) {
+      listings.tree.add(parent);
+      parent = posix2.dirname(parent);
+    }
+  }
+  return (key) => {
+    const { path, kind } = parsedKey(key);
+    return changed.has(path) || kind !== undefined && listings[kind].has(path);
+  };
+}
+function snapshot(root, paths, ancestorLockfiles) {
+  const top = realpathSync2(gitText(root, ["rev-parse", "--show-toplevel"]).trim());
+  const workspace = { root, top, ignored: ignoredPaths(top) };
+  const cache = new Map;
+  const hash = (path) => {
+    let value = cache.get(path);
+    if (value === undefined) {
+      value = inputHash(workspace, path);
+      cache.set(path, value);
+    }
+    return value;
+  };
+  const contents = diffHashes(workspace, paths);
+  const bundledRuntime = fileURLToPath(import.meta.url);
+  const files = [
+    bundledRuntime,
+    join10(dirname5(bundledRuntime), "record-modules.ts"),
+    ".rein.json",
+    "bunfig.toml",
+    "package.json",
+    ...lockfileNames,
+    ...ancestorLockfiles
+  ];
+  const basis = sha256(JSON.stringify([process.version, process.versions.bun, ...files.map(hash)]));
+  return { workspace, contents, hash, basis };
+}
+function treeState(root, paths, ancestorLockfiles) {
+  const { contents, basis } = snapshot(root, paths, ancestorLockfiles);
+  return {
+    basis,
+    hashes: new Map(paths.map((path) => [path, contents.get(inputKey(root, path)) ?? "unreadable"]))
+  };
+}
+function openRecords(root, current, testFiles) {
+  const loaded = readDependencyRecords(root);
+  const { workspace, contents, hash, basis } = snapshot(root, [...current.changedInRootAndAncestorLockfiles, ...current.otherChangedOutsideRoot], current.existingAncestorLockfiles);
+  const seed = loaded.kind === "valid" ? loaded.entries : new Map;
+  const sources = loaded.kind === "missing" ? worktreeEntries(root, workspace.top) : [seed];
+  const previous = new Map;
+  const failing = new Set;
+  const inDiff = new Set(current.changedInRootAndAncestorLockfiles);
+  let stale = 0;
+  for (const file of new Set(testFiles)) {
+    const found = sources.flatMap((entries) => entries.get(file) ?? []);
+    const first = found.find(({ basis: recorded, inputs }) => recorded === basis && Object.entries(inputs).every(([path, digest]) => inDiff.has(path) || tryRead(() => hash(path)) === digest));
+    if (first !== undefined) {
+      seed.set(file, first);
+      previous.set(file, new Set(Object.keys(first.inputs)));
+      if (first.failed) {
+        failing.add(file);
+      }
+    } else if (found.length > 0) {
+      stale++;
+    }
+  }
+  let fullRunReason;
+  if (loaded.kind === "rejected") {
+    fullRunReason = loaded.reason;
+  } else if (previous.size > 0) {
+    fullRunReason = undefined;
+  } else if (stale > 0) {
+    fullRunReason = staleRecords;
+  } else {
+    fullRunReason = noRecords;
+  }
+  return {
+    previous,
+    failing,
+    stale,
+    fullRunReason,
+    top: workspace.top,
+    inputsOf: ({ modules, reads, lists, trees }) => new Set([
+      ...[...modules].map((module) => inputKey(root, module)),
+      ...readInputs(workspace, reads),
+      ...readInputs(workspace, lists, "list"),
+      ...readInputs(workspace, trees, "tree")
+    ]),
+    save: (updates, changedAfterRun, settled) => {
+      if ("error" in loaded) {
+        throw loaded.error;
+      }
+      const entries = new Map(seed);
+      const during = changedAfterRun === undefined ? undefined : changedDuringRun(contents, diffHashes(workspace, changedAfterRun));
+      const savedEntry = ({
+        inputs,
+        failed
+      }) => {
+        const paths = [...inputs].sort();
+        if (!settled || during === undefined || paths.some(during)) {
+          return;
+        }
+        const hashed = tryRead(() => Object.fromEntries(paths.map((path) => [path, hash(path)])));
+        return hashed && { basis, inputs: hashed, ...failed ? { failed: true } : {} };
+      };
+      for (const [file, update] of updates) {
+        if (update === "keepPrevious") {
+          continue;
+        }
+        const entry = update === "dropRecord" ? undefined : savedEntry(update);
+        if (entry === undefined) {
+          entries.delete(file);
+        } else {
+          entries.set(file, entry);
+        }
+      }
+      saveRecordFile(root, "records.json", {
+        version: recordsVersion,
+        tests: Object.fromEntries(entries)
+      });
+    }
+  };
+}
+function saveRecordFile(root, name, data) {
+  const path = join10(recordsDirectory(root), name);
+  const content = JSON.stringify(data, null, 2) + `
+`;
+  const temp = `${path}.${process.pid}.tmp`;
+  try {
+    writeFileSync2(temp, content);
+    renameSync(temp, path);
+  } finally {
+    rmSync(temp, { force: true });
+  }
+}
+import assert9 from "node:assert/strict";
+import { existsSync as existsSync6 } from "node:fs";
+import { mkdir, mkdtemp as mkdtemp2, readFile as readFile2, rm as rm2 } from "node:fs/promises";
+import { tmpdir as tmpdir2 } from "node:os";
+import { join as join11 } from "node:path";
+import { pathToFileURL as pathToFileURL2 } from "node:url";
+import { stripVTControlCharacters } from "node:util";
+import assert8 from "node:assert/strict";
 function elements(node, name) {
   return node.children.filter((child) => typeof child !== "string" && ("name" in child) && child.name === name);
 }
@@ -1081,9 +1262,9 @@ function testcasesInNestedSuites(node) {
 }
 function junitCount(node, name, fallback) {
   const value = node.attributes[name] ?? fallback;
-  assert7(value !== undefined && /^\d+$/.test(value), `JUnitの${name}が不正です`);
+  assert8(value !== undefined && /^\d+$/.test(value), `JUnitの${name}が不正です`);
   const result = Number(value);
-  assert7(Number.isSafeInteger(result), `JUnitの${name}が不正です`);
+  assert8(Number.isSafeInteger(result), `JUnitの${name}が不正です`);
   return result;
 }
 function hasReportedFailure(node) {
@@ -1091,13 +1272,13 @@ function hasReportedFailure(node) {
 }
 function readBunSuites(text, root) {
   const report = Bun.XML.parse(text, { compact: false });
-  assert7(report.name === "testsuites", "Bun JUnitのrootがありません");
+  assert8(report.name === "testsuites", "Bun JUnitのrootがありません");
   const suites = new Map;
   for (const suite of elements(report, "testsuite")) {
     const file = suite.attributes.file;
-    assert7(file !== undefined && file.trim() !== "", "JUnitのテストファイルがありません");
+    assert8(file !== undefined && file.trim() !== "", "JUnitのテストファイルがありません");
     const owner = repoPath(root, file);
-    assert7(!suites.has(owner), `JUnitのファイルが重複しています: ${file}`);
+    assert8(!suites.has(owner), `JUnitのファイルが重複しています: ${file}`);
     suites.set(owner, suite);
   }
   return { report, suites };
@@ -1107,18 +1288,18 @@ function suiteResult(root, owner, suite) {
   const suiteTests = junitCount(suite, "tests");
   const suiteSkipped = junitCount(suite, "skipped");
   const cases = testcasesInNestedSuites(suite);
-  assert7(cases.length === suiteTests, `JUnitのファイル別件数が一致しません: ${file}`);
+  assert8(cases.length === suiteTests, `JUnitのファイル別件数が一致しません: ${file}`);
   let skippedCases = 0;
   let failedCases = 0;
   for (const item of cases) {
-    assert7(item.attributes.file !== undefined && item.attributes.file !== "" && repoPath(root, item.attributes.file) === owner, `JUnitのtestcaseのファイルが一致しません: ${file}`);
+    assert8(item.attributes.file !== undefined && item.attributes.file !== "" && repoPath(root, item.attributes.file) === owner, `JUnitのtestcaseのファイルが一致しません: ${file}`);
     if (elements(item, "failure").length > 0 || elements(item, "error").length > 0) {
       failedCases++;
     } else if (elements(item, "skipped").length > 0) {
       skippedCases++;
     }
   }
-  assert7(skippedCases === suiteSkipped, `JUnitのskip件数が一致しません: ${file}`);
+  assert8(skippedCases === suiteSkipped, `JUnitのskip件数が一致しません: ${file}`);
   return {
     tests: suiteTests,
     passed: suiteTests - suiteSkipped - failedCases,
@@ -1132,26 +1313,26 @@ function readBunReport(text, root, candidates, allowSkipped) {
   if (allowSkipped !== undefined) {
     const tests = junitCount(report, "tests");
     const skipped = junitCount(report, "skipped");
-    assert7(tests > 0 && skipped <= tests, "JUnitの完了件数が不正または0件です");
-    assert7(allowSkipped || skipped === 0, "許可されていないskipがあります");
-    assert7(!hasReportedFailure(report), "JUnitに失敗が記録されています");
+    assert8(tests > 0 && skipped <= tests, "JUnitの完了件数が不正または0件です");
+    assert8(allowSkipped || skipped === 0, "許可されていないskipがあります");
+    assert8(!hasReportedFailure(report), "JUnitに失敗が記録されています");
   }
   const results = new Map;
   let tests = 0;
   let skipped = 0;
   for (const [owner, suite] of suites) {
-    assert7(candidates.has(owner), `JUnitに候補外のファイルがあります: ${suite.attributes.file}`);
+    assert8(candidates.has(owner), `JUnitに候補外のファイルがあります: ${suite.attributes.file}`);
     const result = suiteResult(root, owner, suite);
     results.set(owner, result);
     tests += result.tests;
     skipped += result.skipped;
   }
-  assert7(tests === junitCount(report, "tests") && skipped === junitCount(report, "skipped"), "JUnitのファイル別件数と全体件数が一致しません");
+  assert8(tests === junitCount(report, "tests") && skipped === junitCount(report, "skipped"), "JUnitのファイル別件数と全体件数が一致しません");
   if (allowSkipped !== undefined) {
     for (const [owner, result] of results) {
-      assert7(result.tests > 0, "JUnitの完了件数が不正または0件です");
-      assert7(result.failedCases === 0, `JUnitのtestcaseが失敗しています: ${owner}`);
-      assert7(!result.failed, "JUnitに失敗が記録されています");
+      assert8(result.tests > 0, "JUnitの完了件数が不正または0件です");
+      assert8(result.failedCases === 0, `JUnitのtestcaseが失敗しています: ${owner}`);
+      assert8(!result.failed, "JUnitに失敗が記録されています");
     }
   }
   return results;
@@ -1162,14 +1343,14 @@ function failedBunFiles(text, root) {
 }
 function recorderModule(value) {
   assertObject(value);
-  assert8(typeof value.recorderEnv === "function" && typeof value.readRecords === "function", "記録器を読み込めません");
+  assert9(typeof value.recorderEnv === "function" && typeof value.readRecords === "function", "記録器を読み込めません");
 }
 function batchRecorder({ root, config }, previous) {
   const states = new Map;
   async function apply(path, files, partial, recorded, { code, stderr }) {
     const candidates = new Set(files);
     const { allowSkipped } = config;
-    const read = async (strict) => readBunReport(await readFile(path, "utf8"), root, candidates, strict);
+    const read = async (strict) => readBunReport(await readFile2(path, "utf8"), root, candidates, strict);
     const bunFoundNoAffectedTests = code === 0 && partial && !existsSync6(path) && recorded.size === 0 && /^--changed: (?:\d+ changed files?, but no test files are affected|no changed files, nothing to run)\r?$/m.test(stripVTControlCharacters(stderr));
     const results = bunFoundNoAffectedTests ? new Map : await (code === 0 ? read(allowSkipped) : read().catch(() => {
       return;
@@ -1180,8 +1361,8 @@ function batchRecorder({ root, config }, previous) {
     const loaded = [...results.keys()].every((file) => recorded.has(file));
     const complete = partial || results.size === candidates.size;
     if (code === 0) {
-      assert8(loaded && recorded.size === results.size, "読み込んだテストとJUnitのファイル集合が一致しません");
-      assert8(complete, "指定したテストの結果が欠落しています");
+      assert9(loaded && recorded.size === results.size, "読み込んだテストとJUnitのファイル集合が一致しません");
+      assert9(complete, "指定したテストの結果が欠落しています");
     } else if (!loaded || !complete || ![...results.values()].some((result) => result.failed)) {
       return false;
     }
@@ -1251,10 +1432,10 @@ async function runBunTests(ctx, retry) {
     if (!retry && ready.kind === "some" && stale > 0) {
       console.log(`依存記録が古いため、${stale}件のqualityを記録なしとして選びます`);
     }
-    const recorderFile = join10(root, recorderPath);
-    const recorder = await import(pathToFileURL(recorderFile).href);
+    const recorderFile = join11(root, recorderPath);
+    const recorder = await import(pathToFileURL2(recorderFile).href);
     recorderModule(recorder);
-    const dir = await mkdtemp(join10(tmpdir(), "rein-"));
+    const dir = await mkdtemp2(join11(tmpdir2(), "rein-"));
     const { states, apply } = batchRecorder({ root, config }, previous);
     let settled = false;
     const runBatch = async (files, index) => {
@@ -1262,9 +1443,9 @@ async function runBunTests(ctx, retry) {
       for (const file of files) {
         states.set(file, "dropRecord");
       }
-      const batchDir = join10(dir, String(index));
-      const report = join10(batchDir, "results.xml");
-      const recordDir = join10(batchDir, "records");
+      const batchDir = join11(dir, String(index));
+      const report = join11(batchDir, "results.xml");
+      const recordDir = join11(batchDir, "records");
       await mkdir(recordDir, { recursive: true });
       const argv = [
         process.versions.bun ? process.execPath : "bun",
@@ -1284,7 +1465,7 @@ async function runBunTests(ctx, retry) {
       });
       const { code, signal } = outcome;
       if (signal !== null) {
-        assert8.fail(`検査失敗または取消: ${signal}`);
+        assert9.fail(`検査失敗または取消: ${signal}`);
       }
       const recorded = new Map([...await recorder.readRecords(recordDir)].map(([owner, inputs]) => [
         repoPath(root, owner),
@@ -1293,7 +1474,7 @@ async function runBunTests(ctx, retry) {
       const usable = await apply(report, files, partial, recorded, outcome);
       if (code !== 0) {
         settled = usable;
-        assert8.fail(`検査失敗または取消: ${code}`);
+        assert9.fail(`検査失敗または取消: ${code}`);
       }
     };
     try {
@@ -1306,9 +1487,9 @@ async function runBunTests(ctx, retry) {
       }
       const executed = [...states.values()].filter((update) => update !== "keepPrevious");
       console.log(`quality選択: ${executed.length}件（Bunの実行結果と補完依存の和集合）`);
-      assert8(executed.length > 0, "候補0件: 関連テストがありません");
+      assert9(executed.length > 0, "候補0件: 関連テストがありません");
       const allSkipped = executed.every((update) => update === "dropRecord");
-      assert8(!allSkipped, "未実行: 選択したテストがすべてskipされています");
+      assert9(!allSkipped, "未実行: 選択したテストがすべてskipされています");
       settled = true;
     } finally {
       try {
@@ -1316,154 +1497,8 @@ async function runBunTests(ctx, retry) {
           records.save(states, await changedAfterRun(root, mergeBaseCommit), settled);
         }
       } finally {
-        await rm(dir, { recursive: true, force: true });
+        await rm2(dir, { recursive: true, force: true });
       }
-    }
-  });
-}
-import assert9 from "node:assert/strict";
-import { dirname as dirname5, join as join11 } from "node:path";
-import { mkdtemp as mkdtemp2, readFile as readFile2, rm as rm2 } from "node:fs/promises";
-import { tmpdir as tmpdir2 } from "node:os";
-import { createRequire } from "node:module";
-import { pathToFileURL as pathToFileURL2 } from "node:url";
-function vitestAPI(value) {
-  assertObject(value);
-  assert9(typeof value.parseCLI === "function" && typeof value.createVitest === "function", "導入版Vitestの公開収集APIを利用できません");
-}
-async function reachByImportGraphAndRecords(context, { root, config, quality, changes: { otherChangedOutsideRoot: outside } }, inside) {
-  const reached = new Map;
-  const assuranceOnly = new Map;
-  const resolvedExperimental = context.config.experimental;
-  const recordsEnabled = Boolean(resolvedExperimental?.recordDependencies);
-  const query = async (paths, by) => {
-    if (resolvedExperimental !== undefined && recordsEnabled) {
-      resolvedExperimental.recordDependencies = by === "records";
-    }
-    context.config.related = paths.map((path) => join11(root, path));
-    const specs = await context.getRelevantTestSpecifications();
-    const files = specs.map((spec) => repoPath(root, spec.moduleId));
-    const neitherQualityNorAssurance = files.filter((file) => !quality.includes(file) && !isAssurance(file, config));
-    assert9(neitherQualityNorAssurance.length === 0, `Vitestの到達先がquality集合と一致しません: ${neitherQualityNorAssurance.join(", ")}`);
-    return files;
-  };
-  const fileNoTestImports = runtimePath;
-  const testsWithoutRecords = new Set(recordsEnabled ? await query([fileNoTestImports], "records") : []);
-  const unrecordedQuality = quality.filter((file) => testsWithoutRecords.has(file));
-  const targetsFor = async (paths, insidePath) => {
-    const graph = await query(paths, "importGraph");
-    const saved = recordsEnabled ? (await query(paths, "records")).filter((file) => !testsWithoutRecords.has(file)) : [];
-    const evidence = new Set([...graph, ...saved]);
-    const targets = quality.filter((file) => evidence.has(file));
-    if (insidePath !== undefined && !targets.length && evidence.size && !isAssurance(insidePath, config)) {
-      assuranceOnly.set(insidePath, saved.length ? "reachedByRecords" : graph);
-    }
-    return targets;
-  };
-  for (const path of inside) {
-    reached.set(path, await targetsFor([path], path));
-  }
-  const appearingInGraphForAnyInput = new Set(assuranceOnly.size ? await query([fileNoTestImports], "importGraph") : []);
-  const reachingOnlyAssurance = new Set([...assuranceOnly].filter(([, evidence]) => evidence === "reachedByRecords" || evidence.some((file) => !appearingInGraphForAnyInput.has(file))).map(([path]) => path));
-  const outsideTargets = outside.length ? await targetsFor(outside) : [];
-  return {
-    reached,
-    alwaysSelected: [...unrecordedQuality, ...outsideTargets],
-    unrecorded: unrecordedQuality,
-    reachingOnlyAssurance
-  };
-}
-async function selectVitest(ctx, apiPath) {
-  const { config, quality } = ctx;
-  return selectQuality(ctx, {
-    async reach(changes, fullRunKnown) {
-      if (fullRunKnown) {
-        return;
-      }
-      const inside = changes.map(({ path }) => path).filter((path) => !quality.includes(path) && !isFullRunInput(path, ctx.changes, config));
-      const pending = [...inside, ...ctx.changes.otherChangedOutsideRoot];
-      if (pending.length === 0) {
-        return {};
-      }
-      const api = await import(pathToFileURL2(apiPath).href);
-      vitestAPI(api);
-      const parsed = api.parseCLI(["vitest", "related", ...pending, ...config.testArgs, "--run"]);
-      const {
-        exclude: excludeThatWouldReplaceConfigExclude,
-        related: _relatedSetPerQuery,
-        ...options
-      } = parsed.options;
-      const context = await api.createVitest("test", {
-        ...options,
-        ...excludeThatWouldReplaceConfigExclude === undefined ? {} : { cliExclude: [excludeThatWouldReplaceConfigExclude].flat() },
-        watch: false
-      });
-      try {
-        return await reachByImportGraphAndRecords(context, ctx, inside);
-      } finally {
-        await context.close();
-      }
-    }
-  });
-}
-function excludePattern(root, path) {
-  const rootEscapedLikeTinyglobby = root.replace(/(?<!\\)([()[\]{}*?|]|^!|[!+@](?=\())/g, "\\$&");
-  const pathMatchedLiterally = path.replace(/[\\()[\]{}!*+?@|]/g, "\\$&");
-  return `${rootEscapedLikeTinyglobby}/${pathMatchedLiterally}`;
-}
-function excludeArgs(root, paths) {
-  return paths.flatMap((path) => ["--exclude", excludePattern(root, path)]);
-}
-function vitestPackage(root) {
-  const require2 = createRequire(join11(root, "package.json"));
-  const packagePath = require2.resolve("vitest/package.json");
-  const installed = readObject(packagePath);
-  assertObject(installed.bin);
-  assert9(typeof installed.bin.vitest === "string", "Vitestの公開CLIがありません");
-  const cli = join11(dirname5(packagePath), installed.bin.vitest);
-  assert9(typeof installed.version === "string", "Vitestのバージョンがありません");
-  return { require: require2, cli, version: installed.version };
-}
-async function runVitestTests(ctx) {
-  const { root, config, quality, run } = ctx;
-  const { require: require2, cli, version } = vitestPackage(root);
-  const relatedCommand = versionAtLeast(version, "5.1.0") ? ["related", "--no-since-last-run"] : ["related"];
-  const exclude = excludeArgs(root, config.assurance);
-  const envBeforeReachQuery = { ...process.env };
-  const selected = await selectVitest(ctx, require2.resolve("vitest/node"));
-  return runSelection(selected, async (ready) => {
-    const selection = ready.kind === "all" ? ["run", ...quality] : [...relatedCommand, ...ready.files, "--run"];
-    const dir = await mkdtemp2(join11(tmpdir2(), "feedback-vitest-"));
-    try {
-      const report = join11(dir, "results.json");
-      await run([
-        process.execPath,
-        cli,
-        ...selection,
-        ...config.testArgs,
-        ...exclude,
-        "--reporter=default",
-        "--reporter=json",
-        `--outputFile=${report}`
-      ], { env: envBeforeReachQuery });
-      const result = JSON.parse(await readFile2(report, "utf8"));
-      assertObject(result);
-      assert9(result.success === true && typeof result.numTotalTests === "number" && result.numTotalTests > 0, "Vitestが完了していません。候補0件または結果欠落");
-      assert9(Array.isArray(result.testResults), "Vitestのファイル結果がありません");
-      assert9(typeof result.numPassedTests === "number" && result.numPassedTests > 0, "未実行: Vitestで成功したテストがありません");
-      if (!config.allowSkipped) {
-        assert9(result.numPassedTests === result.numTotalTests, "未実行: Vitestにskipまたはtodoがあります");
-      }
-      const completed = new Set(result.testResults.map((item) => {
-        assertObject(item);
-        assert9(typeof item.name === "string", "Vitest結果のファイル名が不正です");
-        return repoPath(root, item.name);
-      }));
-      assert9(completed.size > 0 && [...completed].every((file) => quality.includes(file)), "Vitestの実行結果がquality集合と一致しません");
-      assert9(ready.files.every((file) => completed.has(file)), "Vitestの選択したテストの結果が欠落しています");
-      console.log(`quality選択: ${completed.size}件（Vitestの実行結果）`);
-    } finally {
-      await rm2(dir, { recursive: true, force: true });
     }
   });
 }
