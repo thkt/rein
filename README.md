@@ -141,7 +141,7 @@ REIN_FULL=1 bun run check:affected
 - 入力の`cwd`の worktree の外で作った commit。`git -C <別の worktree> commit`と`cd <別の repo> && git commit`が当たる
 - reflog の action が`commit`で始まらない commit。衝突なしの`cherry-pick`、`revert`、`merge`、`rebase`が当たる
 - `GIT_REFLOG_ACTION`を変えて作った commit と、`git commit-tree`と`git update-ref`で作った commit
-- reflog を持たない repo の commit。`core.logAllRefUpdates`が`false`の repo では、hook が session と worktree の組ごとに 1 回通知する
+- reflog を持たない repo の commit。`core.logAllRefUpdates`が`false`の repo が当たる
 - session の最後の`Bash`の後に着地した、背景で走らせたコマンドの commit。その後に`Bash`の呼び出しが無いので、検査されない
 - 読んだ位置がまだ無い session と worktree で、最初に`Bash`の後の hook が動いた呼び出しの commit
 - hook の入力に`session_id`が無いときの commit
@@ -153,7 +153,7 @@ REIN_FULL=1 bun run check:affected
 agy では、同じスクリプトが`run_command`の前の`PreToolUse`と後の`PostToolUse`で動きます。session は入力の`conversationId`で見分けます。agy 1.5.26 で確かめた、Claude Code と Codex との違いは次のとおりです。
 
 - `PostToolUseFailure`の hook はありません。agy は失敗したコマンドの後にも`PostToolUse`を起動するので、後ろの層は`PostToolUse`だけで動きます
-- `run_command`の前の hook の通知は、エージェントへ伝わりません。`check:feedback`を実行しない理由と、`core.logAllRefUpdates`の通知が当たります
+- `run_command`の前の hook の通知は、エージェントへ伝わりません。`check:feedback`を実行しない理由の通知が当たります
 - `run_command`の後の hook の失敗と通知は、コマンドの結果の文の末尾に、空行を挟んで足されます
 - hook が時間切れになるか異常終了すると、agy はコマンドを通します。agy には`onFailure`の指定がありません。そのため、`check:feedback`が 600 秒で終わらない commit は、前の層でも後ろの層でも止まらず、報告もされません
 - `run_command`の後の hook より後に、コマンドの結果を置き換える別の hook が走ると、rein の失敗の文は消えます

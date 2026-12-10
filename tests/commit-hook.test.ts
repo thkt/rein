@@ -870,18 +870,6 @@ test('cursorが無いとき、後ろの層はcursorを作るだけで検査せ�
   });
 });
 
-test('core.logAllRefUpdatesがfalseのrepoでは、前の層がsessionとworktreeの組ごとに1回通知する', async () => {
-  await fixture(feedbackPackage(''), async (f) => {
-    git(f.repo, 'config', 'core.logAllRefUpdates', 'false');
-    const first = beforeBash(f);
-    expect(first.code).toBe(0);
-    expect(systemMessageOf(first.stdout)).toContain(
-      'rein commit hook: core.logAllRefUpdatesがfalseのため、commitの後の検査はこのrepoのcommitを見つけられないことがあります',
-    );
-    expect(beforeBash(f)).toEqual(noChecks);
-  });
-});
-
 test('入力にsession_idが無いとき、後ろの層は検査せず、前の層はgit commitで始まるコマンドを検査する', async () => {
   await fixture(feedbackPackage(''), async (f) => {
     runHook(f, unreadCommit);
@@ -1045,11 +1033,10 @@ test('agyの前の層は、commitでないコマンドとCommandLineが文字列
   });
 });
 
-test('agyの前の層は、check:feedbackを実行しない理由の通知とcore.logAllRefUpdatesの通知を、標準出力に書かない', async () => {
+test('agyの前の層は、check:feedbackを実行しない理由の通知を、標準出力に書かない', async () => {
   await fixture(
     { ...feedbackPackage(''), 'package.json': JSON.stringify(undecidedManager) },
     async (f) => {
-      git(f.repo, 'config', 'core.logAllRefUpdates', 'false');
       await change(f);
       expect(runAgy(f, 'git commit -m x', { exit: 1 })).toEqual(noChecks);
     },

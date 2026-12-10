@@ -1,5 +1,5 @@
 {
-  "plugins/setup-rein/hooks/commit-hook.mjs": "8dafe30c2eb51c62e4a5ed06f85da4e62ccf80c2da64d8253b82ab8e8562e7db",
+  "plugins/setup-rein/hooks/commit-hook.mjs": "95abca7fa2fe4e7e3a747e2fe135d704a4be177bbb35307ecb43426d2a6bbf0e",
   "plugins/setup-rein/skills/setup-rein/references/improve-lint.md": "c021cbdb2864a056b5d148be64eda4bb48876382e0f1e5faf07b5e5a8d58e81c",
   "plugins/setup-rein/skills/setup-rein/references/improve-tests.md": "5711b1e02695e0f9a148ffed5b79667d63b1d6f766c7b1af55a8ca35674e24b0",
   "plugins/setup-rein/skills/setup-rein/references/mutation.md": "341e55435bf60f345e5eecc266fbe2a83f463973dcc57f0faab2f999ef185b89",
