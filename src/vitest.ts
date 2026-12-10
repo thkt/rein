@@ -6,9 +6,10 @@ import { tmpdir } from 'node:os';
 import { createRequire } from 'node:module';
 import { pathToFileURL } from 'node:url';
 import { readObject, assertObject, versionAtLeast } from './values.ts';
-import { isAssurance, repoPath } from './config.ts';
+import { isAssurance, repoPath, type FeedbackConfig } from './config.ts';
 import { runtimePath } from './installed.ts';
 import { runSelection, isFullRunInput, selectQuality, type QualityRunInput } from './selection.ts';
+import type { Run } from './command.ts';
 
 type VitestAPI = {
   parseCLI: typeof parseCLI;
@@ -152,6 +153,32 @@ export function vitestPackage(root: string) {
   const cli = join(dirname(packagePath), installed.bin.vitest);
   assert(typeof installed.version === 'string', 'Vitestのバージョンがありません');
   return { require, cli, version: installed.version };
+}
+
+export async function listVitestTests(root: string, config: FeedbackConfig, run: Run) {
+  const { cli } = vitestPackage(root);
+  const dir = await mkdtemp(join(tmpdir(), 'rein-vitest-list-'));
+  try {
+    const listed = join(dir, 'tests.json');
+    const node = process.versions.bun === undefined ? process.execPath : 'node';
+    await run([node, cli, 'list', '--filesOnly', `--json=${listed}`, ...config.testArgs], {
+      cwd: root,
+      stdout: 'capture',
+    });
+    const files: unknown = JSON.parse(await readFile(listed, 'utf8'));
+    assert(Array.isArray(files), 'vitest listの結果がテストファイルの配列ではありません');
+    return [
+      ...new Set(
+        files.map((item: unknown) => {
+          assertObject(item);
+          assert(typeof item.file === 'string', 'vitest listの結果にファイルのパスがありません');
+          return repoPath(root, item.file);
+        }),
+      ),
+    ];
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
 }
 
 export async function runVitestTests(ctx: QualityRunInput) {

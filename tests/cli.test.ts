@@ -142,11 +142,11 @@ for (const { args, diagnostic } of [
   { args: ['inspect', '--unknown'], diagnostic: 'inspectでは--unknownを指定できません' },
   {
     args: ['unknown'],
-    diagnostic: '操作はinspect・install・apply・compare-tests・test-targetsです',
+    diagnostic: '操作はinspect・install・apply・compare-tests・test-targets・unread-inputsです',
   },
   {
     args: ['update'],
-    diagnostic: '操作はinspect・install・apply・compare-tests・test-targetsです',
+    diagnostic: '操作はinspect・install・apply・compare-tests・test-targets・unread-inputsです',
   },
   { args: ['inspect', ''], diagnostic: '空の引数は指定できません' },
   { args: ['inspect', '--', '-h'], diagnostic: 'inspectでは--を指定できません' },

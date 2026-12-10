@@ -174,7 +174,7 @@ async function mutationUsageForms() {
   const forms = [...usage.stderr.matchAll(/「(mutation [^」]+)」/g)].map((match) =>
     String(match[1]),
   );
-  expect(forms, usage.stderr).toHaveLength(3);
+  expect(forms, usage.stderr).toHaveLength(2);
   return forms;
 }
 
@@ -228,18 +228,6 @@ test('導入先に置くlintの手順は、見出しを持ち、ほかの手順�
   expect(procedure).not.toMatch(/\]\((?!https:)[^)]*\)/);
 });
 
-test('導入先に置くlintの手順は、既定のブランチの名前を読むコマンドを1行だけ持ち、採用した規則の見直しより前に置く', async () => {
-  const procedure = await bundledReference('improve-lint.md');
-  const lines = procedure.split('\n');
-  const commandLines = lines.flatMap((line, index) =>
-    line.startsWith('gh repo view --json defaultBranchRef') ? [index] : [],
-  );
-  expect(commandLines).toHaveLength(1);
-  const reviewHeading = lines.indexOf('## 採用した規則の見直し');
-  expect(reviewHeading).toBeGreaterThan(-1);
-  expect(Number(commandLines[0])).toBeLessThan(reviewHeading);
-});
-
 test('導入先に置くlintの手順の終わり方の節は、見直した規則、候補、採らなかった指摘の欄をこの順で決める', async () => {
   const procedure = await bundledReference('improve-lint.md');
   const section = /\n## 終わり方\n([\s\S]*?)(?=\n## )/.exec(procedure)?.[1] ?? '';
@@ -270,27 +258,64 @@ test('導入先に置くlintの手順は、判別の基準の例を1か所だけ
   expect(Number(exampleLines[0])).toBeLessThan(nextHeading);
 });
 
-test('改善の手順とlintの手順は、開いているPRを両方の接頭辞で数える同じgh pr listの行を持ち、branchを自分の接頭辞で作る', async () => {
-  const prefixes = [
-    ['improve-tests.md', 'rein/improve-tests-'],
-    ['improve-lint.md', 'rein/improve-lint-'],
-  ] as const;
-  const openPrLines = new Set<string>();
-  for (const [name, prefix] of prefixes) {
-    const procedure = await bundledReference(name);
-    const lines = procedure
-      .split('\n')
-      .filter((line) => line.startsWith('gh pr list --state open'));
-    expect(lines, name).toHaveLength(1);
-    openPrLines.add(String(lines[0]));
-    expect(procedure, name).toContain(
-      `\`${prefix}\`に、UTCの日時（\`YYYYMMDDHHMMSS\`）を続けた名前のbranchを作る`,
+async function improveUsageForms() {
+  const usage = spawnSync(process.execPath, [join(setup, '../runtime.mjs'), 'improve'], {
+    cwd: tmpdir(),
+    encoding: 'utf8',
+    env: envWithoutOuterRecorder(),
+  });
+  expect(usage.status).toBe(1);
+  const forms = [...usage.stderr.matchAll(/「(improve [^」]+)」/g)].map((match) =>
+    String(match[1]),
+  );
+  expect(forms, usage.stderr).toHaveLength(6);
+  return forms;
+}
+
+for (const [name, kind, heading] of [
+  ['improve-tests.md', 'tests', '埋めていない壊し方'],
+  ['improve-lint.md', 'lint', '足した規則'],
+  ['improve-lint.md', 'review', '見直した規則'],
+  ['improve-lint.md', 'review', '判断と理由'],
+] as const) {
+  test(`${name}が名前で引く「${heading}」の節は、improve body ${kind}の雛形の見出しにある`, async () => {
+    const template = spawnSync(
+      process.execPath,
+      [join(setup, '../runtime.mjs'), 'improve', 'body', kind],
+      { cwd: tmpdir(), encoding: 'utf8', env: envWithoutOuterRecorder() },
     );
-  }
-  expect(openPrLines.size).toBe(1);
-  const [line = ''] = openPrLines;
-  for (const [, prefix] of prefixes) {
-    expect(line).toContain(`startswith("${prefix}")`);
+
+    expect(template.status, template.stderr).toBe(0);
+    expect(template.stdout.split('\n')).toContain(`## ${heading}`);
+    expect(await bundledReference(name)).toContain(`「${heading}」`);
+  });
+}
+
+test('改善の手順とlintの手順が書くimproveの呼び方は、runtimeの使い方の表示と一致し、自分の種類のstartとprを持ち、相手の種類を持たない', async () => {
+  const forms = await improveUsageForms();
+  for (const [name, own, other] of [
+    ['improve-tests.md', 'tests', 'lint'],
+    ['improve-lint.md', 'lint', 'tests'],
+  ] as const) {
+    const procedure = (await bundledReference(name)).replaceAll(/'(<[^>]+>)'/g, '$1');
+    const written = [
+      ...procedure.matchAll(/`(?:node scripts\/rein\/runtime\.mjs )?(improve [^`]+)`/g),
+    ].map((match) => String(match[1]));
+    for (const call of written) {
+      expect(
+        forms.some((form) => formPattern(form).test(call)),
+        `${name}: runtimeの使い方の表示にない呼び方: ${call}`,
+      ).toBe(true);
+    }
+    expect(written, name).toContain(`improve start ${own}`);
+    expect(
+      written.some((call) => call.startsWith(`improve pr ${own} `)),
+      name,
+    ).toBe(true);
+    expect(
+      written.filter((call) => new RegExp(`^improve (start|pr) ${other}( |$)`).test(call)),
+      name,
+    ).toEqual([]);
   }
 });
 

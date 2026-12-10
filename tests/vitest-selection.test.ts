@@ -224,6 +224,58 @@ test('Vitestの到達先が0件で対応付けのない入力は全qualityへ広
   });
 }, 120000);
 
+const { collect: _collect, ...configWithoutCollect } = config;
+const { 'scripts/collect.ts': _collector, ...filesWithoutCollect } = files;
+
+function withoutCollect(extra: Record<string, unknown> = {}) {
+  return {
+    ...filesWithoutCollect,
+    '.rein.json': JSON.stringify({ ...configWithoutCollect, ...extra }),
+  };
+}
+
+function classify(f: Fixture) {
+  const result = spawnSync('npm', ['run', 'check:classification'], {
+    cwd: f.repo,
+    encoding: 'utf8',
+    timeout: 60000,
+    env: baseEnv(f),
+  });
+  expect(result.error).toBeUndefined();
+  return { code: result.status, output: result.stdout + result.stderr };
+}
+
+test('collectを持たないVitestは、Vitestが集めたテストファイルを収集の集合にして、届くqualityを選ぶ', async () => {
+  await configuredFixture(withoutCollect(), async (f) => {
+    await writeFile(join(f.repo, 'src/shared.ts'), 'export const value = 2;\n');
+
+    const { output, ran } = await affected(f);
+
+    expect(ran, output).toEqual(['explicit', 'imported']);
+  });
+}, 120000);
+
+test('collectを持たないVitestは、Vitestが集めてtestGlobsに当たらないテストファイルがあると、そのパスとexcludeへ足す直し方を示して止まる', async () => {
+  await configuredFixture(withoutCollect(), async (f) => {
+    await mkdir(join(f.repo, 'other'));
+    await writeFile(join(f.repo, 'other/outside.test.ts'), quality('outside'));
+
+    const result = expectFailure(classify(f));
+
+    expect(result.output).toContain('収集にあってtestGlobsに当たらない: ["other/outside.test.ts"]');
+    expect(result.output).toContain('テストでなければ、Vitestの設定のexcludeへ足してください');
+  });
+}, 120000);
+
+test('collectを持たないVitestは、testArgsの除外をテストファイルの収集にも渡す', async () => {
+  await configuredFixture(withoutCollect({ testArgs: ['--exclude', 'other/**'] }), async (f) => {
+    await mkdir(join(f.repo, 'other'));
+    await writeFile(join(f.repo, 'other/outside.test.ts'), quality('outside'));
+
+    expectSuccess(classify(f));
+  });
+}, 120000);
+
 test('Vitestの到達先にcollect外のテストがあれば、未実行を成功にせず止める', async () => {
   await configuredFixture(
     { ...files, 'other/outside.test.ts': quality('outside', "import '../src/shared.ts';") },

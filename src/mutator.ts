@@ -7,6 +7,7 @@ import { dirname, join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { classification, mutationTestFiles } from './classification.ts';
 import type { Run } from './command.ts';
+import { bunfigHasSettingsOutsideInstall } from './bunfig.ts';
 import { isFile, mutantsRecordFile, repoPath } from './config.ts';
 import type { FeedbackConfig } from './config.ts';
 import { mutationPreloadPath, writePlaced } from './installed.ts';
@@ -14,7 +15,6 @@ import { judgeInCopy, withTemporaryDirectory, withoutGitLocation } from './mutat
 import { vitestRunnerArgs } from './mutator-vitest.ts';
 import { recordsDirectory } from './records.ts';
 import {
-  existingText,
   nearestFile,
   optionValues,
   readObject,
@@ -70,23 +70,6 @@ function vitestTimeoutMs(testArgs: string[]) {
     lastGiven(['--testTimeout', '--test-timeout'], vitestDefaultTimeoutMs.test),
     lastGiven(['--hookTimeout', '--hook-timeout'], vitestDefaultTimeoutMs.hook),
   );
-}
-
-function assertInstallOnlyBunfig(root: string) {
-  let lastHeaderIsInstall: boolean | undefined;
-  for (const raw of existingText(join(root, 'bunfig.toml'))?.split(/\r?\n/) ?? []) {
-    const line = raw.trim();
-    const header = /^\[\[?\s*([^\]]+?)\s*\]\]?\s*(?:#.*)?$/.exec(line);
-    if (header) {
-      lastHeaderIsInstall = /^install(?:\.|$)/.test(header[1] ?? '');
-    } else if (line !== '' && !line.startsWith('#')) {
-      const isDottedInstallKey = line.startsWith('install.');
-      assert(
-        lastHeaderIsInstall ?? isDottedInstallKey,
-        'bunfig.tomlが[install]のほかの設定を持つため、壊し方を実行せずに止めます。mutationは導入先のbunfig.tomlを引き継がず、[install]だけのbunfig.tomlで動きます',
-      );
-    }
-  }
 }
 
 function resolveMutator(root: string) {
@@ -176,7 +159,10 @@ function bunTestEnvironment(root: string, config: FeedbackConfig) {
     [preloadOriginalVariable]: JSON.stringify(user ?? null),
     [userPreloadsVariable]: JSON.stringify([root, ...preloads]),
   };
-  assertInstallOnlyBunfig(root);
+  assert(
+    !bunfigHasSettingsOutsideInstall(root),
+    'bunfig.tomlが[install]のほかの設定を持つため、壊し方を実行せずに止めます。mutationは導入先のbunfig.tomlを引き継がず、[install]だけのbunfig.tomlで動きます',
+  );
   return env;
 }
 

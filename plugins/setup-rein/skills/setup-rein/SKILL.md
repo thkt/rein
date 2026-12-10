@@ -31,7 +31,7 @@ bun ${CLAUDE_SKILL_DIR}/scripts/setup.mjs inspect --repo /absolute/project
 ```
 
 - [分類基準](references/runners.md#全テストの分類)に従い、全ファイルの分類とassuranceの独立評価を行う。
-- Vitestや独自の収集には `collect` を設定する。Bunでは `compare-tests` に通常checkの `bun test` 引数を渡す。余分なファイルがあれば設定を直し、JUnitに現れないファイルは本文を読んでテストの取りこぼしがないか確かめる。
+- 通常checkが独自の方法でテストを集める場合だけ `collect` を設定する。Bunでは `compare-tests` に通常checkの `bun test` 引数を渡す。余分なファイルがあれば設定を直し、JUnitに現れないファイルは本文を読んでテストの取りこぼしがないか確かめる。
 - codegenなどテストの準備は`prepare`へ、それ以外の静的検査は`check:feedback`へ置く。`allowSkipped`は既存のskip・todo方針に合わせる。改善手順を導入しない場合は`mutation`を`false`にする。Vitestで使う場合はmutatorの依存条件（Vitest 5系・Node.js 24以上）を確認する。
 - Bunでは、テストのタイムアウトをテストのファイルの中に置く。ファイルの本体で`setDefaultTimeout`を呼ぶか、テストごとにタイムアウトを指定する。`bunArgs`、`testArgs`、`package.json`のscript、preloadにはタイムアウトを置かない。`--timeout`は渡した実行にしか届かず、preloadの`setDefaultTimeout`は1つのprocessの最初のファイルにしか及ばないため、直接の`bun test`と`check:affected`が同じテストに違うタイムアウトを与える。`bunArgs`か`testArgs`に`--timeout`があると、`apply`は設定の読み込みで止まる。
 - Bunで`mutation`を使う場合は、計測で遅くなる分を見込んだ値をテストのファイルに書く。`mutation`は、ファイルの中に書いたタイムアウトを伸ばさない。伸ばすのは、タイムアウトを書いていないテストの既定の5秒だけである。
@@ -65,4 +65,4 @@ bun ${CLAUDE_SKILL_DIR}/scripts/setup.mjs inspect --repo /absolute/project
 - `apply`がGitルートのAGENTS.mdにある以前の版の指示の行を表示したら、その行を利用者に示し、消すかを確かめる。
 - Codexでは`/hooks`で同梱のcommit hookを承認する。旧手順で追加した`scripts/feedback-hook.sh`とClaude・Codexのhook設定の該当項目を外し、二重実行を避ける。hookを切る場合は導入版を更新してから`"commitHook": false`を設定する。
 - 関連選択の確認で変えたソースと、選ばれたテストを報告する。調べた入力の扱い（ignoredChanges・globalChanges・dependencies・残したもの）と、型検査やlintの対象外・確認できなかった項目を「パス・種類・理由」の表にまとめる。
-- `mutation`の値によらず、[CIやスケジュールからの起動](references/mutation.md)を案内する。`apply`は、`mutation`が`false`でもlintの規則の提案の手順を置く。
+- `mutation`の値によらず、[CIやスケジュールからの起動](references/mutation.md)を案内する。

@@ -316,11 +316,6 @@ for (const { name, changed, diagnostic } of [
     diagnostic: '比較元baseが必要です',
   },
   {
-    name: 'Vitestでcollectがない',
-    changed: { ...requiredOnlyConfig, runner: 'vitest' },
-    diagnostic: 'collectは空でない文字列の配列で指定してください',
-  },
-  {
     name: 'testGlobsがない',
     changed: { ...requiredOnlyConfig, testGlobs: undefined },
     diagnostic: 'testGlobsは空でない文字列の配列で指定してください',

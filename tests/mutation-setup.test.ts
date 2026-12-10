@@ -138,7 +138,7 @@ const runnerConfigs = [
   ['Vitest', vitestConfig(cliConfig)],
 ] as const;
 
-function expectRefusedApply(files: ReturnType<typeof npmRepo>, diagnostic: string) {
+function expectRefusedApply(files: Record<string, string>, diagnostic: string) {
   return fixture(files, async (f) => {
     const before = await snapshot(f.repo);
     const { result, log } = await applyWithFakeNpm(f);
@@ -205,6 +205,31 @@ test('@mizchi/mutatorがdevDependenciesに同じ版、dependenciesに違う版�
     '既存のバージョンを置換しません: @mizchi/mutator=^0.150.0。',
   );
 });
+
+const bunfigWithPreload = '[install]\nexact = true\n\n[test]\npreload = ["./setup.ts"]\n';
+
+test('Bunのrepoでmutationを接続するとき、bunfig.tomlが[install]のほかの設定を持てば、applyはどのファイルも変えずに止まり、preloadを移すかmutationをfalseにするよう示す', async () => {
+  await expectRefusedApply(
+    { ...npmRepo(cliConfig), 'bunfig.toml': bunfigWithPreload },
+    'bunfig.tomlが[install]のほかの設定を持つため、mutationを接続できません。mutationは[install]だけのbunfig.tomlで動きます。テストが頼るpreloadは、bunfig.tomlの[test]から.rein.jsonのbunArgsへ、--preload=./<根からの相対パス>の形で移してください。移せなければ、.rein.jsonのmutationをfalseにしてください',
+  );
+});
+
+const bunfigInstallOnly = '[install]\nexact = true\n';
+
+for (const [name, config, bunfig] of [
+  ['Bunのrepoでmutationがfalse', { ...cliConfig, mutation: false }, bunfigWithPreload],
+  ['Vitestのrepo', vitestConfig(cliConfig), bunfigWithPreload],
+  ['Bunのrepoでbunfig.tomlが[install]だけ', cliConfig, bunfigInstallOnly],
+] as const) {
+  test(`${name}なら、applyはbunfig.tomlの設定で止まらない`, async () => {
+    await fixture({ ...npmRepo(config), 'bunfig.toml': bunfig }, async (f) => {
+      const { result } = await applyWithFakeNpm(f);
+
+      expect(result.code, result.output).toBe(0);
+    });
+  });
+}
 
 test('既存のscriptと衝突して止まるapplyは、@mizchi/mutatorを入れず、どのファイルも変えない', async () => {
   await expectRefusedApply(

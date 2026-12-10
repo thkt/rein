@@ -1,16 +1,11 @@
 // 生成元: thkt/rein scripts/build.ts。直接編集せず、正本を変更して再生成してください
 // バージョン: 0.6.4
-import assert8 from "assert/strict";
-import { spawnSync as spawnSync4 } from "child_process";
-import { existsSync as existsSync6, mkdtempSync, rmSync, readFileSync as readFileSync2, realpathSync as realpathSync4 } from "fs";
-import { tmpdir } from "os";
-import { isAbsolute as isAbsolute4, join as join9 } from "path";
-import assert3 from "assert/strict";
-import { lstatSync, readdirSync, statSync as statSync2 } from "fs";
-import { join as join3 } from "path";
-import assert2 from "assert/strict";
-import { existsSync as existsSync2, realpathSync, statSync } from "fs";
-import { isAbsolute as isAbsolute2, join as join2, relative, resolve, sep } from "path";
+import assert11 from "assert/strict";
+import { spawnSync as spawnSync5 } from "child_process";
+import { existsSync as existsSync6, mkdtempSync, rmSync as rmSync2, readFileSync as readFileSync3, realpathSync as realpathSync5 } from "fs";
+import { tmpdir as tmpdir3 } from "os";
+import { isAbsolute as isAbsolute5, join as join13 } from "path";
+import { join as join2 } from "path";
 import assert from "assert/strict";
 import { existsSync, readFileSync } from "fs";
 import { dirname, isAbsolute, join } from "path";
@@ -91,8 +86,28 @@ function versionAtLeast(version, minimum) {
   }
   return !0;
 }
+function bunfigHasSettingsOutsideInstall(root) {
+  let lastHeaderIsInstall;
+  for (const raw of existingText(join2(root, "bunfig.toml"))?.split(/\r?\n/) ?? []) {
+    const line = raw.trim(), header = /^\[\[?\s*([^\]]+?)\s*\]\]?\s*(?:#.*)?$/.exec(line);
+    if (header)
+      lastHeaderIsInstall = /^install(?:\.|$)/.test(header[1] ?? "");
+    else if (line !== "" && !line.startsWith("#")) {
+      const isDottedInstallKey = line.startsWith("install.");
+      if (!(lastHeaderIsInstall ?? isDottedInstallKey))
+        return !0;
+    }
+  }
+  return !1;
+}
+import assert4 from "assert/strict";
+import { lstatSync, readdirSync, statSync as statSync2 } from "fs";
+import { join as join7 } from "path";
+import assert2 from "assert/strict";
+import { existsSync as existsSync2, realpathSync, statSync } from "fs";
+import { isAbsolute as isAbsolute2, join as join3, relative, resolve, sep } from "path";
 function legacyConfigDiagnostic(root) {
-  if (existsSync2(join2(root, ".rein.json")) || !existsSync2(join2(root, ".feedback-loop.json")))
+  if (existsSync2(join3(root, ".rein.json")) || !existsSync2(join3(root, ".feedback-loop.json")))
     return;
   return ".feedback-loop.json\u306F\u65E7\u540Dfeedback-loop\u306E\u8A2D\u5B9A\u3067\u3001rein\u306F\u8AAD\u307F\u307E\u305B\u3093\u3002https://github.com/thkt/rein/blob/main/CHANGELOG.md#060 \u306E\u300C\u66F4\u65B0\u306E\u3068\u304D\u306B\u78BA\u8A8D\u3059\u308B\u70B9\u300D\u306B\u5F93\u3063\u3066\u79FB\u3057\u3066\u304F\u3060\u3055\u3044";
 }
@@ -100,7 +115,7 @@ function readConfig(root) {
   const legacy = legacyConfigDiagnostic(root);
   if (legacy !== void 0)
     assert2.fail(legacy);
-  const value = readObject(join2(root, ".rein.json")), {
+  const value = readObject(join3(root, ".rein.json")), {
     runner,
     base,
     collect,
@@ -121,7 +136,7 @@ function readConfig(root) {
   assert2(unknownKeys.length === 0, `.rein.json\u306E\u672A\u77E5\u306E\u30AD\u30FC\u3067\u3059: ${unknownKeys.join(", ")}`);
   assert2(runner === "bun" || runner === "vitest", "runner\u306Fbun\u307E\u305F\u306Fvitest\u3067\u3059");
   assert2(base === void 0 || nonblank(base), "\u6BD4\u8F03\u5143base\u304C\u5FC5\u8981\u3067\u3059");
-  if (collect !== void 0 || runner === "vitest") {
+  if (collect !== void 0) {
     assertStringArray(collect, "collect");
     assert2(collect.length > 0, "\u53CE\u96C6\u30B3\u30DE\u30F3\u30C9\u306F\u7A7A\u306B\u3067\u304D\u307E\u305B\u3093");
   }
@@ -188,6 +203,7 @@ function matchesAny(path, globs) {
     return new RegExp(`^${pattern}$`).test(path);
   });
 }
+var mutantsRecordFile = "mutator.accepted.json";
 function relativeInside(root, absolute) {
   const local = relative(root, absolute);
   return local === ".." || local.startsWith(`..${sep}`) || isAbsolute2(local) ? void 0 : local.split(sep).join("/");
@@ -196,132 +212,11 @@ function repoPath(root, path) {
   const absolute = resolve(root, path), canonical = existsSync2(absolute) ? realpathSync(absolute) : absolute;
   return relativeInside(root, canonical) ?? absolute;
 }
-function excluded(name, hiddenDirectory) {
-  return name === ".git" || name === "node_modules" || hiddenDirectory && name.startsWith(".");
-}
-var bunTestPattern = /(?:\.test|_test|\.spec|_spec)\.(?:js|jsx|ts|tsx|mjs|cjs|mts|cts)$/;
-function scanPaths(prefix, read, accept, mode = "leaves") {
-  const paths = [];
-  function visit(directory) {
-    for (const entry of read(directory)) {
-      const path = directory + entry.name;
-      if (!accept(entry, path))
-        continue;
-      if (mode !== "leaves" || !entry.isDirectory())
-        paths.push(path);
-      if (mode !== "list" && entry.isDirectory())
-        visit(path + "/");
-    }
-  }
-  visit(prefix);
-  return paths;
-}
-function filesUnder(root, prefix, mode) {
-  return scanPaths(prefix, (dir) => readdirSync(join3(root, dir), { withFileTypes: !0 }), (entry) => !excluded(entry.name, mode !== "collect" && entry.isDirectory()) && (entry.isDirectory() || (mode === "mutation" ? bunTestPattern.test(entry.name) : entry.isFile())));
-}
-function mismatchDiagnostic(root, config, collected, scannedMatchingTestGlobs) {
-  const inCollected = new Set(collected), inScanned = new Set(scannedMatchingTestGlobs), missing = [], unmatched = [], unlisted = [];
-  for (const path of collected.filter((candidate) => !inScanned.has(candidate)))
-    if (!tryRead(() => lstatSync(join3(root, path), { throwIfNoEntry: !1 })))
-      missing.push(path);
-    else if (matchesAny(path, config.testGlobs))
-      unlisted.push(path);
-    else
-      unmatched.push(path);
-  const lines = ["\u901A\u5E38\u53CE\u96C6\u3068testGlobs\u306E\u96C6\u5408\u304C\u4E00\u81F4\u3057\u307E\u305B\u3093"];
-  function describe(label, paths) {
-    if (paths.length > 0)
-      lines.push(`${label}: ${JSON.stringify(paths.sort())}`);
-  }
-  describe("\u53CE\u96C6\u306B\u3042\u3063\u3066\u5B9F\u5728\u3057\u306A\u3044", missing);
-  describe("\u53CE\u96C6\u306B\u3042\u3063\u3066testGlobs\u306B\u5F53\u305F\u3089\u306A\u3044", unmatched);
-  if (unmatched.length > 0)
-    lines.push("\u76F4\u3057\u65B9: \u4E0A\u306E\u30D1\u30B9\u304C\u30C6\u30B9\u30C8\u306A\u3089\u3001.rein.json\u306EtestGlobs\u3078\u3001\u305D\u306E\u30D1\u30B9\u306B\u5F53\u305F\u308Bglob\u3092\u8DB3\u3057\u3066\u304F\u3060\u3055\u3044\u3002glob\u306B\u5F53\u305F\u308B\u30C6\u30B9\u30C8\u306F\u3001\u540C\u3058\u30D5\u30A1\u30A4\u30EB\u306Eassurance\u3078\u767B\u9332\u3057\u306A\u3051\u308C\u3070quality\u306B\u306A\u308A\u307E\u3059\u3002" + (config.collect === void 0 ? "\u30C6\u30B9\u30C8\u3067\u306A\u3051\u308C\u3070\u3001\u62E1\u5F35\u5B50\u306E\u524D\u304C.test\u30FB_test\u30FB.spec\u30FB_spec\u306B\u306A\u3089\u306A\u3044\u540D\u524D\u3078\u5909\u3048\u3066\u304F\u3060\u3055\u3044" : "\u30C6\u30B9\u30C8\u3067\u306A\u3051\u308C\u3070\u3001\u53CE\u96C6\u7528\u30B3\u30DE\u30F3\u30C9\u306E\u51FA\u529B\u304B\u3089\u5916\u3057\u3066\u304F\u3060\u3055\u3044"));
-  describe("\u53CE\u96C6\u306B\u3042\u3063\u3066testGlobs\u306B\u5F53\u305F\u308B\u304C\u3001\u63A2\u7D22\u3067\u898B\u3064\u304B\u3089\u306A\u3044\uFF08\u30B7\u30F3\u30DC\u30EA\u30C3\u30AF\u30EA\u30F3\u30AF\u3001\u30C7\u30A3\u30EC\u30AF\u30C8\u30EA\u3001node_modules\u30FB.git\u306E\u4E0B\u3001\u8868\u8A18\u306E\u9055\u3044\u306A\u3069\uFF09", unlisted);
-  describe("testGlobs\u306B\u5F53\u305F\u3063\u3066\u53CE\u96C6\u306B\u306A\u3044", scannedMatchingTestGlobs.filter((path) => !inCollected.has(path)));
-  return lines.join(`
-`);
-}
-var shownOutputChars = 200;
-function outputEnds(stdout) {
-  const head = `\u6A19\u6E96\u51FA\u529B\u306E\u5148\u982D: ${JSON.stringify(stdout.slice(0, shownOutputChars))}`;
-  return stdout.length > shownOutputChars ? `${head}\u3002\u6A19\u6E96\u51FA\u529B\u306E\u672B\u5C3E: ${JSON.stringify(stdout.slice(-shownOutputChars))}` : head;
-}
-async function collectedTests(root, command, run) {
-  const { stdout } = await run(command, { cwd: root, stdout: "capture" });
-  let collected;
-  try {
-    collected = JSON.parse(stdout);
-  } catch (error) {
-    const oneLineReason = errorMessage(error).replaceAll(/\p{Cc}+/gu, " ").slice(0, shownOutputChars);
-    assert3.fail(`\u53CE\u96C6\u7528\u30B3\u30DE\u30F3\u30C9\u306E\u6A19\u6E96\u51FA\u529B\u3092JSON\u3068\u3057\u3066\u8AAD\u3081\u307E\u305B\u3093\u3002\u6A19\u6E96\u51FA\u529B\u306B\u306FJSON\u306E\u6587\u5B57\u5217\u914D\u5217\u3060\u3051\u3092\u51FA\u3057\u3001\u8A3A\u65AD\u306F\u6A19\u6E96\u30A8\u30E9\u30FC\u3078\u51FA\u3057\u3066\u304F\u3060\u3055\u3044\u3002\u7406\u7531: ${oneLineReason}\u3002${outputEnds(stdout)}`);
-  }
-  if (!isStringArray(collected))
-    assert3.fail(`\u53CE\u96C6\u7528\u30B3\u30DE\u30F3\u30C9\u306E\u6A19\u6E96\u51FA\u529B\u306FJSON\u3067\u3059\u304C\u3001\u7A7A\u3067\u306A\u3044\u6587\u5B57\u5217\u3060\u3051\u306E\u914D\u5217\u3067\u306F\u3042\u308A\u307E\u305B\u3093\u3002${outputEnds(stdout)}`);
-  collected.forEach(assertRepoRelativePath);
-  assert3(new Set(collected).size === collected.length, "\u53CE\u96C6\u7D50\u679C\u304C\u91CD\u8907\u3057\u3066\u3044\u307E\u3059");
-  return collected;
-}
-async function classification(root, config, run) {
-  const { collect } = config, builtin = collect === void 0, prefixes = config.testGlobs.map((glob) => {
-    const fixed = glob.split(/[*?]/, 1)[0] ?? "";
-    return fixed.slice(0, fixed.lastIndexOf("/") + 1);
-  }), files = [...new Set(prefixes)].filter((prefix, _, all) => !all.some((parent) => parent !== prefix && prefix.startsWith(parent))).filter((prefix) => !prefix.split("/").some((part) => excluded(part, builtin))).filter((prefix) => {
-    const found = statSync2(join3(root, prefix), { throwIfNoEntry: !1 })?.isDirectory() ?? !1;
-    assert3(found || !builtin, `testGlobs\u306E\u63A2\u7D22\u5834\u6240\u304C\u3042\u308A\u307E\u305B\u3093: ${prefix}`);
-    return found;
-  }).flatMap((prefix) => filesUnder(root, prefix, builtin ? "builtin" : "collect")), expected = files.filter((path) => matchesAny(path, config.testGlobs)).sort(), inExpected = new Set(expected), actual = builtin ? files.filter((file) => bunTestPattern.test(file)) : await collectedTests(root, collect, run);
-  if (!(actual.length === expected.length && actual.every((path) => inExpected.has(path))))
-    assert3.fail(mismatchDiagnostic(root, config, actual, expected));
-  const assurance = new Set(config.assurance);
-  assert3(assurance.size === config.assurance.length, "assurance\u6307\u5B9A\u304C\u91CD\u8907\u3057\u3066\u3044\u307E\u3059");
-  assert3([...assurance].every((path) => inExpected.has(path)), "assurance\u306B\u5B58\u5728\u3057\u306A\u3044\u30C6\u30B9\u30C8\u304B\u96C6\u5408\u5916\u306E\u6307\u5B9A\u304C\u3042\u308A\u307E\u3059");
-  assert3(config.dependencies.every((item) => item.tests.every((path) => inExpected.has(path))), "\u4F9D\u5B58\u5BFE\u5FDC\u306B\u96C6\u5408\u5916\u306E\u30C6\u30B9\u30C8\u304C\u3042\u308A\u307E\u3059");
-  return {
-    all: expected,
-    quality: expected.filter((path) => !assurance.has(path)),
-    assurance: [...assurance]
-  };
-}
-import { join as join7, relative as relative4 } from "path";
-import assert4 from "assert/strict";
-import { existsSync as existsSync4, readdirSync as readdirSync2, realpathSync as realpathSync2 } from "fs";
-import { join as join6, relative as relative3, sep as sep3 } from "path";
-import { execFile, spawnSync } from "child_process";
-var bufferLimit = 67108864;
-function gitSync(cwd, args, env) {
-  return spawnSync("git", args, { cwd, encoding: "utf8", env, maxBuffer: bufferLimit });
-}
-function gitOutput(root, args, env) {
-  const result = gitSync(root, args, env);
-  return result.status === 0 && result.error === void 0 ? result.stdout.trim() : void 0;
-}
-function defaultBase(root) {
-  const verified = (ref) => gitOutput(root, ["rev-parse", "--verify", "--quiet", ref]), remoteHead = gitOutput(root, [
-    "symbolic-ref",
-    "--quiet",
-    "--short",
-    "refs/remotes/origin/HEAD"
-  ]);
-  if (remoteHead !== void 0 && remoteHead !== "") {
-    const commit = verified(`refs/remotes/${remoteHead}`);
-    return commit !== void 0 && commit !== "" ? { base: remoteHead, commit } : { base: null, reason: `origin/HEAD\u306E\u6307\u3059\u5148\u306E${remoteHead}\u304C\u3042\u308A\u307E\u305B\u3093` };
-  }
-  for (const [prefix, label] of [
-    ["refs/remotes/origin/", "origin/"],
-    ["refs/heads/", ""]
-  ]) {
-    const found = ["main", "master"].flatMap((name) => {
-      const commit = verified(`${prefix}${name}`);
-      return commit !== void 0 && commit !== "" ? [{ base: `${label}${name}`, commit }] : [];
-    });
-    if (found.length === 1 && found[0])
-      return found[0];
-    if (found.length > 1)
-      return { base: null, reason: `${label}main\u3068${label}master\u306E\u4E21\u65B9\u304C\u3042\u308A\u307E\u3059` };
-  }
-  return { base: null, reason: "origin/HEAD\u304C\u306A\u304F\u3001main\u3082master\u3082\u3042\u308A\u307E\u305B\u3093" };
-}
+import assert3 from "assert/strict";
+import { dirname as dirname4, join as join6 } from "path";
+import { mkdtemp, readFile, rm } from "fs/promises";
+import { tmpdir } from "os";
+import { createRequire } from "module";
 import { mkdirSync, writeFileSync } from "fs";
 import { dirname as dirname2, join as join4 } from "path";
 var packageManagers = ["bun", "npm", "pnpm"], installedDirectory = "scripts/rein", runtimePath = `${installedDirectory}/runtime.mjs`, recorderPath = `${installedDirectory}/record-modules.ts`, improveTestsPath = `${installedDirectory}/improve-tests.md`, improveLintPath = `${installedDirectory}/improve-lint.md`, mutationPreloadPath = `${installedDirectory}/mutation-preload.ts`, packageManagerToken = "__REIN_TARGET_PACKAGE_MANAGER__";
@@ -370,9 +265,195 @@ function nearestLockfiles(root, top, ancestor) {
       return { directory, files };
   }
 }
+import { execFile, spawnSync } from "child_process";
+var bufferLimit = 67108864, gitError = (args, stderr) => Error(`git ${args.join(" ")} failed: ${stderr}`);
+function gitSync(cwd, args, env) {
+  return spawnSync("git", args, { cwd, encoding: "utf8", env, maxBuffer: bufferLimit });
+}
+function gitText(cwd, args) {
+  const result = gitSync(cwd, args);
+  if (result.error !== void 0)
+    throw gitError(args, result.error.message);
+  if (result.status !== 0)
+    throw gitError(args, result.stderr);
+  return result.stdout;
+}
+function gitOutput(root, args, env) {
+  const result = gitSync(root, args, env);
+  return result.status === 0 && result.error === void 0 ? result.stdout.trim() : void 0;
+}
+function defaultBase(root) {
+  const verified = (ref) => gitOutput(root, ["rev-parse", "--verify", "--quiet", ref]), remoteHead = gitOutput(root, [
+    "symbolic-ref",
+    "--quiet",
+    "--short",
+    "refs/remotes/origin/HEAD"
+  ]);
+  if (remoteHead !== void 0 && remoteHead !== "") {
+    const commit = verified(`refs/remotes/${remoteHead}`);
+    return commit !== void 0 && commit !== "" ? { base: remoteHead, commit } : { base: null, reason: `origin/HEAD\u306E\u6307\u3059\u5148\u306E${remoteHead}\u304C\u3042\u308A\u307E\u305B\u3093` };
+  }
+  for (const [prefix, label] of [
+    ["refs/remotes/origin/", "origin/"],
+    ["refs/heads/", ""]
+  ]) {
+    const found = ["main", "master"].flatMap((name) => {
+      const commit = verified(`${prefix}${name}`);
+      return commit !== void 0 && commit !== "" ? [{ base: `${label}${name}`, commit }] : [];
+    });
+    if (found.length === 1 && found[0])
+      return found[0];
+    if (found.length > 1)
+      return { base: null, reason: `${label}main\u3068${label}master\u306E\u4E21\u65B9\u304C\u3042\u308A\u307E\u3059` };
+  }
+  return { base: null, reason: "origin/HEAD\u304C\u306A\u304F\u3001main\u3082master\u3082\u3042\u308A\u307E\u305B\u3093" };
+}
+var baseVariable = "REIN_BASE", runtimeSources = {
+  option: { diagnosticSubject: "--base\u306B\u6307\u5B9A\u3057\u305F\u53C2\u7167", runtimeDisplayLabel: "\u5B9F\u884C\u6642\u306E\u6307\u5B9A" },
+  environment: {
+    diagnosticSubject: `${baseVariable}\u306B\u6307\u5B9A\u3057\u305F\u53C2\u7167`,
+    runtimeDisplayLabel: `${baseVariable}\u306E\u6307\u5B9A`
+  }
+}, fullRunGlobs = [
+  "package.json",
+  ...lockfileNames,
+  "tsconfig.json",
+  ".rein.json",
+  `${installedDirectory}/**`
+];
+function vitestPackage(root) {
+  const require2 = createRequire(join6(root, "package.json")), packagePath = require2.resolve("vitest/package.json"), installed = readObject(packagePath);
+  assertObject(installed.bin);
+  assert3(typeof installed.bin.vitest === "string", "Vitest\u306E\u516C\u958BCLI\u304C\u3042\u308A\u307E\u305B\u3093");
+  const cli = join6(dirname4(packagePath), installed.bin.vitest);
+  assert3(typeof installed.version === "string", "Vitest\u306E\u30D0\u30FC\u30B8\u30E7\u30F3\u304C\u3042\u308A\u307E\u305B\u3093");
+  return { require: require2, cli, version: installed.version };
+}
+async function listVitestTests(root, config, run) {
+  const { cli } = vitestPackage(root), dir = await mkdtemp(join6(tmpdir(), "rein-vitest-list-"));
+  try {
+    const listed = join6(dir, "tests.json"), node = process.versions.bun === void 0 ? process.execPath : "node";
+    await run([node, cli, "list", "--filesOnly", `--json=${listed}`, ...config.testArgs], {
+      cwd: root,
+      stdout: "capture"
+    });
+    const files = JSON.parse(await readFile(listed, "utf8"));
+    assert3(Array.isArray(files), "vitest list\u306E\u7D50\u679C\u304C\u30C6\u30B9\u30C8\u30D5\u30A1\u30A4\u30EB\u306E\u914D\u5217\u3067\u306F\u3042\u308A\u307E\u305B\u3093");
+    return [
+      ...new Set(files.map((item) => {
+        assertObject(item);
+        assert3(typeof item.file === "string", "vitest list\u306E\u7D50\u679C\u306B\u30D5\u30A1\u30A4\u30EB\u306E\u30D1\u30B9\u304C\u3042\u308A\u307E\u305B\u3093");
+        return repoPath(root, item.file);
+      }))
+    ];
+  } finally {
+    await rm(dir, { recursive: !0, force: !0 });
+  }
+}
+function excluded(name, hiddenDirectory) {
+  return name === ".git" || name === "node_modules" || hiddenDirectory && name.startsWith(".");
+}
+var bunTestPattern = /(?:\.test|_test|\.spec|_spec)\.(?:js|jsx|ts|tsx|mjs|cjs|mts|cts)$/;
+function scanPaths(prefix, read, accept, mode = "leaves") {
+  const paths = [];
+  function visit(directory) {
+    for (const entry of read(directory)) {
+      const path = directory + entry.name;
+      if (!accept(entry, path))
+        continue;
+      if (mode !== "leaves" || !entry.isDirectory())
+        paths.push(path);
+      if (mode !== "list" && entry.isDirectory())
+        visit(path + "/");
+    }
+  }
+  visit(prefix);
+  return paths;
+}
+function filesUnder(root, prefix, mode) {
+  return scanPaths(prefix, (dir) => readdirSync(join7(root, dir), { withFileTypes: !0 }), (entry) => !excluded(entry.name, mode !== "collect" && entry.isDirectory()) && (entry.isDirectory() || (mode === "mutation" ? bunTestPattern.test(entry.name) : entry.isFile())));
+}
+function mismatchDiagnostic(root, config, collected, scannedMatchingTestGlobs) {
+  const inCollected = new Set(collected), inScanned = new Set(scannedMatchingTestGlobs), missing = [], unmatched = [], unlisted = [];
+  for (const path of collected.filter((candidate) => !inScanned.has(candidate)))
+    if (!tryRead(() => lstatSync(join7(root, path), { throwIfNoEntry: !1 })))
+      missing.push(path);
+    else if (matchesAny(path, config.testGlobs))
+      unlisted.push(path);
+    else
+      unmatched.push(path);
+  const lines = ["\u901A\u5E38\u53CE\u96C6\u3068testGlobs\u306E\u96C6\u5408\u304C\u4E00\u81F4\u3057\u307E\u305B\u3093"];
+  function describe(label, paths) {
+    if (paths.length > 0)
+      lines.push(`${label}: ${JSON.stringify(paths.sort())}`);
+  }
+  describe("\u53CE\u96C6\u306B\u3042\u3063\u3066\u5B9F\u5728\u3057\u306A\u3044", missing);
+  describe("\u53CE\u96C6\u306B\u3042\u3063\u3066testGlobs\u306B\u5F53\u305F\u3089\u306A\u3044", unmatched);
+  if (unmatched.length > 0) {
+    let exclusion = "\u30C6\u30B9\u30C8\u3067\u306A\u3051\u308C\u3070\u3001\u53CE\u96C6\u7528\u30B3\u30DE\u30F3\u30C9\u306E\u51FA\u529B\u304B\u3089\u5916\u3057\u3066\u304F\u3060\u3055\u3044";
+    if (config.collect === void 0)
+      exclusion = config.runner === "vitest" ? "\u30C6\u30B9\u30C8\u3067\u306A\u3051\u308C\u3070\u3001Vitest\u306E\u8A2D\u5B9A\u306Eexclude\u3078\u8DB3\u3057\u3066\u304F\u3060\u3055\u3044" : "\u30C6\u30B9\u30C8\u3067\u306A\u3051\u308C\u3070\u3001\u62E1\u5F35\u5B50\u306E\u524D\u304C.test\u30FB_test\u30FB.spec\u30FB_spec\u306B\u306A\u3089\u306A\u3044\u540D\u524D\u3078\u5909\u3048\u3066\u304F\u3060\u3055\u3044";
+    lines.push(`\u76F4\u3057\u65B9: \u4E0A\u306E\u30D1\u30B9\u304C\u30C6\u30B9\u30C8\u306A\u3089\u3001.rein.json\u306EtestGlobs\u3078\u3001\u305D\u306E\u30D1\u30B9\u306B\u5F53\u305F\u308Bglob\u3092\u8DB3\u3057\u3066\u304F\u3060\u3055\u3044\u3002glob\u306B\u5F53\u305F\u308B\u30C6\u30B9\u30C8\u306F\u3001\u540C\u3058\u30D5\u30A1\u30A4\u30EB\u306Eassurance\u3078\u767B\u9332\u3057\u306A\u3051\u308C\u3070quality\u306B\u306A\u308A\u307E\u3059\u3002${exclusion}`);
+  }
+  describe("\u53CE\u96C6\u306B\u3042\u3063\u3066testGlobs\u306B\u5F53\u305F\u308B\u304C\u3001\u63A2\u7D22\u3067\u898B\u3064\u304B\u3089\u306A\u3044\uFF08\u30B7\u30F3\u30DC\u30EA\u30C3\u30AF\u30EA\u30F3\u30AF\u3001\u30C7\u30A3\u30EC\u30AF\u30C8\u30EA\u3001node_modules\u30FB.git\u306E\u4E0B\u3001\u8868\u8A18\u306E\u9055\u3044\u306A\u3069\uFF09", unlisted);
+  describe("testGlobs\u306B\u5F53\u305F\u3063\u3066\u53CE\u96C6\u306B\u306A\u3044", scannedMatchingTestGlobs.filter((path) => !inCollected.has(path)));
+  return lines.join(`
+`);
+}
+var shownOutputChars = 200;
+function outputEnds(stdout) {
+  const head = `\u6A19\u6E96\u51FA\u529B\u306E\u5148\u982D: ${JSON.stringify(stdout.slice(0, shownOutputChars))}`;
+  return stdout.length > shownOutputChars ? `${head}\u3002\u6A19\u6E96\u51FA\u529B\u306E\u672B\u5C3E: ${JSON.stringify(stdout.slice(-shownOutputChars))}` : head;
+}
+async function collectedTests(root, command, run) {
+  const { stdout } = await run(command, { cwd: root, stdout: "capture" });
+  let collected;
+  try {
+    collected = JSON.parse(stdout);
+  } catch (error) {
+    const oneLineReason = errorMessage(error).replaceAll(/\p{Cc}+/gu, " ").slice(0, shownOutputChars);
+    assert4.fail(`\u53CE\u96C6\u7528\u30B3\u30DE\u30F3\u30C9\u306E\u6A19\u6E96\u51FA\u529B\u3092JSON\u3068\u3057\u3066\u8AAD\u3081\u307E\u305B\u3093\u3002\u6A19\u6E96\u51FA\u529B\u306B\u306FJSON\u306E\u6587\u5B57\u5217\u914D\u5217\u3060\u3051\u3092\u51FA\u3057\u3001\u8A3A\u65AD\u306F\u6A19\u6E96\u30A8\u30E9\u30FC\u3078\u51FA\u3057\u3066\u304F\u3060\u3055\u3044\u3002\u7406\u7531: ${oneLineReason}\u3002${outputEnds(stdout)}`);
+  }
+  if (!isStringArray(collected))
+    assert4.fail(`\u53CE\u96C6\u7528\u30B3\u30DE\u30F3\u30C9\u306E\u6A19\u6E96\u51FA\u529B\u306FJSON\u3067\u3059\u304C\u3001\u7A7A\u3067\u306A\u3044\u6587\u5B57\u5217\u3060\u3051\u306E\u914D\u5217\u3067\u306F\u3042\u308A\u307E\u305B\u3093\u3002${outputEnds(stdout)}`);
+  collected.forEach(assertRepoRelativePath);
+  assert4(new Set(collected).size === collected.length, "\u53CE\u96C6\u7D50\u679C\u304C\u91CD\u8907\u3057\u3066\u3044\u307E\u3059");
+  return collected;
+}
+async function classification(root, config, run) {
+  const { collect } = config, builtin = collect === void 0 && config.runner === "bun", prefixes = config.testGlobs.map((glob) => {
+    const fixed = glob.split(/[*?]/, 1)[0] ?? "";
+    return fixed.slice(0, fixed.lastIndexOf("/") + 1);
+  }), files = [...new Set(prefixes)].filter((prefix, _, all) => !all.some((parent) => parent !== prefix && prefix.startsWith(parent))).filter((prefix) => !prefix.split("/").some((part) => excluded(part, builtin))).filter((prefix) => {
+    const found = statSync2(join7(root, prefix), { throwIfNoEntry: !1 })?.isDirectory() ?? !1;
+    assert4(found || !builtin, `testGlobs\u306E\u63A2\u7D22\u5834\u6240\u304C\u3042\u308A\u307E\u305B\u3093: ${prefix}`);
+    return found;
+  }).flatMap((prefix) => filesUnder(root, prefix, builtin ? "builtin" : "collect")), expected = files.filter((path) => matchesAny(path, config.testGlobs)).sort(), inExpected = new Set(expected), actual = builtin ? files.filter((file) => bunTestPattern.test(file)) : await (async () => {
+    if (collect !== void 0)
+      return collectedTests(root, collect, run);
+    const listed = await listVitestTests(root, config, run);
+    listed.forEach(assertRepoRelativePath);
+    return listed;
+  })();
+  if (!(actual.length === expected.length && actual.every((path) => inExpected.has(path))))
+    assert4.fail(mismatchDiagnostic(root, config, actual, expected));
+  const assurance = new Set(config.assurance);
+  assert4(assurance.size === config.assurance.length, "assurance\u6307\u5B9A\u304C\u91CD\u8907\u3057\u3066\u3044\u307E\u3059");
+  assert4([...assurance].every((path) => inExpected.has(path)), "assurance\u306B\u5B58\u5728\u3057\u306A\u3044\u30C6\u30B9\u30C8\u304B\u96C6\u5408\u5916\u306E\u6307\u5B9A\u304C\u3042\u308A\u307E\u3059");
+  assert4(config.dependencies.every((item) => item.tests.every((path) => inExpected.has(path))), "\u4F9D\u5B58\u5BFE\u5FDC\u306B\u96C6\u5408\u5916\u306E\u30C6\u30B9\u30C8\u304C\u3042\u308A\u307E\u3059");
+  return {
+    all: expected,
+    quality: expected.filter((path) => !assurance.has(path)),
+    assurance: [...assurance]
+  };
+}
+import { join as join9, relative as relative4 } from "path";
+import assert5 from "assert/strict";
+import { existsSync as existsSync4, readdirSync as readdirSync2, realpathSync as realpathSync2 } from "fs";
+import { join as join8, relative as relative3, sep as sep3 } from "path";
 function gitRoot(root) {
   const top = gitOutput(root, ["rev-parse", "--show-toplevel"]);
-  assert4(top !== void 0, "--repo\u306FGit checkout\u306E\u4E2D\u306E\u30C7\u30A3\u30EC\u30AF\u30C8\u30EA\u3092\u6307\u5B9A\u3057\u3066\u304F\u3060\u3055\u3044");
+  assert5(top !== void 0, "--repo\u306FGit checkout\u306E\u4E2D\u306E\u30C7\u30A3\u30EC\u30AF\u30C8\u30EA\u3092\u6307\u5B9A\u3057\u3066\u304F\u3060\u3055\u3044");
   return realpathSync2(top);
 }
 var rejectedManager = (reason) => ({ packageManager: null, reason });
@@ -383,13 +464,13 @@ function detectPackageManager(root, top, localDeclaration) {
   if (directory !== root && files.length) {
     const local = relative3(root, directory).split(sep3).join("/");
     source = local + "/package.json";
-    const manifest = join6(directory, "package.json");
+    const manifest = join8(directory, "package.json");
     declared = void 0;
     if (existsSync4(manifest))
       try {
         declared = readObject(manifest).packageManager;
       } catch (error) {
-        assert4.fail(`${source}\u3092\u8AAD\u3081\u307E\u305B\u3093: ${errorMessage(error)}`);
+        assert5.fail(`${source}\u3092\u8AAD\u3081\u307E\u305B\u3093: ${errorMessage(error)}`);
       }
     where = `\uFF08${local}\u3067\u5224\u5B9A\uFF09`;
     inherited = { lockfiles: files.map((file) => file.path), declared };
@@ -410,9 +491,9 @@ function detectPackageManager(root, top, localDeclaration) {
   return packageManager === void 0 ? rejectedManager(`${hint}\u306B\u306F\u5BFE\u5FDC\u3057\u3066\u3044\u307E\u305B\u3093\u3002\u5BFE\u5FDC\u3059\u308B\u306E\u306F${packageManagers.join("\u30FB")}\u3067\u3059${where}`) : { packageManager, inherited };
 }
 function inspect(root) {
-  const pkg = readObject(join6(root, "package.json")), scripts = stringRecord(pkg.scripts ?? {}), devDependencies = stringRecord(pkg.devDependencies ?? {}), dependencies = stringRecord(pkg.dependencies ?? {}), top = gitRoot(root), manager = detectPackageManager(root, top, pkg.packageManager), inherited = manager.packageManager === null ? void 0 : manager.inherited, configFiles = [...new Set([root, top])].flatMap((directory) => readdirSync2(directory, { withFileTypes: !0 }).filter((entry) => entry.isFile() && /(?:config|lock|mise|bunfig|\.rein\.json|eslint|prettier|biome|oxlint|oxfmt|fallow)/.test(entry.name)).map((entry) => relative3(root, join6(directory, entry.name)))), workflow = join6(top, ".github/workflows");
+  const pkg = readObject(join8(root, "package.json")), scripts = stringRecord(pkg.scripts ?? {}), devDependencies = stringRecord(pkg.devDependencies ?? {}), dependencies = stringRecord(pkg.dependencies ?? {}), top = gitRoot(root), manager = detectPackageManager(root, top, pkg.packageManager), inherited = manager.packageManager === null ? void 0 : manager.inherited, configFiles = [...new Set([root, top])].flatMap((directory) => readdirSync2(directory, { withFileTypes: !0 }).filter((entry) => entry.isFile() && /(?:config|lock|mise|bunfig|\.rein\.json|eslint|prettier|biome|oxlint|oxfmt|fallow)/.test(entry.name)).map((entry) => relative3(root, join8(directory, entry.name)))), workflow = join8(top, ".github/workflows");
   if (existsSync4(workflow))
-    configFiles.push(...readdirSync2(workflow).map((name) => relative3(root, join6(workflow, name))));
+    configFiles.push(...readdirSync2(workflow).map((name) => relative3(root, join8(workflow, name))));
   const comparison = defaultBase(root), legacy = legacyConfigDiagnostic(root);
   return {
     packageManager: manager.packageManager,
@@ -436,35 +517,35 @@ function inspect(root) {
 function inspectManaged(root) {
   const inspected = inspect(root), { manager } = inspected;
   if (manager.packageManager === null)
-    assert4.fail(`package manager\u3092\u9078\u629E\u3067\u304D\u307E\u305B\u3093: ${manager.reason}`);
+    assert5.fail(`package manager\u3092\u9078\u629E\u3067\u304D\u307E\u305B\u3093: ${manager.reason}`);
   return { ...inspected, packageManager: manager.packageManager };
 }
 function reportLegacyInstructions(root) {
-  const agents = join7(gitRoot(root), "AGENTS.md"), shown = relative4(root, agents);
+  const agents = join9(gitRoot(root), "AGENTS.md"), shown = relative4(root, agents);
   (existingText(agents)?.split(`
 `) ?? []).forEach((line, index) => {
     if (line.includes("\u4F5C\u696D\u3092\u7D42\u3048\u308B\u524D\u306B") && line.includes("check:feedback"))
       console.log(`rein\u306FAGENTS.md\u3078\u6307\u793A\u3092\u66F8\u304B\u306A\u304F\u306A\u308A\u307E\u3057\u305F\u3002\u4EE5\u524D\u306E\u6307\u793A\u306F\u5909\u66F4\u3057\u307E\u305B\u3093\u3002\u8981\u3089\u306A\u3051\u308C\u3070\u6D88\u3057\u3066\u304F\u3060\u3055\u3044: ${shown}:${index + 1}`);
   });
 }
-import assert5 from "assert/strict";
+import assert6 from "assert/strict";
 function elements(node, name) {
   return node.children.filter((child) => typeof child !== "string" && ("name" in child) && child.name === name);
 }
 function readBunSuites(text, root) {
   const report = Bun.XML.parse(text, { compact: !1 });
-  assert5(report.name === "testsuites", "Bun JUnit\u306Eroot\u304C\u3042\u308A\u307E\u305B\u3093");
+  assert6(report.name === "testsuites", "Bun JUnit\u306Eroot\u304C\u3042\u308A\u307E\u305B\u3093");
   const suites = new Map;
   for (const suite of elements(report, "testsuite")) {
     const file = suite.attributes.file;
-    assert5(file !== void 0 && file.trim() !== "", "JUnit\u306E\u30C6\u30B9\u30C8\u30D5\u30A1\u30A4\u30EB\u304C\u3042\u308A\u307E\u305B\u3093");
+    assert6(file !== void 0 && file.trim() !== "", "JUnit\u306E\u30C6\u30B9\u30C8\u30D5\u30A1\u30A4\u30EB\u304C\u3042\u308A\u307E\u305B\u3093");
     const owner = repoPath(root, file);
-    assert5(!suites.has(owner), `JUnit\u306E\u30D5\u30A1\u30A4\u30EB\u304C\u91CD\u8907\u3057\u3066\u3044\u307E\u3059: ${file}`);
+    assert6(!suites.has(owner), `JUnit\u306E\u30D5\u30A1\u30A4\u30EB\u304C\u91CD\u8907\u3057\u3066\u3044\u307E\u3059: ${file}`);
     suites.set(owner, suite);
   }
   return { report, suites };
 }
-import assert6 from "assert/strict";
+import assert7 from "assert/strict";
 import { spawn, spawnSync as spawnSync2 } from "child_process";
 import { constants } from "os";
 function isSignal(value) {
@@ -473,8 +554,8 @@ function isSignal(value) {
 function exitStatus(value) {
   assertObject(value);
   const { code, signal } = value, invalid = "\u76E3\u8996\u30D7\u30ED\u30BB\u30B9\u304B\u3089\u5C4A\u3044\u305F\u30B3\u30DE\u30F3\u30C9\u306E\u7D42\u308F\u308A\u65B9\u304C\u4E0D\u6B63\u3067\u3059";
-  assert6(code === null || typeof code === "number" && Number.isSafeInteger(code), invalid);
-  assert6(signal === null || isSignal(signal), invalid);
+  assert7(code === null || typeof code === "number" && Number.isSafeInteger(code), invalid);
+  assert7(signal === null || isSignal(signal), invalid);
   return { code, signal };
 }
 function sendToParent(message) {
@@ -493,7 +574,7 @@ var reportedFailureExitCode = 79, cancellationSignals = [
 ], sigkillAfterCancelMs = 1000, pipeCloseWaitMs = 1000;
 function commandRunner(runtime, retryCommand) {
   return async (argv, options = {}) => {
-    assert6(argv[0] !== void 0 && argv[0] !== "", "\u5B9F\u884C\u30B3\u30DE\u30F3\u30C9\u304C\u3042\u308A\u307E\u305B\u3093");
+    assert7(argv[0] !== void 0 && argv[0] !== "", "\u5B9F\u884C\u30B3\u30DE\u30F3\u30C9\u304C\u3042\u308A\u307E\u305B\u3093");
     const {
       cwd = process.cwd(),
       env = process.env,
@@ -525,7 +606,7 @@ function commandResult(result, failure, cancelledBy, output, allowFailure, child
   if ("error" in result)
     throw result.error;
   if (failure !== void 0)
-    assert6.fail(`\u5B50\u30D7\u30ED\u30BB\u30B9\u306E\u7D42\u4E86\u3092\u78BA\u8A8D\u3067\u304D\u307E\u305B\u3093: ${String(failure.error)}`);
+    assert7.fail(`\u5B50\u30D7\u30ED\u30BB\u30B9\u306E\u7D42\u4E86\u3092\u78BA\u8A8D\u3067\u304D\u307E\u305B\u3093: ${String(failure.error)}`);
   if (timedOut && cancelledBy === void 0)
     return { ...output, code: null, signal: null, timedOut };
   const failed = allowFailure ? cancellationSignals.some((signal) => signal === result.signal) : result.code !== 0;
@@ -533,13 +614,13 @@ function commandResult(result, failure, cancelledBy, output, allowFailure, child
     if (childReports && result.code === reportedFailureExitCode)
       throw new FailureAlreadyReported("\u76E3\u8996\u30D7\u30ED\u30BB\u30B9\u304C\u8A3A\u65AD\u3092\u8868\u793A\u3057\u307E\u3057\u305F");
     const reason = cancelledBy ?? result.signal ?? result.code;
-    assert6.fail(`\u691C\u67FB\u5931\u6557\u307E\u305F\u306F\u53D6\u6D88: ${reason}`);
+    assert7.fail(`\u691C\u67FB\u5931\u6557\u307E\u305F\u306F\u53D6\u6D88: ${reason}`);
   }
   if (result.signal !== null)
     console.error(`\u30B3\u30DE\u30F3\u30C9\u304C${result.signal}\u3067\u7D42\u308F\u308A\u307E\u3057\u305F`);
   if (!childReports)
     return { ...output, code: result.code, signal: result.signal, timedOut };
-  assert6(reported, "\u76E3\u8996\u30D7\u30ED\u30BB\u30B9\u304B\u3089\u30B3\u30DE\u30F3\u30C9\u306E\u7D42\u308F\u308A\u65B9\u304C\u5C4A\u304D\u307E\u305B\u3093");
+  assert7(reported, "\u76E3\u8996\u30D7\u30ED\u30BB\u30B9\u304B\u3089\u30B3\u30DE\u30F3\u30C9\u306E\u7D42\u308F\u308A\u65B9\u304C\u5C4A\u304D\u307E\u305B\u3093");
   return { ...output, ...reported, timedOut };
 }
 function signalProcessGroup(pgid, signal, kill = (pid, sent) => process.kill(pid, sent), readProcessList = listProcesses) {
@@ -571,7 +652,7 @@ function listProcesses() {
   const result = spawnSync2("ps", ["-A", "-o", "pid=,pgid=,stat="], { encoding: "utf8" });
   if (result.error)
     throw result.error;
-  assert6(result.status === 0, `ps\u304C${result.signal ?? result.status}\u3067\u7D42\u308F\u308A\u307E\u3057\u305F: ${result.stderr.trim()}`);
+  assert7(result.status === 0, `ps\u304C${result.signal ?? result.status}\u3067\u7D42\u308F\u308A\u307E\u3057\u305F: ${result.stderr.trim()}`);
   return result.stdout;
 }
 function countLiveMembers(processList, pgid) {
@@ -603,7 +684,7 @@ function drainRelay(output) {
 }
 async function superviseCommand(executable, args, options, command) {
   const monitorsParent = !("message" in command);
-  assert6(!monitorsParent || process.connected, "\u691C\u67FB\u306E\u958B\u59CB\u524D\u306B\u89AA\u3068\u306E\u63A5\u7D9A\u304C\u5207\u308C\u307E\u3057\u305F");
+  assert7(!monitorsParent || process.connected, "\u691C\u67FB\u306E\u958B\u59CB\u524D\u306B\u89AA\u3068\u306E\u63A5\u7D9A\u304C\u5207\u308C\u307E\u3057\u305F");
   let firstFailure;
   const stop = (child, signal) => {
     if (child.pid === void 0)
@@ -665,7 +746,7 @@ async function superviseCommand(executable, args, options, command) {
           }
         }, pipeCloseWaitMs);
       });
-      assert6(child.stderr);
+      assert7(child.stderr);
       child.stderr.setEncoding("utf8");
       child.stderr.on("data", (chunk) => {
         if (!process.stderr.destroyed)
@@ -710,17 +791,17 @@ async function superviseCommand(executable, args, options, command) {
       process.disconnect?.();
   }
 }
-import assert7 from "assert/strict";
+import assert8 from "assert/strict";
 import { spawnSync as spawnSync3 } from "child_process";
 import { existsSync as existsSync5, realpathSync as realpathSync3, statSync as statSync3 } from "fs";
-import { dirname as dirname4, isAbsolute as isAbsolute3, join as join8, relative as relative5, resolve as resolve2, sep as sep4 } from "path";
+import { dirname as dirname5, isAbsolute as isAbsolute3, join as join10, relative as relative5, resolve as resolve2, sep as sep4 } from "path";
 var outputLimit = 1073741824;
 function execute(command, args, cwd, ignore) {
   const result = spawnSync3(command, args, { cwd, encoding: "utf8", maxBuffer: outputLimit });
-  assert7(!result.error, `${command}\u3092\u8D77\u52D5\u3067\u304D\u307E\u305B\u3093: ${errorMessage(result.error)}`);
+  assert8(!result.error, `${command}\u3092\u8D77\u52D5\u3067\u304D\u307E\u305B\u3093: ${errorMessage(result.error)}`);
   const ignored = ignore !== void 0 && result[ignore.stream].includes(ignore.message);
   if (!ignored)
-    assert7(result.status === 0 || ignore !== void 0 && result.status === 1, `${[command, ...args].join(" ")}\u304C\u7D42\u4E86${result.status ?? "\u30B7\u30B0\u30CA\u30EB"}\u3067\u7D42\u308F\u308A\u307E\u3057\u305F
+    assert8(result.status === 0 || ignore !== void 0 && result.status === 1, `${[command, ...args].join(" ")}\u304C\u7D42\u4E86${result.status ?? "\u30B7\u30B0\u30CA\u30EB"}\u3067\u7D42\u308F\u308A\u307E\u3057\u305F
 ${result.stdout}${result.stderr}`);
   return { stdout: result.stdout, ignored };
 }
@@ -743,14 +824,14 @@ function listedFiles(stdout) {
 }
 function projectFile(base, path) {
   const target = resolve2(base, path);
-  return statSync3(target, { throwIfNoEntry: !1 })?.isDirectory() === !0 ? join8(target, "tsconfig.json") : target;
+  return statSync3(target, { throwIfNoEntry: !1 })?.isDirectory() === !0 ? join10(target, "tsconfig.json") : target;
 }
 function referencedProjects(tsc, project, repo) {
   const shown = commandJson(tsc, "tsc", ["--showConfig", "-p", project], repo);
   return (isRecord(shown) && Array.isArray(shown.references) ? shown.references : []).flatMap((reference) => {
     if (!isRecord(reference) || typeof reference.path !== "string")
       return [];
-    return [projectFile(dirname4(project), reference.path)];
+    return [projectFile(dirname5(project), reference.path)];
   });
 }
 function tscProjects(tsc, repo, tsconfigs) {
@@ -779,7 +860,7 @@ function typecheck(repo, top, config, tsconfigs, tests) {
   return {
     checker: tsc === void 0 ? "bun check" : "tsc",
     tsconfigs: projects.map((project) => relative5(repo, project)),
-    outside: tests.filter((path) => !included.has(canonical(join8(repo, path))))
+    outside: tests.filter((path) => !included.has(canonical(join10(repo, path))))
   };
 }
 var ignoreMessages = new Map([
@@ -815,7 +896,7 @@ function lint(repo, top, options, tests) {
       unchecked: `node_modules/.bin/${linter}\u304C\u898B\u3064\u304B\u3089\u306A\u3044\u305F\u3081\u3001lint\u306E\u5BFE\u8C61\u306F\u78BA\u304B\u3081\u3089\u308C\u307E\u305B\u3093`
     };
   const roots = lintPaths.map((path) => resolve2(repo, path)), covered = (path) => {
-    const absolute = join8(repo, path);
+    const absolute = join10(repo, path);
     return roots.some((root) => absolute === root || absolute.startsWith(root + sep4));
   };
   return {
@@ -824,27 +905,144 @@ function lint(repo, top, options, tests) {
   };
 }
 async function testTargets(repo, options, run) {
-  assert7(options.linter === void 0 || options.lintPaths.length > 0, "--linter\u3092\u6307\u5B9A\u3059\u308B\u3068\u304D\u306F\u3001lint\u306E\u30B3\u30DE\u30F3\u30C9\u304C\u691C\u67FB\u3059\u308B\u30D1\u30B9\u3092--lint-path\u30671\u3064\u4EE5\u4E0A\u6307\u5B9A\u3057\u3066\u304F\u3060\u3055\u3044");
-  assert7(options.linter !== void 0 || options.lintPaths.length === 0, "--lint-path\u306F--linter\u3068\u4E00\u7DD2\u306B\u6307\u5B9A\u3057\u3066\u304F\u3060\u3055\u3044");
+  assert8(options.linter === void 0 || options.lintPaths.length > 0, "--linter\u3092\u6307\u5B9A\u3059\u308B\u3068\u304D\u306F\u3001lint\u306E\u30B3\u30DE\u30F3\u30C9\u304C\u691C\u67FB\u3059\u308B\u30D1\u30B9\u3092--lint-path\u30671\u3064\u4EE5\u4E0A\u6307\u5B9A\u3057\u3066\u304F\u3060\u3055\u3044");
+  assert8(options.linter !== void 0 || options.lintPaths.length === 0, "--lint-path\u306F--linter\u3068\u4E00\u7DD2\u306B\u6307\u5B9A\u3057\u3066\u304F\u3060\u3055\u3044");
   for (const path of [...options.tsconfigs, ...options.lintPaths])
-    assert7(!isAbsolute3(path), `--repo\u304B\u3089\u306E\u76F8\u5BFE\u30D1\u30B9\u3067\u6307\u5B9A\u3057\u3066\u304F\u3060\u3055\u3044: ${path}`);
+    assert8(!isAbsolute3(path), `--repo\u304B\u3089\u306E\u76F8\u5BFE\u30D1\u30B9\u3067\u6307\u5B9A\u3057\u3066\u304F\u3060\u3055\u3044: ${path}`);
   const config = readConfig(repo), { all } = await classification(repo, config, run), top = gitRoot(repo);
   console.log(JSON.stringify({
     typecheck: typecheck(repo, top, config, options.tsconfigs, all),
     lint: lint(repo, top, options, all)
   }));
 }
+import assert10 from "assert/strict";
+import { spawnSync as spawnSync4 } from "child_process";
+import { mkdtemp as mkdtemp2, rm as rm2 } from "fs/promises";
+import { tmpdir as tmpdir2 } from "os";
+import { join as join12 } from "path";
+import assert9 from "assert/strict";
+import {
+  constants as constants2,
+  readdirSync as readdirSync3,
+  readFileSync as readFileSync2,
+  realpathSync as realpathSync4,
+  renameSync,
+  rmSync,
+  writeFileSync as writeFileSync2
+} from "fs";
+import { dirname as dirname6, isAbsolute as isAbsolute4, join as join11, posix, resolve as resolve3 } from "path";
+var recordsDirectoryName = ".rein-records", recordsVersion = 4, unlistedNames = new Set([".git", recordsDirectoryName]), unrecordedSegments = new Set(["node_modules", ...unlistedNames]);
+function readDependencyRecords(root, relocate) {
+  const path = join11(root, recordsDirectoryName, "records.json");
+  let text;
+  try {
+    text = readFileSync2(path, "utf8");
+  } catch (error) {
+    if (hasErrorCode(error, "ENOENT"))
+      return { kind: "missing" };
+    return {
+      kind: "rejected",
+      error,
+      reason: `${path} \u3092\u8AAD\u3081\u306A\u3044\u305F\u3081\u3001\u8A18\u9332\u306A\u3057\u3068\u3057\u3066\u6271\u3044\u307E\u3059: ${errorMessage(error)}`
+    };
+  }
+  try {
+    const parsed = JSON.parse(text);
+    assertObject(parsed);
+    if (parsed.version === 2 || parsed.version === 3)
+      return { kind: "rejected", reason: "\u4F9D\u5B58\u8A18\u9332\u306E\u5F62\u304C\u53E4\u3044\u305F\u3081\u63A1\u7528\u3057\u307E\u305B\u3093" };
+    assert9(parsed.version === recordsVersion);
+    assertObject(parsed.tests);
+    const entries = new Map;
+    for (const [file, value] of Object.entries(parsed.tests)) {
+      assertObject(value);
+      assert9(typeof value.basis === "string");
+      assert9(value.failed === void 0 || value.failed === !0);
+      let inputs = stringRecord(value.inputs);
+      if (relocate)
+        inputs = Object.fromEntries(Object.entries(inputs).map(([key, digest]) => [relocate(key), digest]));
+      entries.set(file, { basis: value.basis, inputs, ...value.failed ? { failed: !0 } : {} });
+    }
+    return { kind: "valid", entries };
+  } catch {
+    return { kind: "rejected", reason: `${path} \u306E\u5F62\u304C\u4E0D\u6B63\u306A\u305F\u3081\u3001\u8A18\u9332\u306A\u3057\u3068\u3057\u3066\u6271\u3044\u307E\u3059` };
+  }
+}
+function recordedInputs(root) {
+  const loaded = readDependencyRecords(root);
+  return loaded.kind === "valid" ? new Set([...loaded.entries.values()].flatMap(({ inputs }) => Object.keys(inputs))) : void 0;
+}
+var specialTypes = new Map([
+  [constants2.S_IFDIR, "type:directory"],
+  [constants2.S_IFIFO, "type:fifo"],
+  [constants2.S_IFSOCK, "type:socket"],
+  [constants2.S_IFCHR, "type:device"],
+  [constants2.S_IFBLK, "type:device"]
+]), outputLimit2 = 67108864, testNameNoTestHas = "^rein-never-matches$";
+async function unreadInputs(root, run) {
+  const config = readConfig(root), { all } = await classification(root, config, run), settled = new Set([
+    ...all,
+    "package.json",
+    "tsconfig.json",
+    ".rein.json",
+    mutantsRecordFile,
+    ...lockfileNames
+  ]), configured = [
+    ...config.globalChanges,
+    ...config.ignoredChanges,
+    ...config.dependencies.flatMap(({ inputs }) => inputs)
+  ], candidates = gitText(root, ["ls-files", "-z", "--cached", "--others", "--exclude-standard"]).split("\x00").filter((path) => path !== "" && !settled.has(path) && !path.startsWith(`${installedDirectory}/`) && !matchesAny(path, configured)).sort();
+  if (config.runner === "bun") {
+    const read = recordedInputs(root);
+    assert10(read, "\u4F9D\u5B58\u8A18\u9332\u304C\u3042\u308A\u307E\u305B\u3093\u3002\u5148\u306Bcheck:affected\u3067\u5168quality\u3092\u6210\u529F\u3055\u305B\u3066\u304F\u3060\u3055\u3044");
+    return candidates.filter((path) => !read.has(path));
+  }
+  const { cli } = vitestPackage(root), dir = await mkdtemp2(join12(tmpdir2(), "rein-unread-"));
+  try {
+    return candidates.filter((path, index) => {
+      const report = join12(dir, `${index}.json`), args = [
+        cli,
+        "related",
+        path,
+        "--run",
+        "--passWithNoTests",
+        "-t",
+        testNameNoTestHas,
+        ...config.testArgs,
+        "--reporter=json",
+        `--outputFile=${report}`
+      ], result = spawnSync4("node", args, {
+        cwd: root,
+        encoding: "utf8",
+        maxBuffer: outputLimit2
+      });
+      assert10(!result.error, `node\u3092\u8D77\u52D5\u3067\u304D\u307E\u305B\u3093: ${errorMessage(result.error)}`);
+      const output = `${result.stdout}${result.stderr}`;
+      assert10(result.status === 0, `vitest related ${path}\u304C\u7D42\u4E86${result.status ?? "\u30B7\u30B0\u30CA\u30EB"}\u3067\u7D42\u308F\u308A\u307E\u3057\u305F
+${output}`);
+      const written = existingText(report);
+      assert10(written !== void 0, `vitest related ${path}\u304C\u7D50\u679C\u3092\u66F8\u304D\u307E\u305B\u3093\u3067\u3057\u305F
+${output}`);
+      const related = JSON.parse(written);
+      assertObject(related);
+      assert10(Array.isArray(related.testResults), `vitest related ${path}\u306E\u7D50\u679C\u306B\u30D5\u30A1\u30A4\u30EB\u306E\u4E00\u89A7\u304C\u3042\u308A\u307E\u305B\u3093`);
+      return related.testResults.length === 0;
+    });
+  } finally {
+    await rm2(dir, { recursive: !0, force: !0 });
+  }
+}
 function install(root, inspected, packages) {
-  assert8(packages.length > 0, "--package NAME@\u56FA\u5B9A\u30D0\u30FC\u30B8\u30E7\u30F3\u3092\u6307\u5B9A\u3057\u3066\u304F\u3060\u3055\u3044");
+  assert11(packages.length > 0, "--package NAME@\u56FA\u5B9A\u30D0\u30FC\u30B8\u30E7\u30F3\u3092\u6307\u5B9A\u3057\u3066\u304F\u3060\u3055\u3044");
   const installed = { ...inspected.dependencies, ...inspected.devDependencies }, requested = new Map;
   for (const spec of packages) {
     const match = /^(oxlint|oxfmt|fallow)@(\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?)$/.exec(spec);
-    assert8(match, `\u81EA\u52D5\u5C0E\u5165\u306Foxlint\u30FBoxfmt\u30FBfallow\u306E\u56FA\u5B9A\u30D0\u30FC\u30B8\u30E7\u30F3\u3060\u3051\u306B\u5BFE\u5FDC\u3057\u307E\u3059: ${spec}`);
+    assert11(match, `\u81EA\u52D5\u5C0E\u5165\u306Foxlint\u30FBoxfmt\u30FBfallow\u306E\u56FA\u5B9A\u30D0\u30FC\u30B8\u30E7\u30F3\u3060\u3051\u306B\u5BFE\u5FDC\u3057\u307E\u3059: ${spec}`);
     const [, name = "", version] = match;
-    assert8(version !== void 0 && version !== "");
-    assert8(!requested.has(name) || requested.get(name) === version, `\u8907\u6570\u306E\u30D0\u30FC\u30B8\u30E7\u30F3\u304C\u6307\u5B9A\u3055\u308C\u3066\u3044\u307E\u3059: ${name}`);
+    assert11(version !== void 0 && version !== "");
+    assert11(!requested.has(name) || requested.get(name) === version, `\u8907\u6570\u306E\u30D0\u30FC\u30B8\u30E7\u30F3\u304C\u6307\u5B9A\u3055\u308C\u3066\u3044\u307E\u3059: ${name}`);
     const current = installed[name];
-    assert8(current === void 0 || current === version, `\u65E2\u5B58\u306E\u30D0\u30FC\u30B8\u30E7\u30F3\u3092\u7F6E\u63DB\u3057\u307E\u305B\u3093: ${name}=${current}`);
+    assert11(current === void 0 || current === version, `\u65E2\u5B58\u306E\u30D0\u30FC\u30B8\u30E7\u30F3\u3092\u7F6E\u63DB\u3057\u307E\u305B\u3093: ${name}=${current}`);
     requested.set(name, version);
   }
   const missing = [...requested].filter(([name]) => installed[name] === void 0);
@@ -855,7 +1053,7 @@ function install(root, inspected, packages) {
   addDevDependencies(root, inspected.packageManager, missing);
 }
 function addDevDependencies(root, packageManager, packages) {
-  const specs = packages.map(([name, version]) => `${name}@${version}`), pnpmWorkspaceRoot = packageManager === "pnpm" && existsSync6(join9(root, "pnpm-workspace.yaml")) ? ["--workspace-root"] : [], args = [
+  const specs = packages.map(([name, version]) => `${name}@${version}`), pnpmWorkspaceRoot = packageManager === "pnpm" && existsSync6(join13(root, "pnpm-workspace.yaml")) ? ["--workspace-root"] : [], args = [
     ...{
       bun: ["add", "--dev", "--exact"],
       npm: ["install", "--save-dev", "--save-exact"],
@@ -865,10 +1063,10 @@ function addDevDependencies(root, packageManager, packages) {
     ...specs
   ];
   console.log(`\u5C0E\u5165: ${packageManager} ${args.join(" ")}`);
-  const result = spawnSync4(packageManager, args, { cwd: root, stdio: "inherit" });
-  assert8(!result.error && result.status === 0, `\u4F9D\u5B58\u5C0E\u5165\u672A\u5B8C\u4E86: ${specs.join(", ")}; ${String(result.error ?? result.signal ?? result.status)}\u3002\u90E8\u5206\u5909\u66F4\u3092\u4FDD\u6301\u3057\u3066\u3044\u307E\u3059\u3002package.json\u3068lockfile\u3092\u78BA\u8A8D\u3057\u3066\u304F\u3060\u3055\u3044`);
+  const result = spawnSync5(packageManager, args, { cwd: root, stdio: "inherit" });
+  assert11(!result.error && result.status === 0, `\u4F9D\u5B58\u5C0E\u5165\u672A\u5B8C\u4E86: ${specs.join(", ")}; ${String(result.error ?? result.signal ?? result.status)}\u3002\u90E8\u5206\u5909\u66F4\u3092\u4FDD\u6301\u3057\u3066\u3044\u307E\u3059\u3002package.json\u3068lockfile\u3092\u78BA\u8A8D\u3057\u3066\u304F\u3060\u3055\u3044`);
   const after = inspect(root);
-  assert8(packages.every(([name, version]) => after.devDependencies[name] === version), "\u5C0E\u5165\u5F8C\u306EdevDependencies\u304C\u6307\u5B9A\u3057\u305F\u56FA\u5B9A\u30D0\u30FC\u30B8\u30E7\u30F3\u3068\u4E00\u81F4\u3057\u307E\u305B\u3093");
+  assert11(packages.every(([name, version]) => after.devDependencies[name] === version), "\u5C0E\u5165\u5F8C\u306EdevDependencies\u304C\u6307\u5B9A\u3057\u305F\u56FA\u5B9A\u30D0\u30FC\u30B8\u30E7\u30F3\u3068\u4E00\u81F4\u3057\u307E\u305B\u3093");
   return after;
 }
 var mutator = "@mizchi/mutator";
@@ -876,7 +1074,7 @@ function needsMutator(config, inspected) {
   if (!config.mutation)
     return !1;
   const declared = [inspected.devDependencies[mutator], inspected.dependencies[mutator]], different = declared.find((version) => version !== void 0 && version !== "0.5.7");
-  assert8(different === void 0, `\u65E2\u5B58\u306E\u30D0\u30FC\u30B8\u30E7\u30F3\u3092\u7F6E\u63DB\u3057\u307E\u305B\u3093: ${mutator}=${different}\u3002${"0.5.7"}\u306B\u305D\u308D\u3048\u308B\u304B\u3001.rein.json\u306Emutation\u3092false\u306B\u3057\u3066\u304F\u3060\u3055\u3044`);
+  assert11(different === void 0, `\u65E2\u5B58\u306E\u30D0\u30FC\u30B8\u30E7\u30F3\u3092\u7F6E\u63DB\u3057\u307E\u305B\u3093: ${mutator}=${different}\u3002${"0.5.7"}\u306B\u305D\u308D\u3048\u308B\u304B\u3001.rein.json\u306Emutation\u3092false\u306B\u3057\u3066\u304F\u3060\u3055\u3044`);
   return declared.every((version) => version === void 0);
 }
 var affectedScriptNameUntil021 = "test:affected", affectedScript = `${runtimePath} affected`;
@@ -890,7 +1088,7 @@ function reconcileCommands(config, scripts, feedback) {
     if (feedback === void 0)
       console.log(`package.json\u306F\u5909\u66F4\u3057\u307E\u305B\u3093\u3002\u5DEE\u5206: ${name}: ${current ?? "(\u672A\u5B9A\u7FA9)"} \u2192 ${command}`);
     else
-      assert8(current === void 0, `\u65E2\u5B58\u30B3\u30DE\u30F3\u30C9\u3068\u885D\u7A81\u3057\u3066\u3044\u307E\u3059: ${name}${name === "mutation" ? "\u3002.rein.json\u306Emutation\u3092false\u306B\u3059\u308B\u3068\u3001mutation\u3092\u63A5\u7D9A\u3057\u307E\u305B\u3093" : ""}`);
+      assert11(current === void 0, `\u65E2\u5B58\u30B3\u30DE\u30F3\u30C9\u3068\u885D\u7A81\u3057\u3066\u3044\u307E\u3059: ${name}${name === "mutation" ? "\u3002.rein.json\u306Emutation\u3092false\u306B\u3059\u308B\u3068\u3001mutation\u3092\u63A5\u7D9A\u3057\u307E\u305B\u3093" : ""}`);
   }
   function connect(name, operation, legacy) {
     const command = `${prefix} ${runtimePath} ${operation}`;
@@ -909,11 +1107,11 @@ function reconcileCommands(config, scripts, feedback) {
 function writeFiles(root, updates) {
   for (const [path, body] of updates) {
     console.log(`\u914D\u7F6E: ${path}`);
-    writePlaced(join9(root, path), body);
+    writePlaced(join13(root, path), body);
   }
 }
 function planGeneratedFiles(root, config, manager, mode) {
-  const generated = installedFiles((path) => readFileSync2(join9(import.meta.dir, "..", path), "utf8"), manager, config.runner, config.mutation), version = mode === "update" ? generatedVersion(generated.get(runtimePath) ?? "") : void 0, newer = Array.from(mode === "update" ? changedPlacements(root, generated) : [], ({ path, previous, body }) => {
+  const generated = installedFiles((path) => readFileSync3(join13(import.meta.dir, "..", path), "utf8"), manager, config.runner, config.mutation), version = mode === "update" ? generatedVersion(generated.get(runtimePath) ?? "") : void 0, newer = Array.from(mode === "update" ? changedPlacements(root, generated) : [], ({ path, previous, body }) => {
     const placed = generatedVersion(previous ?? ""), bundled = generatedVersion(body);
     return placed !== void 0 && placed !== "" && bundled !== void 0 && bundled !== "" && !versionAtLeast(bundled, placed) ? `${path}\uFF08${placed}\uFF09` : void 0;
   }).filter((path) => path !== void 0), updates = new Map, conflicts = [];
@@ -922,8 +1120,8 @@ function planGeneratedFiles(root, config, manager, mode) {
       conflicts.push(path);
     else
       updates.set(path, body);
-  assert8(newer.length === 0, `\u914D\u7F6E\u6E08\u307F\u306E\u751F\u6210\u7269\u304C\u3001\u3053\u306E\u30D7\u30E9\u30B0\u30A4\u30F3\u306E\u30D0\u30FC\u30B8\u30E7\u30F3\uFF08${version}\uFF09\u3088\u308A\u65B0\u3057\u3044\u305F\u3081\u3001\u3069\u306E\u30D5\u30A1\u30A4\u30EB\u3082\u66F4\u65B0\u3057\u307E\u305B\u3093\u3002\u30D7\u30E9\u30B0\u30A4\u30F3\u3092\u66F4\u65B0\u3057\u3066\u304B\u3089\u518D\u5B9F\u884C\u3057\u3066\u304F\u3060\u3055\u3044: ${newer.join(", ")}`);
-  assert8(conflicts.length === 0, mode === "apply" ? `\u914D\u7F6E\u6E08\u307F\u30D5\u30A1\u30A4\u30EB\u3068\u885D\u7A81\u3057\u3066\u3044\u307E\u3059: ${conflicts.join(", ")}` : `\u672A\u30B3\u30DF\u30C3\u30C8\u306E\u5909\u66F4\u307E\u305F\u306F\u672A\u8FFD\u8DE1\u306E\u30D5\u30A1\u30A4\u30EB\u304C\u3042\u308B\u305F\u3081\u3001\u3069\u306E\u30D5\u30A1\u30A4\u30EB\u3082\u66F4\u65B0\u3057\u307E\u305B\u3093\u3002\u30B3\u30DF\u30C3\u30C8\u3059\u308B\u304B\u5909\u66F4\u3092\u623B\u3057\u3066\u304B\u3089\u518D\u5B9F\u884C\u3057\u3066\u304F\u3060\u3055\u3044: ${conflicts.join(", ")}`);
+  assert11(newer.length === 0, `\u914D\u7F6E\u6E08\u307F\u306E\u751F\u6210\u7269\u304C\u3001\u3053\u306E\u30D7\u30E9\u30B0\u30A4\u30F3\u306E\u30D0\u30FC\u30B8\u30E7\u30F3\uFF08${version}\uFF09\u3088\u308A\u65B0\u3057\u3044\u305F\u3081\u3001\u3069\u306E\u30D5\u30A1\u30A4\u30EB\u3082\u66F4\u65B0\u3057\u307E\u305B\u3093\u3002\u30D7\u30E9\u30B0\u30A4\u30F3\u3092\u66F4\u65B0\u3057\u3066\u304B\u3089\u518D\u5B9F\u884C\u3057\u3066\u304F\u3060\u3055\u3044: ${newer.join(", ")}`);
+  assert11(conflicts.length === 0, mode === "apply" ? `\u914D\u7F6E\u6E08\u307F\u30D5\u30A1\u30A4\u30EB\u3068\u885D\u7A81\u3057\u3066\u3044\u307E\u3059: ${conflicts.join(", ")}` : `\u672A\u30B3\u30DF\u30C3\u30C8\u306E\u5909\u66F4\u307E\u305F\u306F\u672A\u8FFD\u8DE1\u306E\u30D5\u30A1\u30A4\u30EB\u304C\u3042\u308B\u305F\u3081\u3001\u3069\u306E\u30D5\u30A1\u30A4\u30EB\u3082\u66F4\u65B0\u3057\u307E\u305B\u3093\u3002\u30B3\u30DF\u30C3\u30C8\u3059\u308B\u304B\u5909\u66F4\u3092\u623B\u3057\u3066\u304B\u3089\u518D\u5B9F\u884C\u3057\u3066\u304F\u3060\u3055\u3044: ${conflicts.join(", ")}`);
   return { updates, version };
 }
 var renameDiff = (name, from, to) => console.log(`\u6539\u540D\u524D\u306Escript\u306F\u5909\u66F4\u3057\u307E\u305B\u3093\u3002\u5DEE\u5206: ${name}: ${from} \u2192 ${to}`);
@@ -955,8 +1153,10 @@ function update(root, inspected) {
   console.log(updates.size === 0 ? `\u751F\u6210\u7269\u306F\u6700\u65B0\u3067\u3059\uFF08${version}\uFF09\u3002\u5909\u66F4\u3057\u307E\u305B\u3093` : "\u751F\u6210\u7269\u3092\u66F4\u65B0\u3057\u307E\u3057\u305F\u3002check:classification\u3068check:feedback\u3092\u5B9F\u884C\u3057\u3066\u78BA\u8A8D\u3057\u3066\u304F\u3060\u3055\u3044");
 }
 async function apply(root, inspected, feedback) {
-  assert8(feedback, "--feedback-command\u306B\u8A3A\u65AD\u7528\u30B3\u30DE\u30F3\u30C9\u3092\u6307\u5B9A\u3057\u3066\u304F\u3060\u3055\u3044");
-  const config = readConfig(root), retryCommand = [
+  assert11(feedback, "--feedback-command\u306B\u8A3A\u65AD\u7528\u30B3\u30DE\u30F3\u30C9\u3092\u6307\u5B9A\u3057\u3066\u304F\u3060\u3055\u3044");
+  const config = readConfig(root);
+  assert11(!(config.runner === "bun" && config.mutation && bunfigHasSettingsOutsideInstall(root)), "bunfig.toml\u304C[install]\u306E\u307B\u304B\u306E\u8A2D\u5B9A\u3092\u6301\u3064\u305F\u3081\u3001mutation\u3092\u63A5\u7D9A\u3067\u304D\u307E\u305B\u3093\u3002mutation\u306F[install]\u3060\u3051\u306Ebunfig.toml\u3067\u52D5\u304D\u307E\u3059\u3002\u30C6\u30B9\u30C8\u304C\u983C\u308Bpreload\u306F\u3001bunfig.toml\u306E[test]\u304B\u3089.rein.json\u306EbunArgs\u3078\u3001--preload=./<\u6839\u304B\u3089\u306E\u76F8\u5BFE\u30D1\u30B9>\u306E\u5F62\u3067\u79FB\u3057\u3066\u304F\u3060\u3055\u3044\u3002\u79FB\u305B\u306A\u3051\u308C\u3070\u3001.rein.json\u306Emutation\u3092false\u306B\u3057\u3066\u304F\u3060\u3055\u3044");
+  const retryCommand = [
     process.execPath,
     ...process.execArgv,
     import.meta.path,
@@ -980,20 +1180,20 @@ async function apply(root, inspected, feedback) {
 }
 function readJunit(report) {
   try {
-    return readFileSync2(report, "utf8");
+    return readFileSync3(report, "utf8");
   } catch (error) {
     if (hasErrorCode(error, "ENOENT"))
-      assert8.fail("\u6BD4\u8F03\u306E\u30B3\u30DE\u30F3\u30C9\u304CJUnit\u3092\u66F8\u304B\u305A\u306B\u7D42\u308F\u308A\u307E\u3057\u305F");
+      assert11.fail("\u6BD4\u8F03\u306E\u30B3\u30DE\u30F3\u30C9\u304CJUnit\u3092\u66F8\u304B\u305A\u306B\u7D42\u308F\u308A\u307E\u3057\u305F");
     throw error;
   }
 }
 async function compareTests(root, argv) {
-  assert8(argv[0] === "bun" && argv.includes("test"), "--\u306E\u5F8C\u306Bbun test\u306Eargv\u304C\u5FC5\u8981\u3067\u3059");
+  assert11(argv[0] === "bun" && argv.includes("test"), "--\u306E\u5F8C\u306Bbun test\u306Eargv\u304C\u5FC5\u8981\u3067\u3059");
   const config = readConfig(root);
-  assert8(config.runner === "bun", "compare-tests\u306FBun\u3060\u3051\u3067\u4F7F\u7528\u3067\u304D\u307E\u3059");
-  const run = setupRunner("setup.mjs compare-tests\u3092\u540C\u3058\u5F15\u6570\u3067\u518D\u5B9F\u884C"), { all } = await classification(root, config, run), temp = mkdtempSync(join9(tmpdir(), "rein-compare-"));
+  assert11(config.runner === "bun", "compare-tests\u306FBun\u3060\u3051\u3067\u4F7F\u7528\u3067\u304D\u307E\u3059");
+  const run = setupRunner("setup.mjs compare-tests\u3092\u540C\u3058\u5F15\u6570\u3067\u518D\u5B9F\u884C"), { all } = await classification(root, config, run), temp = mkdtempSync(join13(tmpdir3(), "rein-compare-"));
   try {
-    const report = join9(temp, "junit.xml");
+    const report = join13(temp, "junit.xml");
     await run([...argv, "--reporter=junit", "--reporter-outfile", report], {
       cwd: root,
       stdout: "capture",
@@ -1003,11 +1203,11 @@ async function compareTests(root, argv) {
     console.log(JSON.stringify({ missing, extra }));
     process.exitCode = missing.length + extra.length === 0 ? 0 : 1;
   } finally {
-    rmSync(temp, { recursive: !0, force: !0 });
+    rmSync2(temp, { recursive: !0, force: !0 });
   }
 }
 function setupRunner(retry) {
-  return commandRunner(join9(import.meta.dir, "runtime.mjs"), retry);
+  return commandRunner(join13(import.meta.dir, "runtime.mjs"), retry);
 }
 var usage = `\u4F7F\u3044\u65B9: bun setup.mjs <\u64CD\u4F5C> --repo <package.json\u304C\u3042\u308B\u30C7\u30A3\u30EC\u30AF\u30C8\u30EA\u306E\u7D76\u5BFE\u30D1\u30B9> [\u5F15\u6570]
 
@@ -1028,6 +1228,8 @@ var usage = `\u4F7F\u3044\u65B9: bun setup.mjs <\u64CD\u4F5C> --repo <package.js
                 --linter <oxlint|biome|eslint>
                 --lint-path <lint\u306E\u30B3\u30DE\u30F3\u30C9\u304C\u691C\u67FB\u3059\u308B\u30D1\u30B9\u306E--repo\u304B\u3089\u306E\u76F8\u5BFE\u30D1\u30B9>\uFF08\u8907\u6570\u6307\u5B9A\u53EF\u3001--linter\u3068\u4F75\u7528\uFF09
 
+  unread-inputs  Git\u304C\u6301\u3064\u30D5\u30A1\u30A4\u30EB\u3068\u672A\u8FFD\u8DE1\u306E\u30D5\u30A1\u30A4\u30EB\u306E\u3046\u3061\u3001\u3069\u306E\u30C6\u30B9\u30C8\u3082\u8AAD\u307E\u305A\u3001\u8A2D\u5B9A\u306B\u3082\u5F53\u305F\u3089\u306A\u3044\u3082\u306E\u3092JSON\u3067\u8868\u793A\u3057\u307E\u3059\u3002\u30D5\u30A1\u30A4\u30EB\u306F\u5909\u66F4\u3057\u307E\u305B\u3093
+
 \u5171\u901A:
   --repo <\u30D1\u30B9>   Git checkout\u306E\u4E2D\u3067\u3001\u5BFE\u8C61\u306Epackage.json\u304C\u3042\u308B\u30C7\u30A3\u30EC\u30AF\u30C8\u30EA\u306E\u7D76\u5BFE\u30D1\u30B9
   -h, --help      \u3053\u306E\u4E00\u89A7\u3092\u8868\u793A\u3057\u307E\u3059`, repeatable = new Set(["--package", "--tsconfig", "--lint-path"]);
@@ -1035,8 +1237,8 @@ function parseOptions(args) {
   const values = new Map;
   for (let i = 0;i < args.length; i += 1) {
     const key = args[i];
-    assert8(key !== void 0 && key !== "", "\u7A7A\u306E\u5F15\u6570\u306F\u6307\u5B9A\u3067\u304D\u307E\u305B\u3093");
-    assert8(repeatable.has(key) || !values.has(key), `${key}\u304C\u91CD\u8907\u3057\u3066\u3044\u307E\u3059`);
+    assert11(key !== void 0 && key !== "", "\u7A7A\u306E\u5F15\u6570\u306F\u6307\u5B9A\u3067\u304D\u307E\u305B\u3093");
+    assert11(repeatable.has(key) || !values.has(key), `${key}\u304C\u91CD\u8907\u3057\u3066\u3044\u307E\u3059`);
     const supplied = values.get(key) ?? [];
     values.set(key, supplied);
     if (key === "--update")
@@ -1073,22 +1275,26 @@ async function setup(argv) {
     apply: setupOperation((repo) => apply(repo, inspectManaged(repo), feedback), "--feedback-command"),
     "apply --update": setupOperation((repo) => update(repo, inspectManaged(repo))),
     "compare-tests": setupOperation((repo) => compareTests(repo, separator < 0 ? [] : argv.slice(separator + 1)), "--"),
-    "test-targets": setupOperation((repo) => testTargets(repo, { tsconfigs, linter, lintPaths }, setupRunner("setup.mjs test-targets\u3092\u540C\u3058\u5F15\u6570\u3067\u518D\u5B9F\u884C")), "--tsconfig", "--linter", "--lint-path")
+    "test-targets": setupOperation((repo) => testTargets(repo, { tsconfigs, linter, lintPaths }, setupRunner("setup.mjs test-targets\u3092\u540C\u3058\u5F15\u6570\u3067\u518D\u5B9F\u884C")), "--tsconfig", "--linter", "--lint-path"),
+    "unread-inputs": setupOperation(async (repo) => {
+      const run = setupRunner("setup.mjs unread-inputs\u3092\u540C\u3058\u5F15\u6570\u3067\u518D\u5B9F\u884C");
+      console.log(JSON.stringify(await unreadInputs(repo, run), null, 2));
+    })
   }, operation = name === "apply" && values.delete("--update") ? "apply --update" : name, definition = Object.hasOwn(operations, operation) && operations[operation];
-  assert8(definition !== !1 && definition !== void 0, "\u64CD\u4F5C\u306Finspect\u30FBinstall\u30FBapply\u30FBcompare-tests\u30FBtest-targets\u3067\u3059");
+  assert11(definition !== !1 && definition !== void 0, "\u64CD\u4F5C\u306Finspect\u30FBinstall\u30FBapply\u30FBcompare-tests\u30FBtest-targets\u30FBunread-inputs\u3067\u3059");
   for (const [key, supplied] of values) {
-    assert8(key === "--repo" || definition.options.includes(key), `${operation}\u3067\u306F${key}\u3092\u6307\u5B9A\u3067\u304D\u307E\u305B\u3093`);
-    assert8(supplied.every((value) => value.trim()), `${key}\u306E\u5024\u304C\u3042\u308A\u307E\u305B\u3093`);
+    assert11(key === "--repo" || definition.options.includes(key), `${operation}\u3067\u306F${key}\u3092\u6307\u5B9A\u3067\u304D\u307E\u305B\u3093`);
+    assert11(supplied.every((value) => value.trim()), `${key}\u306E\u5024\u304C\u3042\u308A\u307E\u305B\u3093`);
   }
-  assert8(isAbsolute4(root), "--repo\u306Bpackage.json\u304C\u3042\u308B\u30C7\u30A3\u30EC\u30AF\u30C8\u30EA\u306E\u7D76\u5BFE\u30D1\u30B9\u304C\u5FC5\u8981\u3067\u3059");
-  assert8(separator < 0 || definition.options.includes("--"), `${operation}\u3067\u306F--\u3092\u6307\u5B9A\u3067\u304D\u307E\u305B\u3093`);
+  assert11(isAbsolute5(root), "--repo\u306Bpackage.json\u304C\u3042\u308B\u30C7\u30A3\u30EC\u30AF\u30C8\u30EA\u306E\u7D76\u5BFE\u30D1\u30B9\u304C\u5FC5\u8981\u3067\u3059");
+  assert11(separator < 0 || definition.options.includes("--"), `${operation}\u3067\u306F--\u3092\u6307\u5B9A\u3067\u304D\u307E\u305B\u3093`);
   gitRoot(root);
-  const repo = realpathSync4(root);
-  assert8(existsSync6(join9(repo, "package.json")), "--repo\u306Fpackage.json\u304C\u3042\u308B\u30C7\u30A3\u30EC\u30AF\u30C8\u30EA\u3092\u6307\u5B9A\u3057\u3066\u304F\u3060\u3055\u3044");
+  const repo = realpathSync5(root);
+  assert11(existsSync6(join13(repo, "package.json")), "--repo\u306Fpackage.json\u304C\u3042\u308B\u30C7\u30A3\u30EC\u30AF\u30C8\u30EA\u3092\u6307\u5B9A\u3057\u3066\u304F\u3060\u3055\u3044");
   await definition.run(repo);
 }
 try {
-  assert8(versionAtLeast(process.versions.bun, "1.4.5"), `Bun ${"1.4.5"}\u4EE5\u4E0A\u3067\u8D77\u52D5\u3057\u3066\u304F\u3060\u3055\u3044\uFF08\u73FE\u5728: ${process.versions.bun ? `Bun ${process.versions.bun}` : `Node.js ${process.version}`}\uFF09`);
+  assert11(versionAtLeast(process.versions.bun, "1.4.5"), `Bun ${"1.4.5"}\u4EE5\u4E0A\u3067\u8D77\u52D5\u3057\u3066\u304F\u3060\u3055\u3044\uFF08\u73FE\u5728: ${process.versions.bun ? `Bun ${process.versions.bun}` : `Node.js ${process.version}`}\uFF09`);
   await setup(process.argv.slice(2));
 } catch (error) {
   if (!(error instanceof FailureAlreadyReported))

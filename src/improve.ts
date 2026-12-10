@@ -1,0 +1,610 @@
+import assert from 'node:assert/strict';
+import { execFile, spawn, spawnSync } from 'node:child_process';
+import { once } from 'node:events';
+import { existsSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
+import { join, posix, relative, resolve } from 'node:path';
+import { createInterface } from 'node:readline';
+import { isDeepStrictEqual, parseArgs, promisify } from 'node:util';
+import { readConfig } from './config.ts';
+import { changesWithStatus, gitText } from './git.ts';
+import { packageScripts } from './inspect.ts';
+import type { PackageManager } from './installed.ts';
+import { lockfileNames } from './lockfiles.ts';
+import { assertNoChangesOutsideImprovement } from './mutation.ts';
+import { assertObject, isRecord, readObject } from './values.ts';
+
+const usage =
+  'improveは「improve start <tests|lint>」か「improve findings」か「improve ast-grep-init」か「improve body <tests|lint|review>」か「improve pr <tests|lint> --title <題> --body-file <本文のファイル> [--path <変えたパス>]...」か「improve run <tests|lint> [--module <モジュールのpathspec>]... -- <エージェントのコマンド>」の形で呼びます';
+
+const branchPrefixes = { tests: 'rein/improve-tests-', lint: 'rein/improve-lint-' } as const;
+
+type Kind = keyof typeof branchPrefixes;
+
+const requiredScripts = { tests: 'mutation', lint: 'check:feedback' } as const;
+
+const astGrepPackage = '@ast-grep/cli';
+
+const astGrepConfig = 'sgconfig.yml';
+
+const astGrepDirectories = {
+  ruleDirectory: 'ast-grep/rules',
+  testDirectory: 'ast-grep/rule-tests',
+};
+
+const astGrepScanBeforeFeedback = 'ast-grep scan && ';
+
+const lintCommands = {
+  npm: {
+    checkFeedback: 'npm run check:feedback',
+    astGrep: 'npx ast-grep',
+    install: ['install', '--save-dev', '--save-exact', astGrepPackage],
+  },
+  pnpm: {
+    checkFeedback: 'pnpm check:feedback',
+    astGrep: 'pnpm exec ast-grep',
+    install: [
+      'add',
+      '--save-dev',
+      '--save-exact',
+      `--allow-build=${astGrepPackage}`,
+      astGrepPackage,
+    ],
+  },
+  bun: {
+    checkFeedback: 'bun run check:feedback',
+    astGrep: 'bun x ast-grep',
+    install: ['add', '--dev', '--exact', '--trust', astGrepPackage],
+  },
+} satisfies Record<PackageManager, unknown>;
+
+const bodySections = {
+  tests: [
+    ['埋めた壊し方', '鍵、パスと行、規則、置き換えの前後、足したテスト、--keyで確かめたverdict'],
+    ['記録へ足した壊し方', '鍵、パスと行、置き換えの前後、動作が変わらない理由'],
+    ['埋めていない壊し方', '鍵、パスと行、置き換えの前後、埋めなかった理由'],
+    [
+      '飛ばしたモジュール',
+      '未完了に数えたモジュールのパスと、mutationが非ゼロで終わった理由か、時間の上限で止めたこと。一覧のJSONのerrorsがあれば、各壊し方の鍵、パスと行、reason',
+    ],
+  ],
+  lint: [
+    [
+      '足した規則',
+      '規則の名前、表した道具（既存のlinterかast-grep）、強さ、既存のコードで当たった件数',
+    ],
+    ['元になった指摘', '規則ごとに、指摘が出たPRの番号と、コメントのURLか、revertのcommit'],
+    [
+      '規則を確かめた結果',
+      '規則ごとに、違反の例と許容の例、実行したコマンド、違反の例だけを報告した結果',
+    ],
+    ['閾値に届かない候補', '指摘の中身と、指摘が出たPRの番号'],
+    ['表せなかった指摘', '指摘の中身、指摘が出たPRの番号、規則にしなかった理由'],
+  ],
+  review: [
+    ['見直した規則', '規則の名前と、規則を足したPRの番号'],
+    [
+      '判断と理由',
+      '規則ごとの判断（維持、対象の限定、書き方の修正、撤回、保留）と理由。読んだPRの番号、同じ指摘、抑える指示とその理由',
+    ],
+    [
+      '変える前と後の診断の件数',
+      '限定、書き方の修正、撤回を提案する規則ごとに、違反の例、許容の例、既存のコードの診断の件数を、変える前と後で並べる',
+    ],
+    ['利用者に尋ねたいこと', '保留にした規則で、確かめたい点'],
+  ],
+} as const;
+
+type BodyKind = keyof typeof bodySections;
+
+const unfilledSection = (guide: string) => `<${guide}。該当がなければ「なし」>`;
+
+function bodyTemplate(kind: BodyKind) {
+  return bodySections[kind]
+    .map(([heading, guide]) => `## ${heading}\n\n${unfilledSection(guide)}`)
+    .join('\n\n');
+}
+
+function bodyProblems(body: string, kind: BodyKind) {
+  const lines = new Set(body.split(/\r?\n/).map((line) => line.trim()));
+  return bodySections[kind].flatMap(([heading, guide]) => {
+    if (!lines.has(`## ${heading}`)) {
+      return [`「## ${heading}」の節がありません`];
+    }
+    return lines.has(unfilledSection(guide)) ? [`「## ${heading}」の節を埋めていません`] : [];
+  });
+}
+
+function assertBodyFilled(body: string, kind: Kind) {
+  const candidates: BodyKind[] = kind === 'tests' ? ['tests'] : ['lint', 'review'];
+  const problems = candidates.map((candidate) => ({
+    candidate,
+    found: bodyProblems(body, candidate),
+  }));
+  assert(
+    problems.some(({ found }) => found.length === 0),
+    `PRの本文が「improve body」の雛形の節を持っていません\n${problems
+      .map(({ candidate, found }) => `improve body ${candidate}: ${found.join('、')}`)
+      .join('\n')}`,
+  );
+}
+
+const outputLimit = 64 * 1024 * 1024;
+
+const readPullRequestsAtOnce = 10;
+
+const pullRequestsReadForFindings = 100;
+
+const execute = promisify(execFile);
+
+async function gh(root: string, args: string[]) {
+  const { stdout } = await execute('gh', args, {
+    cwd: root,
+    encoding: 'utf8',
+    maxBuffer: outputLimit,
+  });
+  return stdout;
+}
+
+async function ghJson(root: string, args: string[]): Promise<unknown> {
+  return JSON.parse(await gh(root, args));
+}
+
+function records(value: unknown) {
+  assert(Array.isArray(value), 'ghの出力が配列ではありません');
+  return value.map((entry: unknown) => {
+    assertObject(entry);
+    return entry;
+  });
+}
+
+const text = (value: unknown) => (typeof value === 'string' ? value : '');
+
+const login = (value: unknown) => (isRecord(value) ? text(value.login) : '');
+
+async function defaultBranch(root: string) {
+  const name = await gh(root, [
+    'repo',
+    'view',
+    '--json',
+    'defaultBranchRef',
+    '--jq',
+    '.defaultBranchRef.name',
+  ]);
+  return name.trim();
+}
+
+async function start(root: string, kind: Kind, manager: PackageManager) {
+  const script = requiredScripts[kind];
+  assert(
+    typeof packageScripts(root)[script] === 'string',
+    `package.jsonのscriptsに${script}がありません`,
+  );
+  const changed = gitText(root, ['status', '--porcelain']);
+  assert(changed === '', `作業ツリーに変更があります\n${changed}`);
+  await gh(root, ['auth', 'status']);
+  const open = await ghJson(root, [
+    'pr',
+    'list',
+    '--state',
+    'open',
+    '--limit',
+    '1000',
+    '--json',
+    'headRefName',
+  ]);
+  const openPullRequests = records(open)
+    .map((pullRequest) => text(pullRequest.headRefName))
+    .filter((branch) => Object.values(branchPrefixes).some((prefix) => branch.startsWith(prefix)));
+  if (openPullRequests.length > 0) {
+    return { proceed: false, openPullRequests };
+  }
+  const { checkFeedback, astGrep } = lintCommands[manager];
+  return kind === 'lint'
+    ? { proceed: true, commands: { checkFeedback, astGrep } }
+    : { proceed: true };
+}
+
+function feedbackScript(root: string) {
+  const feedback = packageScripts(root)['check:feedback'];
+  assert(typeof feedback === 'string', 'package.jsonのscriptsにcheck:feedbackがありません');
+  return feedback;
+}
+
+function initAstGrep(root: string, manager: PackageManager) {
+  if (existsSync(join(root, astGrepConfig))) {
+    return { created: false };
+  }
+  const feedback = feedbackScript(root);
+  const installed = spawnSync(manager, lintCommands[manager].install, {
+    cwd: root,
+    stdio: ['ignore', 2, 2],
+  });
+  assert(installed.status === 0, `${astGrepPackage}を入れられません。何も足していません`);
+  const packagePath = join(root, 'package.json');
+  const pkg = readObject(packagePath);
+  const scripts = {
+    ...packageScripts(root),
+    'check:feedback': astGrepScanBeforeFeedback + feedback,
+  };
+  writeFileSync(packagePath, `${JSON.stringify({ ...pkg, scripts }, null, 2)}\n`);
+  const { ruleDirectory, testDirectory } = astGrepDirectories;
+  mkdirSync(join(root, ruleDirectory), { recursive: true });
+  mkdirSync(join(root, testDirectory), { recursive: true });
+  writeFileSync(
+    join(root, astGrepConfig),
+    `ruleDirs:\n  - ${ruleDirectory}\ntestConfigs:\n  - testDir: ${testDirectory}\n`,
+  );
+  return { created: true, ...astGrepDirectories };
+}
+
+function withoutAstGrepSetup(pkg: Record<string, unknown>, feedbackAtHead: string) {
+  const { [astGrepPackage]: _cli, ...devDependencies } = isRecord(pkg.devDependencies)
+    ? pkg.devDependencies
+    : {};
+  const scripts = isRecord(pkg.scripts) ? pkg.scripts : {};
+  const trusted: unknown[] = Array.isArray(pkg.trustedDependencies) ? pkg.trustedDependencies : [];
+  return {
+    ...pkg,
+    devDependencies,
+    scripts: {
+      ...scripts,
+      'check:feedback':
+        scripts['check:feedback'] === astGrepScanBeforeFeedback + feedbackAtHead
+          ? feedbackAtHead
+          : scripts['check:feedback'],
+    },
+    trustedDependencies: trusted
+      .filter((name) => name !== astGrepPackage)
+      .map(String)
+      .sort(),
+  };
+}
+
+function lintChangesOutsideDeclared(root: string, changed: string[], paths: string[]) {
+  let installedAstGrep = false;
+  if (changed.includes('package.json')) {
+    const atHead: unknown = JSON.parse(gitText(root, ['show', 'HEAD:./package.json']));
+    assertObject(atHead);
+    const now = readObject(join(root, 'package.json'));
+    const feedbackAtHead = isRecord(atHead.scripts) ? atHead.scripts['check:feedback'] : undefined;
+    assert(
+      typeof feedbackAtHead === 'string',
+      'HEADのpackage.jsonのscriptsにcheck:feedbackがありません',
+    );
+    assert(
+      isDeepStrictEqual(
+        withoutAstGrepSetup(atHead, feedbackAtHead),
+        withoutAstGrepSetup(now, feedbackAtHead),
+      ),
+      `package.jsonに、${astGrepPackage}の追加とcheck:feedbackの先頭の「${astGrepScanBeforeFeedback.trim()}」のほかの変更があります`,
+    );
+    const has = (pkg: Record<string, unknown>) =>
+      isRecord(pkg.devDependencies) && astGrepPackage in pkg.devDependencies;
+    installedAstGrep = has(now) && !has(atHead);
+  }
+  const installFiles = new Set([...lockfileNames, 'pnpm-workspace.yaml']);
+  const declared = new Set(paths.map((path) => posix.normalize(path)));
+  return changed.filter(
+    (path) =>
+      !declared.has(path) &&
+      path !== 'package.json' &&
+      path !== astGrepConfig &&
+      !path.startsWith('ast-grep/') &&
+      !(installedAstGrep && installFiles.has(posix.basename(path))),
+  );
+}
+
+async function pullRequestDetails(root: string, number: number) {
+  const [viewed, reviewComments] = await Promise.all([
+    ghJson(root, ['pr', 'view', String(number), '--json', 'body,reviews,comments,files']),
+    gh(root, [
+      'api',
+      '--paginate',
+      `repos/{owner}/{repo}/pulls/${number}/comments`,
+      '--jq',
+      '.[] | {author: .user.login, body, path, line, url: .html_url}',
+    ]),
+  ]);
+  assertObject(viewed);
+  return {
+    body: text(viewed.body),
+    reviews: records(viewed.reviews).map((review) => ({
+      author: login(review.author),
+      state: text(review.state),
+      body: text(review.body),
+    })),
+    comments: records(viewed.comments).map((comment) => ({
+      author: login(comment.author),
+      body: text(comment.body),
+      url: text(comment.url),
+    })),
+    reviewComments: reviewComments
+      .split('\n')
+      .filter(Boolean)
+      .map((line): unknown => JSON.parse(line)),
+    files: records(viewed.files).map((file) => text(file.path)),
+  };
+}
+
+async function inBatches<Item, Result>(
+  items: Item[],
+  read: (item: Item) => Promise<Result>,
+): Promise<Result[]> {
+  const results: Result[] = [];
+  for (let index = 0; index < items.length; index += readPullRequestsAtOnce) {
+    const batch = items.slice(index, index + readPullRequestsAtOnce);
+    // oxlint-disable-next-line no-await-in-loop
+    results.push(...(await Promise.all(batch.map(read))));
+  }
+  return results;
+}
+
+function revertsSince(root: string, since: string) {
+  return gitText(root, [
+    'log',
+    `--since=${since}`,
+    '--format=%H%x00%s%x00%b%x01',
+    '--grep=^Revert "',
+    'HEAD',
+  ])
+    .split('\u0001')
+    .map((entry) => entry.trim())
+    .filter(Boolean)
+    .map((entry) => {
+      const [commit = '', subject = '', body = ''] = entry.split('\0');
+      return {
+        commit,
+        subject,
+        reverted: /This reverts commit ([0-9a-f]{7,64})/.exec(body)?.[1],
+        body: body.trim(),
+      };
+    });
+}
+
+async function findings(root: string) {
+  const base = await defaultBranch(root);
+  const listed = await ghJson(root, [
+    'pr',
+    'list',
+    '--state',
+    'merged',
+    '--base',
+    base,
+    '--limit',
+    '1000',
+    '--json',
+    'number,mergedAt,headRefName',
+  ]);
+  const merged = records(listed)
+    .map((pullRequest) => ({
+      number: Number(pullRequest.number),
+      mergedAt: text(pullRequest.mergedAt),
+      headRefName: text(pullRequest.headRefName),
+    }))
+    .sort((a, b) => b.mergedAt.localeCompare(a.mergedAt));
+  const read = merged.slice(0, pullRequestsReadForFindings);
+  const pullRequests = await inBatches(read, async (pullRequest) => ({
+    ...pullRequest,
+    ...(await pullRequestDetails(root, pullRequest.number)),
+  }));
+  const oldest = read.at(-1);
+  const reverts = await inBatches(
+    oldest ? revertsSince(root, oldest.mergedAt) : [],
+    async (revert) => {
+      const found =
+        revert.reverted === undefined
+          ? []
+          : await ghJson(root, [
+              'pr',
+              'list',
+              '--state',
+              'merged',
+              '--search',
+              revert.reverted,
+              '--json',
+              'number',
+            ]);
+      return {
+        ...revert,
+        pullRequests: records(found).map((pullRequest) => Number(pullRequest.number)),
+      };
+    },
+  );
+  return { merged, pullRequests, reverts };
+}
+
+type PullRequest = { title: string; bodyFile: string; paths: string[] };
+
+const codeFile = /\.(?:[cm]?[jt]s|[jt]sx)$/;
+const configFile = /(?:^|\/)(?:\.[^/]+|[^/]+\.config\.[^/]+)$/;
+
+async function openPullRequest(
+  root: string,
+  kind: Kind,
+  manager: PackageManager,
+  { title, bodyFile, paths }: PullRequest,
+) {
+  const top = realpathSync(gitText(root, ['rev-parse', '--show-toplevel']).trim());
+  const body = realpathSync(resolve(root, bodyFile));
+  assert(
+    relative(top, body).startsWith('..'),
+    `--body-fileはcheckoutの外に置いてください: ${bodyFile}`,
+  );
+  assertBodyFilled(readFileSync(body, 'utf8'), kind);
+  const feedback = spawnSync(manager, ['run', 'check:feedback'], {
+    cwd: root,
+    stdio: ['ignore', 2, 2],
+  });
+  assert(feedback.status === 0, 'check:feedbackが通りません。PRを作りません');
+  if (kind === 'tests') {
+    await assertNoChangesOutsideImprovement(root, readConfig(root));
+  }
+  const changed = (await changesWithStatus(root, 'HEAD')).map(({ path }) => path);
+  assert(changed.length > 0, '作業ツリーに変更がありません。PRを作りません');
+  if (kind === 'lint') {
+    const code = paths
+      .map((path) => posix.normalize(path))
+      .filter((path) => codeFile.test(path) && !configFile.test(path));
+    assert(
+      code.length === 0,
+      `--pathに、linterの設定でないコードのファイルがあります: ${code.join(', ')}`,
+    );
+    const undeclared = lintChangesOutsideDeclared(root, changed, paths);
+    assert(undeclared.length === 0, `--pathに無い変更があります: ${undeclared.join(', ')}`);
+  }
+  const base = await defaultBranch(root);
+  const branch = branchPrefixes[kind] + new Date().toISOString().replaceAll(/\D/g, '').slice(0, 14);
+  gitText(root, ['switch', '--create', branch]);
+  gitText(root, ['add', '--all', '--', ':/']);
+  gitText(root, ['commit', '--message', title]);
+  gitText(root, ['push', '--set-upstream', 'origin', branch]);
+  const url = await gh(root, [
+    'pr',
+    'create',
+    '--draft',
+    '--base',
+    base,
+    '--head',
+    branch,
+    '--title',
+    title,
+    '--body-file',
+    body,
+  ]);
+  return { branch, url: url.trim() };
+}
+
+const procedures = {
+  tests: 'scripts/rein/improve-tests.md',
+  lint: 'scripts/rein/improve-lint.md',
+} as const;
+
+async function runAgent(root: string, kind: Kind, modulePathspecs: string[], command: string[]) {
+  gitText(root, ['fetch', 'origin']);
+  gitText(root, ['checkout', '--detach', `origin/${await defaultBranch(root)}`]);
+  const prompt = [`${procedures[kind]}の手順に従ってください。`];
+  if (kind === 'tests') {
+    const since = gitText(root, ['rev-list', '-1', '--before=7 days ago', 'HEAD']).trim();
+    const modules = gitText(
+      root,
+      since === ''
+        ? ['ls-files', '-z', '--', ...modulePathspecs]
+        : [
+            'diff',
+            '--name-only',
+            '--relative',
+            '--diff-filter=AM',
+            '-z',
+            since,
+            'HEAD',
+            '--',
+            ...modulePathspecs,
+          ],
+    )
+      .split('\0')
+      .filter(Boolean);
+    if (modules.length === 0) {
+      console.error('直近7日に追加・変更したモジュールがありません。エージェントを起動しません');
+      return;
+    }
+    prompt.push(`モジュール: ${modules.join(' ')}`);
+  }
+  const [file = '', ...leading] = command;
+  const agent = spawn(file, [...leading, prompt.join('')], {
+    cwd: root,
+    stdio: ['inherit', 'pipe', 'inherit'],
+  });
+  agent.stdout.pipe(process.stdout, { end: false });
+  const reported = new RegExp(`^improve-${kind}: exit ([01])$`);
+  const lastReported = async () => {
+    let code = 1;
+    for await (const line of createInterface({ input: agent.stdout })) {
+      code = Number(reported.exec(line)?.[1] ?? code);
+    }
+    return code;
+  };
+  const [code] = await Promise.all([lastReported(), once(agent, 'close')]);
+  process.exitCode = code;
+}
+
+type Call = {
+  root: string;
+  manager: PackageManager;
+  kind: string | undefined;
+  options: { title?: string; 'body-file'?: string; path?: string[]; module?: string[] };
+  command: string[] | undefined;
+};
+
+const isKind = (kind: string | undefined): kind is Kind => kind === 'tests' || kind === 'lint';
+
+const optionsWithin = ({ options }: Call, allowed: string[]) =>
+  Object.keys(options).every((option) => allowed.includes(option));
+
+const actions: Record<string, (call: Call) => unknown> = {
+  findings(call) {
+    assert(call.kind === undefined && optionsWithin(call, []), usage);
+    return findings(call.root);
+  },
+  'ast-grep-init'(call) {
+    assert(call.kind === undefined && optionsWithin(call, []), usage);
+    return initAstGrep(call.root, call.manager);
+  },
+  body(call) {
+    const { kind } = call;
+    assert((kind === 'review' || isKind(kind)) && optionsWithin(call, []), usage);
+    return bodyTemplate(kind);
+  },
+  start(call) {
+    const { kind } = call;
+    assert(isKind(kind) && optionsWithin(call, []), usage);
+    return start(call.root, kind, call.manager);
+  },
+  pr(call) {
+    const { kind } = call;
+    const { title, 'body-file': bodyFile, path: paths = [] } = call.options;
+    assert(
+      isKind(kind) &&
+        title !== undefined &&
+        title !== '' &&
+        bodyFile !== undefined &&
+        bodyFile !== '' &&
+        optionsWithin(call, ['title', 'body-file', ...(kind === 'lint' ? ['path'] : [])]),
+      usage,
+    );
+    return openPullRequest(call.root, kind, call.manager, { title, bodyFile, paths });
+  },
+  run(call) {
+    const { kind, command = [] } = call;
+    const { module: modules = [] } = call.options;
+    assert(
+      isKind(kind) &&
+        command.length > 0 &&
+        optionsWithin(call, ['module']) &&
+        (kind === 'tests') === modules.length > 0,
+      usage,
+    );
+    return runAgent(call.root, kind, modules, command);
+  },
+};
+
+export function improve(root: string, args: string[], manager: PackageManager) {
+  const separator = args.indexOf('--');
+  const command = separator === -1 ? undefined : args.slice(separator + 1);
+  const { values: options, positionals } = parseArgs({
+    args: separator === -1 ? args : args.slice(0, separator),
+    allowPositionals: true,
+    options: {
+      title: { type: 'string' },
+      'body-file': { type: 'string' },
+      path: { type: 'string', multiple: true },
+      module: { type: 'string', multiple: true },
+    },
+  });
+  const [action = '', kind, ...rest] = positionals;
+  const handler = Object.hasOwn(actions, action) ? actions[action] : undefined;
+  assert(
+    handler !== undefined && rest.length === 0 && (command === undefined || action === 'run'),
+    usage,
+  );
+  return handler({ root, manager, kind, options, command });
+}
