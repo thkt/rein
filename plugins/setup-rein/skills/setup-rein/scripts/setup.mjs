@@ -922,7 +922,6 @@ import { tmpdir as tmpdir2 } from "os";
 import { join as join12 } from "path";
 import assert9 from "assert/strict";
 import {
-  constants as constants2,
   readdirSync as readdirSync3,
   readFileSync as readFileSync2,
   realpathSync as realpathSync4,
@@ -949,8 +948,6 @@ function readDependencyRecords(root, relocate) {
   try {
     const parsed = JSON.parse(text);
     assertObject(parsed);
-    if (parsed.version === 2 || parsed.version === 3)
-      return { kind: "rejected", reason: "\u4F9D\u5B58\u8A18\u9332\u306E\u5F62\u304C\u53E4\u3044\u305F\u3081\u63A1\u7528\u3057\u307E\u305B\u3093" };
     assert9(parsed.version === recordsVersion);
     assertObject(parsed.tests);
     const entries = new Map;
@@ -972,13 +969,7 @@ function recordedInputs(root) {
   const loaded = readDependencyRecords(root);
   return loaded.kind === "valid" ? new Set([...loaded.entries.values()].flatMap(({ inputs }) => Object.keys(inputs))) : void 0;
 }
-var specialTypes = new Map([
-  [constants2.S_IFDIR, "type:directory"],
-  [constants2.S_IFIFO, "type:fifo"],
-  [constants2.S_IFSOCK, "type:socket"],
-  [constants2.S_IFCHR, "type:device"],
-  [constants2.S_IFBLK, "type:device"]
-]), outputLimit2 = 67108864, testNameNoTestHas = "^rein-never-matches$";
+var outputLimit2 = 67108864, testNameNoTestHas = "^rein-never-matches$";
 async function unreadInputs(root, run) {
   const config = readConfig(root), { all } = await classification(root, config, run), settled = new Set([
     ...all,

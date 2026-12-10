@@ -944,7 +944,6 @@ async function classification(root, config, run) {
 }
 import assert7 from "node:assert/strict";
 import {
-  constants,
   readdirSync as readdirSync2,
   readFileSync as readFileSync2,
   realpathSync as realpathSync2,
@@ -995,9 +994,6 @@ function readDependencyRecords(root, relocate) {
   try {
     const parsed = JSON.parse(text);
     assertObject(parsed);
-    if (parsed.version === 2 || parsed.version === 3) {
-      return { kind: "rejected", reason: "依存記録の形が古いため採用しません" };
-    }
     assert7(parsed.version === recordsVersion);
     assertObject(parsed.tests);
     const entries = new Map;
@@ -1034,13 +1030,6 @@ function listedPaths(workspace, absolute, kind) {
     return !unlistedNames.has(entry.name) && (local === undefined || !workspace.ignored(local));
   }, kind);
 }
-var specialTypes = new Map([
-  [constants.S_IFDIR, "type:directory"],
-  [constants.S_IFIFO, "type:fifo"],
-  [constants.S_IFSOCK, "type:socket"],
-  [constants.S_IFCHR, "type:device"],
-  [constants.S_IFBLK, "type:device"]
-]);
 function inputHash(workspace, key) {
   const { path, kind } = parsedKey(key);
   const absolute = resolve3(workspace.root, path);
@@ -1052,7 +1041,7 @@ function inputHash(workspace, key) {
     const listed = listedPaths(workspace, absolute, kind);
     return `${kind}:${sha256(JSON.stringify(listed.sort()))}`;
   }
-  return stats.isFile() ? sha256(readFileSync2(absolute)) : specialTypes.get(stats.mode & constants.S_IFMT) ?? "type:other";
+  return stats.isFile() ? sha256(readFileSync2(absolute)) : "type:other";
 }
 function worktreeEntries(root, top) {
   const prefix = gitOutput(root, ["rev-parse", "--show-prefix"]) ?? "";
@@ -1504,9 +1493,9 @@ async function runBunTests(ctx, retry) {
 }
 import assert10 from "node:assert/strict";
 import { spawn, spawnSync as spawnSync2 } from "node:child_process";
-import { constants as constants2 } from "node:os";
+import { constants } from "node:os";
 function isSignal(value) {
-  return typeof value === "string" && Object.hasOwn(constants2.signals, value);
+  return typeof value === "string" && Object.hasOwn(constants.signals, value);
 }
 function exitStatus(value) {
   assertObject(value);
@@ -2373,7 +2362,7 @@ function bunfigHasSettingsOutsideInstall(root) {
 }
 import { spawnSync as spawnSync4 } from "node:child_process";
 import {
-  constants as constants3,
+  constants as constants2,
   cpSync,
   lstatSync as lstatSync2,
   mkdirSync as mkdirSync3,
@@ -2455,7 +2444,7 @@ function copyEntry(from, to) {
     recursive: true,
     verbatimSymlinks: true,
     force: true,
-    mode: constants3.COPYFILE_FICLONE
+    mode: constants2.COPYFILE_FICLONE
   });
 }
 function readHead(root, env) {
