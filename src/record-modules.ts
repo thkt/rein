@@ -148,7 +148,8 @@ function wrappedReaders(target: unknown, names: string[], onRead: ReadListener) 
       onRead(name, args);
       return original.apply(this, args);
     };
-    const { prototype: _prototype, ...descriptors } = Object.getOwnPropertyDescriptors(original);
+    const descriptors: PropertyDescriptorMap = Object.getOwnPropertyDescriptors(original);
+    delete descriptors.prototype;
     Object.defineProperties(wrapper, descriptors);
     wrapped[name] = Object.defineProperty(wrapper, originalKey, { value: original });
   }

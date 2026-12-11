@@ -251,7 +251,7 @@ async function changesWithStatus(root, base) {
     ...untracked.map((path) => ({ status: "A", path: fromRoot(path) }))
   ];
 }
-import { join as join5, relative as relative3, sep as sep3 } from "node:path";
+import { join as join5 } from "node:path";
 import assert3 from "node:assert/strict";
 import { existsSync as existsSync2, realpathSync, statSync } from "node:fs";
 import { isAbsolute as isAbsolute2, join as join2, relative, resolve as resolve2, sep } from "node:path";
@@ -388,13 +388,11 @@ function repoPath(root, path) {
   return relativeInside(root, canonical) ?? absolute;
 }
 import { mkdirSync, writeFileSync } from "node:fs";
-import { dirname as dirname2, join as join3 } from "node:path";
+import { dirname as dirname2 } from "node:path";
 var packageManagers = ["bun", "npm", "pnpm"];
 var installedDirectory = "scripts/rein";
 var runtimePath = `${installedDirectory}/runtime.mjs`;
 var recorderPath = `${installedDirectory}/record-modules.ts`;
-var improveTestsPath = `${installedDirectory}/improve-tests.md`;
-var improveLintPath = `${installedDirectory}/improve-lint.md`;
 var mutationPreloadPath = `${installedDirectory}/mutation-preload.ts`;
 function writePlaced(target, body) {
   mkdirSync(dirname2(target), { recursive: true });
@@ -716,11 +714,8 @@ async function selectVitest(ctx, apiPath) {
       const api = await import(pathToFileURL(apiPath).href);
       vitestAPI(api);
       const parsed = api.parseCLI(["vitest", "related", ...pending, ...config.testArgs, "--run"]);
-      const {
-        exclude: excludeThatWouldReplaceConfigExclude,
-        related: _relatedSetPerQuery,
-        ...options
-      } = parsed.options;
+      const { exclude: excludeThatWouldReplaceConfigExclude, ...parsedOptions } = parsed.options;
+      const options = Object.fromEntries(Object.entries(parsedOptions).filter(([key]) => key !== "related"));
       const context = await api.createVitest("test", {
         ...options,
         ...excludeThatWouldReplaceConfigExclude === undefined ? {} : { cliExclude: [excludeThatWouldReplaceConfigExclude].flat() },
@@ -1260,7 +1255,7 @@ function hasReportedFailure(node) {
   return junitCount(node, "failures") > 0 || junitCount(node, "errors", "0") > 0;
 }
 function readBunSuites(text, root) {
-  const report = Bun.XML.parse(text, { compact: false });
+  const report = globalThis.Bun.XML.parse(text, { compact: false });
   assert8(report.name === "testsuites", "Bun JUnitのrootがありません");
   const suites = new Map;
   for (const suite of elements(report, "testsuite")) {
@@ -2054,7 +2049,7 @@ testConfigs:
   return { created: true, ...astGrepDirectories };
 }
 function withoutAstGrepSetup(pkg, feedbackAtHead) {
-  const { [astGrepPackage]: _cli, ...devDependencies } = isRecord(pkg.devDependencies) ? pkg.devDependencies : {};
+  const devDependencies = Object.fromEntries(Object.entries(isRecord(pkg.devDependencies) ? pkg.devDependencies : {}).filter(([name]) => name !== astGrepPackage));
   const scripts = isRecord(pkg.scripts) ? pkg.scripts : {};
   const trusted = Array.isArray(pkg.trustedDependencies) ? pkg.trustedDependencies : [];
   return {
@@ -2329,7 +2324,7 @@ var actions = {
   run(call) {
     const { kind, command = [] } = call;
     const { module: modules = [] } = call.options;
-    assert12(isKind(kind) && command.length > 0 && optionsWithin(call, ["module"]) && kind === "tests" === modules.length > 0, usage);
+    assert12(isKind(kind) && command.length > 0 && optionsWithin(call, ["module"]) && (kind === "tests" ? modules.length > 0 : modules.length === 0), usage);
     return runAgent(call.root, kind, modules, command);
   },
   finish(call) {

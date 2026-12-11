@@ -113,11 +113,10 @@ async function selectVitest(ctx: QualityRunInput, apiPath: string) {
       const api: unknown = await import(pathToFileURL(apiPath).href);
       vitestAPI(api);
       const parsed = api.parseCLI(['vitest', 'related', ...pending, ...config.testArgs, '--run']);
-      const {
-        exclude: excludeThatWouldReplaceConfigExclude,
-        related: _relatedSetPerQuery,
-        ...options
-      } = parsed.options;
+      const { exclude: excludeThatWouldReplaceConfigExclude, ...parsedOptions } = parsed.options;
+      const options = Object.fromEntries(
+        Object.entries(parsedOptions).filter(([key]) => key !== 'related'),
+      );
       const context = await api.createVitest('test', {
         ...options,
         ...(excludeThatWouldReplaceConfigExclude === undefined

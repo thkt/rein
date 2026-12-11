@@ -28,7 +28,7 @@ function hasReportedFailure(node: Bun.XML.Node) {
 }
 
 export function readBunSuites(text: string, root: string) {
-  const report = Bun.XML.parse(text, { compact: false });
+  const report = globalThis.Bun.XML.parse(text, { compact: false });
   assert(report.name === 'testsuites', 'Bun JUnitのrootがありません');
   const suites = new Map<string, Bun.XML.Node>();
   for (const suite of elements(report, 'testsuite')) {

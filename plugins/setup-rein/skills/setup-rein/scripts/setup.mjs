@@ -104,7 +104,7 @@ import assert4 from "assert/strict";
 import { lstatSync, readdirSync, statSync as statSync2 } from "fs";
 import { join as join7 } from "path";
 import assert2 from "assert/strict";
-import { existsSync as existsSync2, realpathSync, statSync } from "fs";
+import { existsSync as existsSync2, realpathSync } from "fs";
 import { isAbsolute as isAbsolute2, join as join3, relative, resolve, sep } from "path";
 function legacyConfigDiagnostic(root) {
   if (existsSync2(join3(root, ".rein.json")) || !existsSync2(join3(root, ".feedback-loop.json")))
@@ -219,7 +219,7 @@ import { tmpdir } from "os";
 import { createRequire } from "module";
 import { mkdirSync, writeFileSync } from "fs";
 import { dirname as dirname2, join as join4 } from "path";
-var packageManagers = ["bun", "npm", "pnpm"], installedDirectory = "scripts/rein", runtimePath = `${installedDirectory}/runtime.mjs`, recorderPath = `${installedDirectory}/record-modules.ts`, improveTestsPath = `${installedDirectory}/improve-tests.md`, improveLintPath = `${installedDirectory}/improve-lint.md`, mutationPreloadPath = `${installedDirectory}/mutation-preload.ts`, packageManagerToken = "__REIN_TARGET_PACKAGE_MANAGER__";
+var packageManagers = ["bun", "npm", "pnpm"], installedDirectory = "scripts/rein", runtimePath = `${installedDirectory}/runtime.mjs`, recorderPath = `${installedDirectory}/record-modules.ts`, improveTestsPath = "scripts/rein/improve-tests.md", improveLintPath = "scripts/rein/improve-lint.md", mutationPreloadPath = `${installedDirectory}/mutation-preload.ts`, packageManagerToken = "__REIN_TARGET_PACKAGE_MANAGER__";
 function generatedVersion(body) {
   return /^\/\/ \u30D0\u30FC\u30B8\u30E7\u30F3: (\d+\.\d+\.\d+)\s*$/.exec(body.split(`
 `, 2)[1] ?? "")?.[1];
@@ -265,7 +265,7 @@ function nearestLockfiles(root, top, ancestor) {
       return { directory, files };
   }
 }
-import { execFile, spawnSync } from "child_process";
+import { spawnSync } from "child_process";
 var bufferLimit = 67108864, gitError = (args, stderr) => Error(`git ${args.join(" ")} failed: ${stderr}`);
 function gitSync(cwd, args, env) {
   return spawnSync("git", args, { cwd, encoding: "utf8", env, maxBuffer: bufferLimit });
@@ -533,7 +533,7 @@ function elements(node, name) {
   return node.children.filter((child) => typeof child !== "string" && ("name" in child) && child.name === name);
 }
 function readBunSuites(text, root) {
-  const report = Bun.XML.parse(text, { compact: !1 });
+  const report = globalThis.Bun.XML.parse(text, { compact: !1 });
   assert6(report.name === "testsuites", "Bun JUnit\u306Eroot\u304C\u3042\u308A\u307E\u305B\u3093");
   const suites = new Map;
   for (const suite of elements(report, "testsuite")) {
@@ -922,14 +922,9 @@ import { tmpdir as tmpdir2 } from "os";
 import { join as join12 } from "path";
 import assert9 from "assert/strict";
 import {
-  readdirSync as readdirSync3,
-  readFileSync as readFileSync2,
-  realpathSync as realpathSync4,
-  renameSync,
-  rmSync,
-  writeFileSync as writeFileSync2
+  readFileSync as readFileSync2
 } from "fs";
-import { dirname as dirname6, isAbsolute as isAbsolute4, join as join11, posix, resolve as resolve3 } from "path";
+import { join as join11 } from "path";
 var recordsDirectoryName = ".rein-records", recordsVersion = 4, unlistedNames = new Set([".git", recordsDirectoryName]), unrecordedSegments = new Set(["node_modules", ...unlistedNames]);
 function readDependencyRecords(root, relocate) {
   const path = join11(root, recordsDirectoryName, "records.json");
