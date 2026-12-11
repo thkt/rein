@@ -388,9 +388,7 @@ try {
     await runMonitor();
   } else {
     for (const output of [process.stdout, process.stderr]) {
-      output.on('error', () => {
-        process.exitCode = 1;
-      });
+      output.on('error', () => {});
     }
     assert(
       isOperation(operation),

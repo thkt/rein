@@ -250,7 +250,10 @@ export function countLiveMembers(processList: string, pgid: number) {
 }
 
 function relay(output: Readable) {
-  process.stdout.on('error', () => output.destroy());
+  process.stdout.on('error', () => {
+    output.unpipe(process.stdout);
+    output.resume();
+  });
   output.pipe(process.stdout, { end: false });
 }
 

@@ -1656,7 +1656,10 @@ function countLiveMembers(processList, pgid) {
   }).length;
 }
 function relay(output) {
-  process.stdout.on("error", () => output.destroy());
+  process.stdout.on("error", () => {
+    output.unpipe(process.stdout);
+    output.resume();
+  });
   output.pipe(process.stdout, { end: false });
 }
 var relayDrainLimitBytes = 1024 * 1024;
@@ -3345,9 +3348,7 @@ try {
     await runMonitor();
   } else {
     for (const output of [process.stdout, process.stderr]) {
-      output.on("error", () => {
-        process.exitCode = 1;
-      });
+      output.on("error", () => {});
     }
     assert16(isOperation(operation), "操作はclassification・affected・changed・mutation・improveのいずれかです");
     await operations[operation](process.cwd(), args);

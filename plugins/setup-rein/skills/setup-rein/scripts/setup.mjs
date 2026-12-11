@@ -663,7 +663,10 @@ function countLiveMembers(processList, pgid) {
   }).length;
 }
 function relay(output) {
-  process.stdout.on("error", () => output.destroy());
+  process.stdout.on("error", () => {
+    output.unpipe(process.stdout);
+    output.resume();
+  });
   output.pipe(process.stdout, { end: !1 });
 }
 var relayDrainLimitBytes = 1048576, keptStderrChars = 4096;
