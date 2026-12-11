@@ -3022,7 +3022,7 @@ async function mutation(root, config, run, request) {
   } finally {
     rmSync4(temporary, { recursive: true, force: true });
   }
-  assert15(!bun || exit.code !== baselineFailureExitCode, "壊す前の実行で、テストが落ちました。落ちたテストは、標準エラーのmutatorの表示（tests fail without mutants）にあります。mutationを使わずに同じテストを実行し、通らなければテストか対象を直してください。通るなら、mutationの計測の下でだけ落ちています。計測は、壊す対象の中の計算を数十倍遅くします。mutationは、テストのファイルに書いたタイムアウトを伸ばしません。時間切れなら、そのテストのタイムアウトを伸ばしてください");
+  assert15(!bun || exit.code !== baselineFailureExitCode, "壊す前の実行で、テストが落ちました。落ちたテストは、標準エラーのmutatorの表示（tests fail without mutants）にあります。mutationを使わずに同じテストを実行すると、通常の実行でも落ちるかを確認できます。通常は通っても、計測で処理が遅くなり、時間切れになることがあります。mutationは、テストのファイルに書いたタイムアウトを伸ばしません。");
   const judged = readJudged(files.report, path);
   const found = judged.find(({ item }) => item.key === request.key);
   assert15(request.key === undefined || found, `鍵に当たる壊し方が今の${path}から作られません: ${request.key}`);
