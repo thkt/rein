@@ -11,9 +11,9 @@ export const runtimePath = `${installedDirectory}/runtime.mjs`;
 
 export const recorderPath = `${installedDirectory}/record-modules.ts`;
 
-export const improveTestsPath = `${installedDirectory}/improve-tests.md`;
+export const improveTestsPath = 'scripts/rein/improve-tests.md';
 
-export const improveLintPath = `${installedDirectory}/improve-lint.md`;
+export const improveLintPath = 'scripts/rein/improve-lint.md';
 
 export const mutationPreloadPath = `${installedDirectory}/mutation-preload.ts`;
 

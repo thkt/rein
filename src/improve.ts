@@ -251,9 +251,11 @@ function initAstGrep(root: string, manager: PackageManager) {
 }
 
 function withoutAstGrepSetup(pkg: Record<string, unknown>, feedbackAtHead: string) {
-  const { [astGrepPackage]: _cli, ...devDependencies } = isRecord(pkg.devDependencies)
-    ? pkg.devDependencies
-    : {};
+  const devDependencies = Object.fromEntries(
+    Object.entries(isRecord(pkg.devDependencies) ? pkg.devDependencies : {}).filter(
+      ([name]) => name !== astGrepPackage,
+    ),
+  );
   const scripts = isRecord(pkg.scripts) ? pkg.scripts : {};
   const trusted: unknown[] = Array.isArray(pkg.trustedDependencies) ? pkg.trustedDependencies : [];
   return {
@@ -655,7 +657,7 @@ const actions: Record<string, (call: Call) => unknown> = {
       isKind(kind) &&
         command.length > 0 &&
         optionsWithin(call, ['module']) &&
-        (kind === 'tests') === modules.length > 0,
+        (kind === 'tests' ? modules.length > 0 : modules.length === 0),
       usage,
     );
     return runAgent(call.root, kind, modules, command);

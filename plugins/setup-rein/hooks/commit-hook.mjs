@@ -15,9 +15,9 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname as dirname2, join as join3 } from "node:path";
-import { execFile, spawnSync } from "node:child_process";
+import { spawnSync } from "node:child_process";
 import assert from "node:assert/strict";
-import { existsSync, readFileSync } from "node:fs";
+import { readFileSync } from "node:fs";
 function isRecord(value) {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
@@ -65,14 +65,12 @@ function gitOutput(root, args, env) {
   return result.status === 0 && result.error === undefined ? result.stdout.trim() : undefined;
 }
 import assert2 from "node:assert/strict";
-import { existsSync as existsSync3, readdirSync, realpathSync } from "node:fs";
+import { existsSync as existsSync3 } from "node:fs";
 import { join as join2, relative as relative2, sep as sep2 } from "node:path";
 var packageManagers = ["bun", "npm", "pnpm"];
 var installedDirectory = "scripts/rein";
 var runtimePath = `${installedDirectory}/runtime.mjs`;
 var recorderPath = `${installedDirectory}/record-modules.ts`;
-var improveTestsPath = `${installedDirectory}/improve-tests.md`;
-var improveLintPath = `${installedDirectory}/improve-lint.md`;
 var mutationPreloadPath = `${installedDirectory}/mutation-preload.ts`;
 import { existsSync as existsSync2 } from "node:fs";
 import { dirname, join, relative, sep } from "node:path";

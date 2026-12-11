@@ -34,6 +34,7 @@ async function bundle(entry: string, target: 'bun' | 'node', define: Record<stri
   const withoutCommentsBunInserted = new Bun.Transpiler({
     loader: 'js',
     target,
+    trimUnusedImports: true,
     tsconfig: { compilerOptions: {} },
   }).transform(await output.text());
   return withoutCommentsBunInserted;
