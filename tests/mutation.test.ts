@@ -20,6 +20,7 @@ import type { Fixture } from './support/rein-batch.ts';
 import { isRecord } from './support/json.ts';
 import { baseEnv, commitFixture, git } from './support/runner-affected.ts';
 import {
+  baselineFailureGuide,
   keyOf,
   leavingTest,
   leftLocations,
@@ -732,7 +733,7 @@ test('mutatorへ、Bunの既定の5000の3倍の時間切れと、bunWorkersの�
   });
 }, 300000);
 
-test('テストのファイルの本体でsetDefaultTimeoutに渡した値は、mutationが渡す時間切れで伸びず、壊す前のテストがその値で落ちると、やり直さずに落ちたテストの名前を標準エラーに出し、標準出力に何も書かずに非ゼロで終わる', async () => {
+test('テストのファイルの本体でsetDefaultTimeoutに渡した値は、mutationが渡す時間切れで伸びず、壊す前のテストがその値で落ちると、やり直さずに落ちたテストの名前と確かめ方と直し方を標準エラーに出し、報告が無いことの文は出さず、標準出力に何も書かずに非ゼロで終わる', async () => {
   await installedFixtureWithModules(
     {
       ...mutationFiles,
@@ -744,6 +745,8 @@ test('slow-baseline', async () => {\n  await Bun.sleep(1000);\n  expect(1).toBe(
       const result = expectFailure(mutation(f, ['src/rules.ts']));
       expect(result.stdout).toBe('');
       expect(result.stderr).toContain('slow-baseline');
+      expect(result.stderr).toContain(baselineFailureGuide);
+      expect(result.stderr).not.toContain('mutatorが報告を書かずに終わりました');
       expect(prepareCount(f)).toBe(1);
     },
   );

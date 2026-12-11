@@ -113,3 +113,6 @@ export function temporaryEntries(f: Fixture, prefixes: string[]) {
     prefixes.some((prefix) => name.startsWith(prefix)),
   );
 }
+
+export const baselineFailureGuide =
+  '壊す前の実行で、テストが落ちました。落ちたテストは、標準エラーのmutatorの表示（tests fail without mutants）にあります。mutationを使わずに同じテストを実行し、通らなければテストか対象を直してください。通るなら、mutationの計測の下でだけ落ちています。計測は、壊す対象の中の計算を数十倍遅くします。mutationは、テストのファイルに書いたタイムアウトを伸ばしません。時間切れなら、そのテストのタイムアウトを伸ばしてください';
