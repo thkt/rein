@@ -1,7 +1,7 @@
 {
   "plugins/setup-rein/hooks/commit-hook.mjs": "6b1e7c72f1705838ae80b7588738eeb972e0fbc76098596ead64162a49800d35",
   "plugins/setup-rein/skills/setup-rein/references/improve-lint.md": "2d1fb550a789d76e4b030971448daa91e31d066fab7d3f3ab81c5f036433fa5c",
-  "plugins/setup-rein/skills/setup-rein/references/improve-tests.md": "1960d8bf4be7aea1a4a545d1f7777dfc4a982c0f3b52dd0d4a309de2fc9646b6",
+  "plugins/setup-rein/skills/setup-rein/references/improve-tests.md": "ff205ab738c3a98dd21600fd5f6dc2318afe0e415fd26f9a10f1e3f19499ee7b",
   "plugins/setup-rein/skills/setup-rein/references/mutation.md": "3b0fccc5ee407a0fd8e419e961670b82732d32dd338cd2d61909da3b86d481ed",
   "plugins/setup-rein/skills/setup-rein/references/runners.md": "b73670d9aefa1726bba20a7ef1f556e1dfb01ec451985d354cba5ff9f381cc5f",
   "plugins/setup-rein/skills/setup-rein/references/tools.md": "c1904b81ca1bcac3f033f1ab1a587ad4017d2b339e3b730e0c71ecb965702b48",
@@ -10,7 +10,7 @@
   "plugins/setup-rein/skills/setup-rein/scripts/runtime.mjs": "19406cdb4b33230067de9b01d7b673c9c5d39dd9c85dcded7980d85e96224ad7",
   "plugins/setup-rein/skills/setup-rein/scripts/setup.mjs": "a66ed874dc5902ad7a228ebb559a4bdfb67c0e3cf273b5f398d28a12ceb74124",
   "scripts/rein/improve-lint.md": "2d1fb550a789d76e4b030971448daa91e31d066fab7d3f3ab81c5f036433fa5c",
-  "scripts/rein/improve-tests.md": "1960d8bf4be7aea1a4a545d1f7777dfc4a982c0f3b52dd0d4a309de2fc9646b6",
+  "scripts/rein/improve-tests.md": "ff205ab738c3a98dd21600fd5f6dc2318afe0e415fd26f9a10f1e3f19499ee7b",
   "scripts/rein/mutation-preload.ts": "1fe97cab9d564f2371d2088209a00acf3f2935fd9de16f48ef296ccb1ecfc22f",
   "scripts/rein/record-modules.ts": "bd84d71e422e5d15c6310e1a311cf47f54fe83d0fbba9d93fa30cc6640062b39",
   "scripts/rein/runtime.mjs": "d6cf3dbaf223c02b6ccaae9953a5d74b32e76a0a1c4a0f11368238e62724bd2f"
