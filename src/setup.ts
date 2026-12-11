@@ -289,7 +289,15 @@ async function apply(root: string, inspected: ManagedInspection, feedback: strin
   writeFiles(root, updates);
   reportLegacyInstructions(root);
   console.log('補助ファイルを配置しました');
-  console.log('静的検査・通常check・CIの接続、動作確認は導入担当が完了してください');
+  console.log(
+    '導入したブランチでcheck:affectedとcheck:feedbackを実行し、check:affectedが全qualityで成功してassuranceを実行しないこと、check:feedbackが全段通ることを確かめてください',
+  );
+  if (config.mutation) {
+    console.log(
+      'mutationを接続しました。qualityが読むソースを1つ選び、mutation <そのパス>を実行して、一覧のJSONを読めることを確かめてください',
+    );
+  }
+  console.log('静的検査・通常check・CIの接続は導入担当が完了してください');
 }
 
 function readJunit(report: string) {
