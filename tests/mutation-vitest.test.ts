@@ -16,6 +16,7 @@ import {
 import type { Fixture } from './support/rein-batch.ts';
 import { isRecord } from './support/json.ts';
 import {
+  baselineFailureGuide,
   keyOf,
   leavingTest,
   leftLocations,
@@ -357,7 +358,7 @@ export default defineConfig({ test: { ${testOptions} } });
   }, 120000);
 }
 
-test('Vitestの導入先で壊す前のテストが落ちると、落ちたテストの名前を標準エラーに出し、標準出力に何も書かずに非ゼロで終わる', async () => {
+test('Vitestの導入先で壊す前のテストが落ちると、落ちたテストの名前を標準エラーに出し、Bunの計測の下での確かめ方と直し方は出さず、標準出力に何も書かずに非ゼロで終わる', async () => {
   await installedFixtureWithModules(
     {
       ...vitestFiles,
@@ -367,6 +368,7 @@ test('Vitestの導入先で壊す前のテストが落ちると、落ちたテ�
       const result = expectFailure(mutation(f, ['src/rules.ts']));
       expect(result.stdout).toBe('');
       expect(result.stderr).toContain('broken-baseline');
+      expect(result.stderr).not.toContain(baselineFailureGuide);
       expect(prepareCount(f)).toBe(1);
     },
   );

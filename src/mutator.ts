@@ -38,6 +38,7 @@ const childProcessReason = 'possibly reached in a child process';
 const bunDefaultTimeoutMs = 5000;
 const vitestDefaultTimeoutMs = { test: 5000, hook: 10000 };
 const timeoutFactor = 3;
+const baselineFailureExitCode = 4;
 const preloadOriginalVariable = 'REIN_MUTATION_BUN_OPTIONS';
 const instrumentationPreloadVariable = 'REIN_MUTATOR_BUN_PRELOAD';
 const userPreloadsVariable = 'REIN_MUTATION_USER_PRELOADS';
@@ -339,6 +340,7 @@ export async function mutation(
     : classes.quality;
   const temporary = mkdtempSync(join(tmpdir(), 'rein-tmp-'));
   let files: ReturnType<typeof mutatorFiles>;
+  let exit: Awaited<ReturnType<Run>>;
   try {
     if (config.prepare.length > 0) {
       await run(config.prepare, {
@@ -370,7 +372,7 @@ export async function mutation(
     if (request.key !== undefined) {
       assertUnrecorded(root, request.key);
     }
-    await run(argv, {
+    exit = await run(argv, {
       cwd: root,
       env: withTemporaryDirectory(environment, temporary),
       stdout: 'ignore',
@@ -379,6 +381,10 @@ export async function mutation(
   } finally {
     rmSync(temporary, { recursive: true, force: true });
   }
+  assert(
+    !bun || exit.code !== baselineFailureExitCode,
+    '壊す前の実行で、テストが落ちました。落ちたテストは、標準エラーのmutatorの表示（tests fail without mutants）にあります。mutationを使わずに同じテストを実行し、通らなければテストか対象を直してください。通るなら、mutationの計測の下でだけ落ちています。計測は、壊す対象の中の計算を数十倍遅くします。mutationは、テストのファイルに書いたタイムアウトを伸ばしません。時間切れなら、そのテストのタイムアウトを伸ばしてください',
+  );
   const judged = readJudged(files.report, path);
   const found = judged.find(({ item }) => item.key === request.key);
   assert(

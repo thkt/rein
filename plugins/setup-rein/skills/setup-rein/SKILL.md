@@ -34,7 +34,6 @@ bun ${CLAUDE_SKILL_DIR}/scripts/setup.mjs inspect --repo /absolute/project
 - 通常checkが独自の方法でテストを集める場合だけ `collect` を設定する。Bunでは `compare-tests` に通常checkの `bun test` 引数を渡す。余分なファイルがあれば設定を直し、JUnitに現れないファイルは本文を読んでテストの取りこぼしがないか確かめる。
 - codegenなどテストの準備は`prepare`へ、それ以外の静的検査は`check:feedback`へ置く。`allowSkipped`は既存のskip・todo方針に合わせる。改善手順を導入しない場合は`mutation`を`false`にする。Vitestで使う場合はmutatorの依存条件（Vitest 5系・Node.js 24以上）を確認する。
 - Bunでは、テストのタイムアウトをテストのファイルの中に置く。ファイルの本体で`setDefaultTimeout`を呼ぶか、テストごとにタイムアウトを指定する。`bunArgs`、`testArgs`、`package.json`のscript、preloadにはタイムアウトを置かない。`--timeout`は渡した実行にしか届かず、preloadの`setDefaultTimeout`は1つのprocessの最初のファイルにしか及ばないため、直接の`bun test`と`check:affected`が同じテストに違うタイムアウトを与える。
-- Bunで`mutation`を使う場合は、計測で遅くなる分を見込んだ値をテストのファイルに書く。`mutation`は、ファイルの中に書いたタイムアウトを伸ばさない。伸ばすのは、タイムアウトを書いていないテストの既定の5秒だけである。
 - `apply`か`mutation`が`bunfig.toml`の文で止まり、preloadを`.rein.json`の`bunArgs`へ移すときは、`--preload=./<根からの相対パス>`の1要素で書く。`-r`、`--require=`、`--import=`では書かない。移した後は、`package.json`のscriptのうち`bun test`を直接呼ぶものに、同じ`--preload`を足す。scriptを通さない`bun test <ファイル>`は、preloadを読まなくなる。
 
 ## ファイルの配置と接続
