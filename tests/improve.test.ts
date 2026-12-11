@@ -220,22 +220,24 @@ test('improve startは、ghが認証されていないと、開いているPRを
   });
 });
 
-for (const open of ['rein/improve-tests-20260101000000', 'rein/improve-lint-20260101000000']) {
-  test(`improve start testsは、${open}のPRが開いていると、proceedをfalseにして終了0で終わる`, async () => {
-    await installedFixture(files, async (f) => {
-      const gh = await fakeGh(f, {
-        ...authenticated,
-        'pr list --state open': JSON.stringify([
-          { headRefName: 'feat/other' },
-          { headRefName: open },
-        ]),
+for (const kind of ['tests', 'lint']) {
+  for (const open of ['rein/improve-tests-20260101000000', 'rein/improve-lint-20260101000000']) {
+    test(`improve start ${kind}は、${open}のPRが開いていると、proceedをfalseにして終了0で終わる`, async () => {
+      await installedFixture(files, async (f) => {
+        const gh = await fakeGh(f, {
+          ...authenticated,
+          'pr list --state open': JSON.stringify([
+            { headRefName: 'feat/other' },
+            { headRefName: open },
+          ]),
+        });
+
+        const result = expectSuccess(improve(f, ['start', kind], gh.env));
+
+        expect(parsed(result.stdout)).toEqual({ proceed: false, openPullRequests: [open] });
       });
-
-      const result = expectSuccess(improve(f, ['start', 'tests'], gh.env));
-
-      expect(parsed(result.stdout)).toEqual({ proceed: false, openPullRequests: [open] });
     });
-  });
+  }
 }
 
 const managers = [

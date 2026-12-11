@@ -14,7 +14,7 @@
 
 呼び出す側がモジュールの一覧を渡していなければ、何も変えずに`improve finish tests --exit 1`を実行して終わる。渡していれば`improve start tests`を実行する。非ゼロで終われば、何も変えずに`improve finish tests --exit 1`を実行して終わる。
 
-結果の`proceed`が`false`なら、改善のPRが開いているので、何も変えずに`improve finish tests --exit 0`を実行して終わる。前の提案を利用者が判断する前に、同じ壊し方の提案を重ねないためである。lintの規則の提案のPRも数えるのは、改善のPRを同時に1件だけ開くためである。
+結果の`proceed`が`false`なら、改善のPRが開いているので、何も変えずに`improve finish tests --exit 0`を実行して終わる。
 
 ## モジュールごとの実行
 

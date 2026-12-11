@@ -12,7 +12,7 @@
 
 ## 始める前の確認
 
-`improve start lint`を実行する。非ゼロで終われば、何も変えずに`improve finish lint --exit 1 --body-file '<報告のファイル>'`を実行して終わる。結果の`proceed`が`false`なら、何も変えずに`improve finish lint --exit 0 --body-file '<報告のファイル>'`を実行して終わる。改善のPRが開いていて、同時に1件だけ開くためである。
+`improve start lint`を実行する。非ゼロで終われば、何も変えずに`improve finish lint --exit 1 --body-file '<報告のファイル>'`を実行して終わる。結果の`proceed`が`false`なら、何も変えずに`improve finish lint --exit 0 --body-file '<報告のファイル>'`を実行して終わる。
 
 次に`improve findings`を実行し、標準出力をcheckoutの外の一時ファイルに書く。以降の節は、この出力の`merged`（mergeしたPRの一覧）、`pullRequests`（新しい順の先頭100件の中身）、`reverts`を読む。`pullRequests`に無いPRは、`gh`で同じ項目を読む。
 
