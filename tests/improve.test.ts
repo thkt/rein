@@ -444,9 +444,11 @@ test('improve pr testsは、比較元にあるテストと記録ファイルの�
 });
 
 test('improve pr testsは、比較元にあるテストでないファイルの変更、テストの削除、テストの改名を、パスを示して拒否する', async () => {
-  await installedFixture(changeFiles, async (f) => {
+  const snapshot = 'test/__snapshots__/a.test.ts.snap';
+  await installedFixture({ ...changeFiles, [snapshot]: 'before\n' }, async (f) => {
     await setScript(f, 'check:feedback', 'echo ok');
     await writeFile(join(f.repo, 'src/input.ts'), 'export const value = 3;\n');
+    await writeFile(join(f.repo, snapshot), 'after\n');
     await unlink(join(f.repo, 'test/b.test.ts'));
     git(f.repo, 'mv', 'test/a.test.ts', 'test/renamed.test.ts');
     await writeFile(join(f.repo, 'test/helper.ts'), 'export const helper = 1;\n');
@@ -456,6 +458,7 @@ test('improve pr testsは、比較元にあるテストでないファイルの�
     expect(result.stderr).toContain(outsideMessage);
     for (const reported of [
       'src/input.ts（テストのファイルとmutator.accepted.jsonの外の変更）',
+      `${snapshot}（テストのファイルとmutator.accepted.jsonの外の変更）`,
       'test/a.test.ts（比較元にあるファイルの削除）',
       'test/b.test.ts（比較元にあるファイルの削除）',
     ]) {
