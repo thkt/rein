@@ -1,4 +1,3 @@
-// 生成元: thkt/rein scripts/build.ts。直接編集せず、正本を変更して再生成してください
 import { spawnSync as spawnSync2 } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
 import {

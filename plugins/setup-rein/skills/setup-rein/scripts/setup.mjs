@@ -1,5 +1,4 @@
-// 生成元: thkt/rein scripts/build.ts。直接編集せず、正本を変更して再生成してください
-// バージョン: 0.6.4
+export const reinVersion = '0.6.4';
 import assert11 from "assert/strict";
 import { spawnSync as spawnSync5 } from "child_process";
 import { existsSync as existsSync6, mkdtempSync, rmSync as rmSync2, readFileSync as readFileSync3, realpathSync as realpathSync5 } from "fs";
@@ -149,8 +148,9 @@ import { mkdirSync, writeFileSync } from "fs";
 import { dirname as dirname2, join as join3 } from "path";
 var packageManagers = ["bun", "npm", "pnpm"], installedDirectory = "scripts/rein", runtimePath = `${installedDirectory}/runtime.mjs`, recorderPath = `${installedDirectory}/record-modules.ts`, improveTestsPath = "scripts/rein/improve-tests.md", improveLintPath = "scripts/rein/improve-lint.md", mutationPreloadPath = `${installedDirectory}/mutation-preload.ts`, packageManagerToken = "__REIN_TARGET_PACKAGE_MANAGER__";
 function generatedVersion(body) {
-  return /^\/\/ \u30D0\u30FC\u30B8\u30E7\u30F3: (\d+\.\d+\.\d+)\s*$/.exec(body.split(`
-`, 2)[1] ?? "")?.[1];
+  const [first = "", second = ""] = body.split(`
+`, 2);
+  return /^export const reinVersion = '(\d+\.\d+\.\d+)';\s*$/.exec(first)?.[1] ?? /^\/\/ \u30D0\u30FC\u30B8\u30E7\u30F3: (\d+\.\d+\.\d+)\s*$/.exec(second)?.[1];
 }
 function installedFiles(readSkillFile, packageManager, runner, mutation) {
   const bun = runner === "bun", runtime = readSkillFile("scripts/runtime.mjs").replaceAll(packageManagerToken, packageManager), files = new Map([[runtimePath, runtime]]);

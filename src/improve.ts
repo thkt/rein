@@ -359,13 +359,13 @@ async function inBatches<Item, Result>(
   items: Item[],
   read: (item: Item) => Promise<Result>,
 ): Promise<Result[]> {
-  const results: Result[] = [];
-  for (let index = 0; index < items.length; index += readPullRequestsAtOnce) {
-    const batch = items.slice(index, index + readPullRequestsAtOnce);
-    // oxlint-disable-next-line no-await-in-loop
-    results.push(...(await Promise.all(batch.map(read))));
+  function* batches() {
+    for (let index = 0; index < items.length; index += readPullRequestsAtOnce) {
+      yield items.slice(index, index + readPullRequestsAtOnce);
+    }
   }
-  return results;
+  const results = await Array.fromAsync(batches(), (batch) => Promise.all(batch.map(read)));
+  return results.flat();
 }
 
 function revertsSince(root: string, since: string) {
@@ -520,10 +520,9 @@ async function scanModules(
   for (const path of modules) {
     checkModule(root, path);
   }
-  const results = [];
-  const incomplete = [];
-  for (const module of modules) {
-    // oxlint-disable-next-line no-await-in-loop
+  const results: { module: string; report: Record<string, unknown> }[] = [];
+  const incomplete: { module: string; reason: string }[] = [];
+  await Array.fromAsync(modules, async (module) => {
     const { stdout, code, signal, timedOut } = await runMutation(
       root,
       manager,
@@ -541,7 +540,7 @@ async function scanModules(
     } else if (!report) {
       incomplete.push({ module, reason: '一覧のJSONを読めません' });
     }
-  }
+  });
   if (incomplete.length > 0) {
     process.exitCode = 1;
   }

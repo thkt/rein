@@ -71,10 +71,9 @@ async function reachByImportGraphAndRecords(
     }
     return targets;
   };
-  for (const path of inside) {
-    // oxlint-disable-next-line no-await-in-loop
+  await Array.fromAsync(inside, async (path) => {
     reached.set(path, await targetsFor([path], path));
-  }
+  });
   const appearingInGraphForAnyInput = new Set(
     assuranceOnly.size ? await query([fileNoTestImports], 'importGraph') : [],
   );

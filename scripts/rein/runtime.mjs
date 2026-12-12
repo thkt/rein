@@ -1,5 +1,4 @@
-// 生成元: thkt/rein scripts/build.ts。直接編集せず、正本を変更して再生成してください
-// バージョン: 0.6.4
+export const reinVersion = '0.6.4';
 import assert2 from "node:assert/strict";
 import { execFile, spawnSync } from "node:child_process";
 import { posix, resolve } from "node:path";
@@ -686,9 +685,9 @@ async function reachByImportGraphAndRecords(context, { root, config, quality, ch
     }
     return targets;
   };
-  for (const path of inside) {
+  await Array.fromAsync(inside, async (path) => {
     reached.set(path, await targetsFor([path], path));
-  }
+  });
   const appearingInGraphForAnyInput = new Set(assuranceOnly.size ? await query([fileNoTestImports], "importGraph") : []);
   const reachingOnlyAssurance = new Set([...assuranceOnly].filter(([, evidence]) => evidence === "reachedByRecords" || evidence.some((file) => !appearingInGraphForAnyInput.has(file))).map(([path]) => path));
   const outsideTargets = outside.length ? await targetsFor(outside) : [];
@@ -2334,12 +2333,13 @@ async function pullRequestDetails(root, number) {
   };
 }
 async function inBatches(items, read) {
-  const results = [];
-  for (let index = 0;index < items.length; index += readPullRequestsAtOnce) {
-    const batch = items.slice(index, index + readPullRequestsAtOnce);
-    results.push(...await Promise.all(batch.map(read)));
+  function* batches() {
+    for (let index = 0;index < items.length; index += readPullRequestsAtOnce) {
+      yield items.slice(index, index + readPullRequestsAtOnce);
+    }
   }
-  return results;
+  const results = await Array.fromAsync(batches(), (batch) => Promise.all(batch.map(read)));
+  return results.flat();
 }
 function revertsSince(root, since) {
   return gitText(root, [
@@ -2453,7 +2453,7 @@ async function scanModules(root, manager, modules, timeoutMs) {
   }
   const results = [];
   const incomplete = [];
-  for (const module of modules) {
+  await Array.fromAsync(modules, async (module) => {
     const { stdout, code, signal, timedOut } = await runMutation(root, manager, [module], timeoutMs);
     const report = mutationList(stdout);
     if (report) {
@@ -2466,7 +2466,7 @@ async function scanModules(root, manager, modules, timeoutMs) {
     } else if (!report) {
       incomplete.push({ module, reason: "一覧のJSONを読めません" });
     }
-  }
+  });
   if (incomplete.length > 0) {
     process.exitCode = 1;
   }
@@ -3654,14 +3654,14 @@ async function runOnChanged(root, args) {
     console.log(`変更したファイルがありません。コマンドを実行しません: ${command.join(" ")}`);
     return;
   }
-  for (const batch of batches(files)) {
+  await Array.fromAsync(batches(files), async (batch) => {
     const shown = batch.slice(0, shownFilesPerRun);
     const rest = batch.length - shown.length;
     await run([...command, ...batch], {
       ...gitRoot ? { cwd: gitRootPath } : {},
       displayedArgv: [...command, ...shown, ...rest > 0 ? [`…ほか${rest}件`] : []]
     });
-  }
+  });
 }
 function settledValue(result) {
   if (result.status === "rejected") {

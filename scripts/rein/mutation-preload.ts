@@ -1,5 +1,4 @@
-// 生成元: thkt/rein scripts/build.ts。直接編集せず、正本を変更して再生成してください
-// バージョン: 0.6.4
+export const reinVersion = '0.6.4';
 import { beforeEach } from 'bun:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
@@ -60,10 +59,9 @@ if (
     'REIN_MUTATION_USER_PRELOADSの形が想定と違います。bunArgsのpreloadを読み込めません',
   );
   const [root = '', ...preloads] = preloadsFromRoot;
-  for (const preload of preloads) {
-    // oxlint-disable-next-line no-await-in-loop
+  await Array.fromAsync(preloads, async (preload) => {
     await import(Bun.resolveSync(preload, root));
-  }
+  });
 } else if (originalBunOptions !== undefined && process.env.MUTATOR_BUN_MANIFEST === undefined) {
   Bun.plugin({
     name: 'rein-mutator-bun-cancel',

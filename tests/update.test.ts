@@ -3,7 +3,7 @@ import { spawnSync } from 'node:child_process';
 import { existsSync } from 'node:fs';
 import { readFile, unlink, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import { improveLintPath } from '../src/installed.ts';
+import { generatedVersion, improveLintPath } from '../src/installed.ts';
 import { writeConfig, setup, snapshot } from './support/rein-batch.ts';
 import { baseEnv, commitFixture, fixture, git, header } from './support/runner-affected.ts';
 import type { Fixture } from './support/runner-affected.ts';
@@ -18,7 +18,12 @@ const runtimePath = 'scripts/rein/runtime.mjs';
 const recorderPath = 'scripts/rein/record-modules.ts';
 const placed = [runtimePath, recorderPath, 'package.json', '.rein.json'];
 
-const installedVersionLinePattern = /^\/\/ バージョン: (\d+)\.(\d+)\.(\d+)$/m;
+const installedVersionLinePattern = /^export const reinVersion = '(\d+)\.(\d+)\.(\d+)';$/m;
+
+test('旧形式の生成物は2行目のバージョンだけを読む', () => {
+  expect(generatedVersion('// 生成元: thkt/rein\r\n// バージョン: 0.6.4\r\n')).toBe('0.6.4');
+  expect(generatedVersion('\n\n// バージョン: 99.0.0\n')).toBeUndefined();
+});
 
 const pluginVersion = pluginManifest().version;
 
@@ -117,7 +122,9 @@ test('applyが配置する実行部と記録器の先頭に、plugin.jsonのvers
     expectSuccess(run(f, ['apply', '--feedback-command', 'bun run check:affected']));
     const current = await contents(f);
     for (const path of [runtimePath, recorderPath]) {
-      expect((current[path] ?? '').split('\n')[1], path).toBe(`// バージョン: ${pluginVersion}`);
+      expect((current[path] ?? '').split('\n')[0], path).toBe(
+        `export const reinVersion = '${pluginVersion}';`,
+      );
     }
   });
 });
@@ -134,7 +141,7 @@ for (const { name, runner, eol } of [
         .replace(
           installedVersionLinePattern,
           (_, major: string, minor: string, patch: string) =>
-            `// バージョン: ${major}.${minor}.${Number(patch) + 1}`,
+            `export const reinVersion = '${major}.${minor}.${Number(patch) + 1}';`,
         )
         .replaceAll('\n', eol);
       await writeFile(join(f.repo, runtimePath), newer);
@@ -158,16 +165,17 @@ for (const { name, runner, eol } of [
 for (const { when, rewrite } of [
   {
     when: '配置済みのバージョンが古ければ',
-    rewrite: (body: string) => body.replace(installedVersionLinePattern, '// バージョン: 0.0.1'),
+    rewrite: (body: string) =>
+      body.replace(installedVersionLinePattern, "export const reinVersion = '0.0.1';"),
   },
   {
     when: 'リリース済みの0.4.2までの生成物のようにバージョンの行がなければ',
-    rewrite: (body: string) => body.replace(/^\/\/ バージョン: .*\n/m, ''),
+    rewrite: (body: string) => body.replace(installedVersionLinePattern, ''),
   },
   {
-    when: 'バージョンの行が2行目になければ、3行目以降の同じ形の行を配置済みのバージョンにせず',
+    when: 'バージョンの行が先頭になければ、2行目以降の同じ形の行を配置済みのバージョンにせず',
     rewrite: (body: string) =>
-      body.replace(installedVersionLinePattern, '//\n// バージョン: 99.0.0'),
+      body.replace(installedVersionLinePattern, "\nexport const reinVersion = '99.0.0';"),
   },
 ]) {
   test(`apply --updateは、${when}、生成物を置き換える`, async () => {

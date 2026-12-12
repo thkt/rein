@@ -20,11 +20,15 @@ export const mutationPreloadPath = `${installedDirectory}/mutation-preload.ts`;
 export const packageManagerToken = '__REIN_TARGET_PACKAGE_MANAGER__';
 
 export function versionLine(version: string) {
-  return `// バージョン: ${version}\n`;
+  return `export const reinVersion = '${version}';\n`;
 }
 
 export function generatedVersion(body: string): string | undefined {
-  return /^\/\/ バージョン: (\d+\.\d+\.\d+)\s*$/.exec(body.split('\n', 2)[1] ?? '')?.[1];
+  const [first = '', second = ''] = body.split('\n', 2);
+  return (
+    /^export const reinVersion = '(\d+\.\d+\.\d+)';\s*$/.exec(first)?.[1] ??
+    /^\/\/ バージョン: (\d+\.\d+\.\d+)\s*$/.exec(second)?.[1]
+  );
 }
 
 export function installedFiles(

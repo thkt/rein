@@ -58,10 +58,9 @@ if (
     'REIN_MUTATION_USER_PRELOADSの形が想定と違います。bunArgsのpreloadを読み込めません',
   );
   const [root = '', ...preloads] = preloadsFromRoot;
-  for (const preload of preloads) {
-    // oxlint-disable-next-line no-await-in-loop
+  await Array.fromAsync(preloads, async (preload) => {
     await import(Bun.resolveSync(preload, root));
-  }
+  });
 } else if (originalBunOptions !== undefined && process.env.MUTATOR_BUN_MANIFEST === undefined) {
   Bun.plugin({
     name: 'rein-mutator-bun-cancel',

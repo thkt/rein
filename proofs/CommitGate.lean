@@ -1,59 +1,48 @@
--- Check with: lean +leanprover/lean4:v4.36.0 proofs/CommitGate.lean
--- The commit gate has two layers. The front layer reads the command text before Bash runs.
--- The back layer asks git after Bash ran: it reads the HEAD reflog of each worktree.
 namespace CommitGate
 
--- One reflog entry of one worktree. commit is git's own label for the action.
--- head is the commit HEAD points at after the entry. id identifies the entry.
-structure Entry where
+structure ReflogEntry where
   id : Nat
   commit : Bool
   head : Nat
 deriving DecidableEq, Repr
 
--- Oldest first. git appends.
-abbrev Log := List Entry
+abbrev OldestFirstReflog := List ReflogEntry
 
--- 1. Detecting a commit among the entries added since the last look.
+def scanAll (added : OldestFirstReflog) : Bool := added.any (·.commit)
 
-def scanAll (added : Log) : Bool := added.any (·.commit)
-
--- Tempting detector A: compare HEAD before and after.
-def headMoved (before : Nat) (added : Log) : Bool :=
+def headMoved (before : Nat) (added : OldestFirstReflog) : Bool :=
   match added.getLast? with
   | none => false
   | some e => e.head != before
 
--- Tempting detector B: HEAD moved and the newest entry is a commit.
-def newestIsCommit (before : Nat) (added : Log) : Bool :=
+def headMovedAndNewestIsCommit (before : Nat) (added : OldestFirstReflog) : Bool :=
   match added.getLast? with
   | none => false
   | some e => e.head != before && e.commit
 
-theorem scanAll_iff (added : Log) : scanAll added = true ↔ ∃ e ∈ added, e.commit = true := by
+theorem scanAll_iff
+    (added : OldestFirstReflog) : scanAll added = true ↔ ∃ e ∈ added, e.commit = true := by
   simp [scanAll]
 
--- git commit, then git reset --hard HEAD~1: HEAD is where it was.
-example : headMoved 0 [⟨1, true, 1⟩, ⟨2, false, 0⟩] = false ∧
-          scanAll [⟨1, true, 1⟩, ⟨2, false, 0⟩] = true := by decide
+theorem headMoved_misses_commit_then_reset :
+    headMoved 0 [⟨1, true, 1⟩, ⟨2, false, 0⟩] = false ∧
+    scanAll [⟨1, true, 1⟩, ⟨2, false, 0⟩] = true := by decide
 
--- git commit, then git switch: the newest entry is a checkout.
-example : newestIsCommit 0 [⟨1, true, 1⟩, ⟨2, false, 2⟩] = false ∧
-          scanAll [⟨1, true, 1⟩, ⟨2, false, 2⟩] = true := by decide
+theorem newest_entry_check_misses_commit_then_switch :
+    headMovedAndNewestIsCommit 0 [⟨1, true, 1⟩, ⟨2, false, 2⟩] = false ∧
+    scanAll [⟨1, true, 1⟩, ⟨2, false, 2⟩] = true := by decide
 
--- git pull that fast-forwards: HEAD moved and nobody committed here.
-example : headMoved 0 [⟨1, false, 1⟩] = true ∧ scanAll [⟨1, false, 1⟩] = false := by decide
-
--- 2. A cursor that survives between hook runs. cursor counts the entries already looked at.
+theorem fast_forward_moves_head_without_local_commit :
+    headMoved 0 [⟨1, false, 1⟩] = true ∧ scanAll [⟨1, false, 1⟩] = false := by decide
 
 inductive Event
-  | append (entries : Log)
+  | append (entries : OldestFirstReflog)
   | scan
 
 structure State where
-  log : Log
+  log : OldestFirstReflog
   cursor : Nat
-  seen : Log
+  seen : OldestFirstReflog
 
 def step (s : State) : Event → State
   | .append entries => { s with log := s.log ++ entries }
@@ -62,13 +51,13 @@ def step (s : State) : Event → State
 
 def run (s : State) (events : List Event) : State := events.foldl step s
 
-def start (log : Log) : State := ⟨log, log.length, []⟩
+def start (log : OldestFirstReflog) : State := ⟨log, log.length, []⟩
 
 def Inv (base : Nat) (s : State) : Prop :=
   base ≤ s.cursor ∧ s.cursor ≤ s.log.length ∧
   s.seen = ((s.log.take s.cursor).drop base).filter (·.commit)
 
-theorem drop_split (l : Log) (b c : Nat) (hb : b ≤ c) (hc : c ≤ l.length) :
+theorem drop_split (l : OldestFirstReflog) (b c : Nat) (hb : b ≤ c) (hc : c ≤ l.length) :
     l.drop b = (l.take c).drop b ++ l.drop c := by
   have h : b ≤ (l.take c).length := by simp [List.length_take]; omega
   calc l.drop b = (l.take c ++ l.drop c).drop b := by rw [List.take_append_drop]
@@ -92,9 +81,7 @@ theorem inv_run (base : Nat) (s : State) (events : List Event) (h : Inv base s) 
   | nil => exact h
   | cons e rest ih => exact ih (step s e) (inv_step base s e h)
 
--- Every commit entry appended after the start is seen once, in order, by the time a scan ends.
--- Appends may happen at any moment, including between scans and while no Bash call runs.
-theorem seen_exactly_once (log : Log) (events : List Event) :
+theorem scan_sees_appended_commits_once_in_order (log : OldestFirstReflog) (events : List Event) :
     (run (start log) (events ++ [.scan])).seen =
     ((run (start log) (events ++ [.scan])).log.drop log.length).filter (·.commit) := by
   have h : Inv log.length (start log) := by simp [Inv, start]
@@ -107,41 +94,35 @@ theorem seen_exactly_once (log : Log) (events : List Event) :
   rw [hs]
   simp [step]
 
--- Tempting variant: one snapshot per Bash call, taken before the call and compared after it.
--- A commit made by a background command lands after that call's comparison.
--- The next call snapshots after the commit, so no comparison ever sees it.
-def window (before after : Log) : Log := (after.drop before.length).filter (·.commit)
+def bashCallWindow (before after : OldestFirstReflog) : OldestFirstReflog :=
+  (after.drop before.length).filter (·.commit)
 
-example :
-    let c : Entry := ⟨1, true, 1⟩
-    window [] [] = [] ∧ window [c] [c] = [] ∧
+theorem per_call_windows_miss_background_commit :
+    let c : ReflogEntry := ⟨1, true, 1⟩
+    bashCallWindow [] [] = [] ∧ bashCallWindow [c] [c] = [] ∧
     (run (start []) [.scan, .append [c], .scan]).seen = [c] := by decide
 
--- The count breaks when git drops old entries (git reflog expire, git gc).
 def expire (k : Nat) (s : State) : State := { s with log := s.log.drop k }
 
-example :
-    let old : Entry := ⟨1, false, 1⟩
-    let c : Entry := ⟨2, true, 2⟩
+theorem count_cursor_misses_commit_after_expiry :
+    let old : ReflogEntry := ⟨1, false, 1⟩
+    let c : ReflogEntry := ⟨2, true, 2⟩
     (step (step (expire 1 (start [old])) (.append [c])) .scan).seen = [] := by decide
 
--- Remembering the last entry itself survives expiry of older entries.
--- Tempting variant: search the remembered entry from the newest end.
-def afterNewest (target : Nat) (log : Log) : Log :=
+def afterNewest (target : Nat) (log : OldestFirstReflog) : OldestFirstReflog :=
   (log.reverse.takeWhile (·.id != target)).reverse
 
--- git writes two equal entries when the same commit is made again within one second.
--- Searching from the newest end loses the commit between them.
-example : afterNewest 7 [⟨7, false, 0⟩, ⟨8, true, 1⟩, ⟨7, false, 0⟩] = [] := by decide
+theorem newest_match_skips_commit_between_duplicate_entries :
+    afterNewest 7 [⟨7, false, 0⟩, ⟨8, true, 1⟩, ⟨7, false, 0⟩] = [] := by decide
 
--- Search from the oldest end. An entry that is not found makes every entry new.
-def afterOldest (target : Nat) (log : Log) : Log :=
+def afterOldest (target : Nat) (log : OldestFirstReflog) : OldestFirstReflog :=
   if log.any (·.id == target) then (log.dropWhile (·.id != target)).drop 1 else log
 
-example : afterOldest 7 [⟨7, false, 0⟩, ⟨8, true, 1⟩, ⟨7, false, 0⟩] =
+theorem oldest_match_keeps_commit_between_duplicate_entries :
+    afterOldest 7 [⟨7, false, 0⟩, ⟨8, true, 1⟩, ⟨7, false, 0⟩] =
     [⟨8, true, 1⟩, ⟨7, false, 0⟩] := by decide
 
-theorem dropWhile_reach (c : Entry) (pre post : Log) :
+theorem dropWhile_reach (c : ReflogEntry) (pre post : OldestFirstReflog) :
     ∃ extra, ((pre ++ c :: post).dropWhile (·.id != c.id)).drop 1 = extra ++ post := by
   induction pre with
   | nil => exact ⟨[], by simp⟩
@@ -151,16 +132,14 @@ theorem dropWhile_reach (c : Entry) (pre post : Log) :
     · obtain ⟨extra, he⟩ := ih
       exact ⟨extra, by simp [h, he]⟩
 
--- pre is whatever survives of the older entries. Expiry only shortens pre.
--- Whatever pre and post hold, no entry after the remembered one is lost.
-theorem afterOldest_keeps (pre : Log) (c : Entry) (post : Log) :
+theorem afterOldest_keeps (pre : OldestFirstReflog) (c : ReflogEntry) (post : OldestFirstReflog) :
     ∃ extra, afterOldest c.id (pre ++ c :: post) = extra ++ post := by
   have hany : (pre ++ c :: post).any (·.id == c.id) = true := by simp
   obtain ⟨extra, he⟩ := dropWhile_reach c pre post
   exact ⟨extra, by simp only [afterOldest, hany, ite_true, he]⟩
 
--- With no equal entry before the remembered one, the result is exact.
-theorem afterOldest_exact (pre : Log) (c : Entry) (post : Log) (h : ∀ e ∈ pre, e.id ≠ c.id) :
+theorem afterOldest_exact
+    (pre : OldestFirstReflog) (c : ReflogEntry) (post : OldestFirstReflog) (h : ∀ e ∈ pre, e.id ≠ c.id) :
     afterOldest c.id (pre ++ c :: post) = post := by
   have hany : (pre ++ c :: post).any (·.id == c.id) = true := by simp
   have hd : (pre ++ c :: post).dropWhile (·.id != c.id) = c :: post := by
@@ -172,18 +151,14 @@ theorem afterOldest_exact (pre : Log) (c : Entry) (post : Log) (h : ∀ e ∈ pr
       simp [hx, ih hr]
   simp only [afterOldest, hany, ite_true, hd, List.drop_one, List.tail_cons]
 
--- The remembered entry itself expired: every entry counts as new. Nothing is missed.
-theorem afterOldest_lost (target : Nat) (log : Log) (h : ∀ e ∈ log, e.id ≠ target) :
+theorem expired_cursor_rescans_whole_log
+    (target : Nat) (log : OldestFirstReflog) (h : ∀ e ∈ log, e.id ≠ target) :
     afterOldest target log = log := by
   have hany : log.any (·.id == target) = false := by
     simp only [List.any_eq_false]
     intro e he
     simp [h e he]
   simp [afterOldest, hany]
-
--- 3. When may the back layer skip a commit that the front layer already checked?
--- checked says that the front layer ran check:feedback and kept p, the working directory it ran on.
--- q is the working directory after Bash. ok is the result of check:feedback on a working directory.
 
 inductive Verdict
   | denied | silent | reported
@@ -198,7 +173,6 @@ def gate (ok : Nat → Bool) (checked committed : Bool) (p q : Nat) : Verdict :=
   else if backRuns checked committed p q && !ok q then .reported
   else .silent
 
--- A commit that draws no message left a working directory that passes the check.
 theorem silent_commit_passes (ok : Nat → Bool) (checked : Bool) (p q : Nat)
     (h : gate ok checked true p q = .silent) : ok q = true := by
   cases checked <;> cases hp : ok p <;> cases hq : ok q <;>
@@ -215,22 +189,17 @@ theorem no_second_run (checked : Bool) (p : Nat) : backRuns checked true p p = !
 theorem no_commit_no_run (checked : Bool) (p q : Nat) : backRuns checked false p q = false := by
   simp [backRuns]
 
--- Tempting rule: skip whenever the front layer ran the check in the same call.
-def gateSkipAlways (ok : Nat → Bool) (checked committed : Bool) (p q : Nat) : Verdict :=
+def skipRecheckAfterAnyPrecheck (ok : Nat → Bool) (checked committed : Bool) (p q : Nat) : Verdict :=
   if frontDenies ok checked p then .denied
   else if committed && !checked && !ok q then .reported
   else .silent
 
--- sed -i ... && git commit -am x: the front layer checked 0 and the commit holds 1.
-example : gateSkipAlways (· == 0) true true 0 1 = .silent ∧
-          gate (· == 0) true true 0 1 = .reported := by decide
+theorem skipping_recheck_misses_edit_before_commit :
+    skipRecheckAfterAnyPrecheck (· == 0) true true 0 1 = .silent ∧
+    gate (· == 0) true true 0 1 = .reported := by decide
 
--- The front layer judges the directory before the command runs.
--- A command that repairs and commits in one line is denied.
-example : gate (· == 0) true true 1 0 = .denied := by decide
-
--- 4. Two back-layer runs racing over one stored cursor. Every entry is a commit here.
--- A run reads the cursor and the log, checks, then stores a new cursor.
+theorem precheck_denies_repair_and_commit :
+    gate (· == 0) true true 1 0 = .denied := by decide
 
 inductive Store
   | snapshot | reread
@@ -275,20 +244,19 @@ def explore (store : Store) : Nat → List Race → List Race
       | [] => [s]
       | next => next)
 
--- One more run after both finished, as the next Bash call brings.
-def settled (s : Race) : List Nat := s.seen ++ (List.range s.len).drop s.cursor
+def seenAfterFinalScan (s : Race) : List Nat := s.seen ++ (List.range s.len).drop s.cursor
 
 def outcomes (store : Store) : List (List Nat) :=
-  (explore store 5 [⟨1, 1, none, none, false, false, false, []⟩]).map settled
+  (explore store 5 [⟨1, 1, none, none, false, false, false, []⟩]).map seenAfterFinalScan
 
--- Storing the length that was read never loses the appended commit (index 1).
-example : (outcomes .snapshot).all (·.contains 1) = true := by decide
+theorem snapshot_cursor_never_misses_concurrent_commit :
+    (outcomes .snapshot).all (·.contains 1) = true := by decide
 
--- It can check that commit twice.
-example : (outcomes .snapshot).any (fun seen => seen.count 1 == 2) = true := by decide
+theorem snapshot_cursor_can_repeat_check :
+    (outcomes .snapshot).any (fun seen => seen.count 1 == 2) = true := by decide
 
--- Storing the length read again at the end loses the commit.
-example : (outcomes .reread).any (fun seen => !seen.contains 1) = true := by decide
+theorem rereading_length_can_skip_concurrent_commit :
+    (outcomes .reread).any (fun seen => !seen.contains 1) = true := by decide
 
 inductive Host
   | claude | agy

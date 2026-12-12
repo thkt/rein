@@ -1,52 +1,41 @@
 namespace ProjectTraversal
 
--- Materialize the insertion order of the JS Set after visiting a prefix.
--- The baseline queue can still contain duplicates of visited or pending paths.
 variable {Path : Type} [DecidableEq Path]
 
 def insertNew (order : List Path) (path : Path) :=
   if path ∈ order then order else order ++ [path]
 
-def materialize (visited pending : List Path) := pending.foldl insertNew visited
+def insertionOrder (visited pending : List Path) := pending.foldl insertNew visited
 
 theorem visited_prefix (visited pending : List Path) :
-    ∃ suffix, materialize visited pending = visited ++ suffix := by
+    ∃ suffix, insertionOrder visited pending = visited ++ suffix := by
   induction pending generalizing visited with
-  | nil => exact ⟨[], by simp [materialize]⟩
+  | nil => exact ⟨[], by simp [insertionOrder]⟩
   | cons x xs ih =>
     obtain ⟨tail, h⟩ := ih (insertNew visited x)
-    change materialize (insertNew visited x) xs = _ at h
+    change insertionOrder (insertNew visited x) xs = _ at h
     by_cases hx : x ∈ visited
-    · exact ⟨tail, by simpa [materialize, insertNew, hx] using h⟩
-    · exact ⟨x :: tail, by simpa [materialize, insertNew, hx, List.append_assoc] using h⟩
+    · exact ⟨tail, by simpa [insertionOrder, insertNew, hx] using h⟩
+    · exact ⟨x :: tail, by simpa [insertionOrder, insertNew, hx, List.append_assoc] using h⟩
 
--- A skipped queue item emits no query and does not change the projected order.
-theorem skip_seen (visited pending : List Path) (x : Path) (seen : x ∈ visited) :
-    materialize visited (x :: pending) = materialize visited pending := by
-  simp [materialize, insertNew, seen]
+theorem skipping_visited_preserves_order
+    (visited pending : List Path) (x : Path) (seen : x ∈ visited) :
+    insertionOrder visited (x :: pending) = insertionOrder visited pending := by
+  simp [insertionOrder, insertNew, seen]
 
--- The next emitted query really is the next item of the ordered Set.
 theorem next_project (visited pending : List Path) (x : Path) (fresh : x ∉ visited) :
-    ∃ tail, materialize visited (x :: pending) = visited ++ x :: tail := by
+    ∃ tail, insertionOrder visited (x :: pending) = visited ++ x :: tail := by
   obtain ⟨tail, h⟩ := visited_prefix (visited ++ [x]) pending
-  exact ⟨tail, by simpa [materialize, insertNew, fresh, List.append_assoc] using h⟩
+  exact ⟨tail, by simpa [insertionOrder, insertNew, fresh, List.append_assoc] using h⟩
 
--- Appending even repeated or cyclic references to the old queue has exactly
--- the effect of adding those references to the existing Set in order.
-theorem discover (visited pending refs : List Path) (x : Path) (fresh : x ∉ visited) :
-    materialize (visited ++ [x]) (pending ++ refs) =
-      refs.foldl insertNew (materialize visited (x :: pending)) := by
-  simp [materialize, List.foldl_append, insertNew, fresh]
-
-end ProjectTraversal
-
-namespace ProjectTraversal
+theorem appending_references_preserves_insertion_order
+    (visited pending refs : List Path) (x : Path) (fresh : x ∉ visited) :
+    insertionOrder (visited ++ [x]) (pending ++ refs) =
+      refs.foldl insertNew (insertionOrder visited (x :: pending)) := by
+  simp [insertionOrder, List.foldl_append, insertNew, fresh]
 
 variable {Path : Type} [DecidableEq Path]
 
--- A query consumes one of the as-yet unqueried reachable paths. A duplicate
--- never adds references and simply shortens the pending queue. Taking the
--- finite reachable universe as input gives a termination measure even on cycles.
 def queries (refs : Path → List Path) (remaining : List Path) : List Path → List Path
   | [] => []
   | x :: tail =>
@@ -79,7 +68,6 @@ theorem once_per_project (refs : Path → List Path) (remaining pending : List P
     exact ⟨fun h => unique.not_mem_erase (query_mem _ _ _ x h), ih (unique.erase _)⟩
   | case3 remaining x tail hx ih => exact ih unique
 
--- Every pending path still eligible for a query is eventually emitted.
 theorem queued_project (refs : Path → List Path) (remaining pending : List Path) (y : Path)
     (eligible : y ∈ remaining) (queued : y ∈ pending) : y ∈ queries refs remaining pending := by
   fun_induction queries refs remaining pending with
@@ -111,18 +99,12 @@ theorem follows_reference (refs : Path → List Path) (remaining pending : List 
       · exact ih x inTail y hy later
   | case3 remaining first tail hf ih => exact ih
 
-end ProjectTraversal
-
-namespace ProjectTraversal
-
--- A checker can return one fresh path each time: config n references config
--- n+1. The pending queue never empties, although it never contains a duplicate.
 def freshChain : Nat → List Nat → List Nat
   | 0, queue => queue
   | _ + 1, [] => []
   | steps + 1, x :: rest => freshChain steps (rest ++ [x + 1])
 
-theorem infinite_references (steps first : Nat) :
+theorem fresh_reference_chain_never_empties (steps first : Nat) :
     freshChain steps [first] = [first + steps] := by
   induction steps generalizing first with
   | zero => rfl
