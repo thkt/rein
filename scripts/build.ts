@@ -108,7 +108,11 @@ function sync(root: string, check: boolean, files: Map<string, string>) {
 
 function syncInstalled(root: string, check: boolean, files: Map<string, string>) {
   const expected = installedFiles(
-    (path) => files.get(path) ?? readFileSync(join(root, skill, path), 'utf8'),
+    (path) => {
+      const body = files.get(path);
+      assert(body !== undefined, path);
+      return body;
+    },
     'bun',
     'bun',
     readConfig(root).mutation,

@@ -5,7 +5,6 @@ import { existsSync } from 'node:fs';
 import { mkdir, mkdtemp, readFile, rm, unlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { improveLintPath } from '../src/installed.ts';
 import {
   applyFeedback,
   cliConfig,
@@ -46,21 +45,14 @@ async function packageJson(f: Fixture) {
   return { scripts: pkg.scripts, devDependencies: pkg.devDependencies };
 }
 
+const preloadPath = 'scripts/rein/mutation-preload.ts';
+const improveLintPath = 'scripts/rein/improve-lint.md';
 const improveTestsPath = 'scripts/rein/improve-tests.md';
-let generatedProcedure: string;
 let generatedPreload: string;
-let generatedLintProcedure: string;
 beforeAll(async () => {
-  generatedLintProcedure = await readFile(join(setup, '../../references/improve-lint.md'), 'utf8');
-  generatedProcedure = await readFile(join(setup, '../../references/improve-tests.md'), 'utf8');
   generatedPreload = await readFile(join(setup, '../mutation-preload.ts'), 'utf8');
 });
 
-async function placedProcedure(f: Fixture) {
-  return readFile(join(f.repo, improveTestsPath), 'utf8');
-}
-
-const preloadPath = 'scripts/rein/mutation-preload.ts';
 async function placedPreload(f: Fixture) {
   return readFile(join(f.repo, preloadPath), 'utf8');
 }
@@ -77,7 +69,7 @@ const npmInstall = ['install', '--save-dev', '--save-exact', `@mizchi/mutator@${
 const bunMutation = 'bun --no-env-file scripts/rein/runtime.mjs mutation';
 const vitestMutation = 'node scripts/rein/runtime.mjs mutation';
 
-test('mutationを省略したBunテストのrepoでは、applyが@mizchi/mutatorをreinのpackage.jsonと同じ固定版で入れ、check:affectedと同じ実行系でmutationを接続し、preloadと改善の手順を生成した写しのまま置く', async () => {
+test('mutationを省略したBunテストのrepoでは、applyが@mizchi/mutatorをreinのpackage.jsonと同じ固定版で入れ、check:affectedと同じ実行系でmutationを接続し、preloadのみを置く', async () => {
   await fixture(npmRepo(cliConfig), async (f) => {
     const { result, log } = await applyWithFakeNpm(f);
     expect(result.code, result.output).toBe(0);
@@ -86,12 +78,12 @@ test('mutationを省略したBunテストのrepoでは、applyが@mizchi/mutator
     expect(pkg.devDependencies).toEqual({ '@mizchi/mutator': mutatorVersion });
     expect(pkg.scripts.mutation).toBe(bunMutation);
     expect(result.output).toContain(`"mutation":${JSON.stringify(bunMutation)}`);
-    expect(await placedProcedure(f)).toBe(generatedProcedure);
+    expect(existsSync(join(f.repo, improveTestsPath))).toBe(false);
     expect(await placedPreload(f)).toBe(generatedPreload);
   });
 });
 
-test('mutationを省略したVitestのrepoでは、applyが@mizchi/mutatorを同じ固定版で入れ、nodeでmutationを接続し、改善の手順を置き、preloadを置かない', async () => {
+test('mutationを省略したVitestのrepoでは、applyが@mizchi/mutatorを同じ固定版で入れ、nodeでmutationを接続し、改善の手順とpreloadを置かない', async () => {
   await fixture(npmRepo(vitestConfig(cliConfig)), async (f) => {
     const { result, log } = await applyWithFakeNpm(f);
     expect(result.code, result.output).toBe(0);
@@ -100,21 +92,19 @@ test('mutationを省略したVitestのrepoでは、applyが@mizchi/mutatorを同
     expect(pkg.devDependencies).toEqual({ '@mizchi/mutator': mutatorVersion });
     expect(pkg.scripts.mutation).toBe(vitestMutation);
     expect(pkg.scripts['check:affected']).toBe('node scripts/rein/runtime.mjs affected');
-    expect(await placedProcedure(f)).toBe(generatedProcedure);
+    expect(existsSync(join(f.repo, improveTestsPath))).toBe(false);
     expect(existsSync(join(f.repo, preloadPath))).toBe(false);
   });
 });
 
-test('Vitestのrepoでmutationをtrueと明示すると、applyはmutationを接続し、apply --updateは改善の手順を置き直し、preloadを置かない', async () => {
+test('Vitestのrepoでmutationをtrueと明示すると、applyはmutationを接続し、apply --updateは改善の手順とpreloadを置かない', async () => {
   await fixture(npmRepo({ ...vitestConfig(cliConfig), mutation: true }), async (f) => {
     const { result } = await applyWithFakeNpm(f);
     expect(result.code, result.output).toBe(0);
     expect((await packageJson(f)).scripts.mutation).toBe(vitestMutation);
     commitFixture(f.repo, 'applied');
-    await unlink(join(f.repo, improveTestsPath));
-    commitFixture(f.repo, 'procedure removed');
     expectSuccess(run(f, [setup, 'apply', '--update', '--repo', f.repo]));
-    expect(await placedProcedure(f)).toBe(generatedProcedure);
+    expect(existsSync(join(f.repo, improveTestsPath))).toBe(false);
     expect(existsSync(join(f.repo, preloadPath))).toBe(false);
   });
 });
@@ -206,21 +196,18 @@ for (const [runner, runnerConfig] of runnerConfigs) {
   });
 }
 
-test('mutationを接続するrepoで、applyがlintの手順を置き、改善の手順とpreloadとlintの手順を消した後のapply --updateが3つを生成した写しのまま置く', async () => {
+test('mutationを接続するrepoで、apply --updateは消したpreloadを戻し、旧版の手順は上書きしない', async () => {
   await fixture(cliFiles, async (f) => {
     expectSuccess(applyFeedback(f, 'bun run check:affected', run));
-    expect(await readFile(join(f.repo, improveLintPath), 'utf8')).toBe(generatedLintProcedure);
-    await unlink(join(f.repo, improveTestsPath));
+    expect(existsSync(join(f.repo, improveLintPath))).toBe(false);
+    await writeFile(join(f.repo, improveLintPath), '利用者の手順');
     await unlink(join(f.repo, preloadPath));
-    await unlink(join(f.repo, improveLintPath));
     commitFixture(f.repo, 'installed before the procedure');
     const updated = expectSuccess(run(f, [setup, 'apply', '--update', '--repo', f.repo]));
-    expect(updated.output).toContain(`配置: ${improveTestsPath}`);
     expect(updated.output).toContain(`配置: ${preloadPath}`);
-    expect(updated.output).toContain(`配置: ${improveLintPath}`);
-    expect(await placedProcedure(f)).toBe(generatedProcedure);
+    expect(await readFile(join(f.repo, improveLintPath), 'utf8')).toBe('利用者の手順');
+    expect(existsSync(join(f.repo, improveTestsPath))).toBe(false);
     expect(await placedPreload(f)).toBe(generatedPreload);
-    expect(await readFile(join(f.repo, improveLintPath), 'utf8')).toBe(generatedLintProcedure);
   });
 });
 

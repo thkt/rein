@@ -3,4 +3,4 @@ name: improve-tests
 description: 導入済みのreinで変異を見逃すテストを改善する。
 ---
 
-packageで`cat scripts/rein/improve-tests.md`を読み、引数のモジュールに適用する。読めなければ変更せずsetup-reinでmutationの接続を案内する。引数がなければ尋ね、対話できなければ変更せず終了1。
+対象モジュールがなければ尋ねる。対話できなければ終了1。packageで`node scripts/rein/runtime.mjs improve start tests`（Bunならbun）を実行。proceedがfalseなら終了0、trueならstepsを対象に適用。失敗・steps未対応なら変更せずsetup-reinで導入状態を確認する。
