@@ -1,4 +1,4 @@
-export const reinVersion = '0.7.0';
+export const reinVersion = '0.7.1';
 import assert11 from "assert/strict";
 import { spawnSync as spawnSync5 } from "child_process";
 import { existsSync as existsSync6, mkdtempSync, rmSync as rmSync2, readFileSync as readFileSync3, realpathSync as realpathSync5 } from "fs";

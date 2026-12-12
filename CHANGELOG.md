@@ -2,6 +2,10 @@
 
 [更新手順](README.md#更新する) · [リリース日と関連PR](https://github.com/thkt/rein/releases) · [過去の検証条件と詳細](https://github.com/thkt/feedback-loop/blob/b10493236f1932f00203186eccad25c50c53d45f/CHANGELOG.md)
 
+## 0.7.1
+
+- 同じテスト変更で複数の変異を検出したとき、`improve body tests` が再検証した変異を一律に「既存テストで検出済み」とする問題を修正しました。変更後に差分なしで初めて検証した変異は「変更前の検出状況は未確認」と表示します。（[#480](https://github.com/thkt/rein/pull/480)）
+
 ## 0.7.0
 
 ### 更新のときに確認する点
