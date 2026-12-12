@@ -19,12 +19,12 @@ useGeneratedSkill();
 
 const runtime = 'scripts/rein/runtime.mjs';
 
-test('配布物と導入版の全ファイルが0.7.1のSHA-256と一致する', async () => {
+test('配布物と導入版のスクリプトが0.7.1のSHA-256と一致する', async () => {
   const root = resolve(import.meta.dir, '..');
   const plugin = 'plugins/setup-rein';
   const skill = join(plugin, 'skills/setup-rein');
   const paths = [join(plugin, 'hooks/commit-hook.mjs')];
-  for (const dir of [join(skill, 'scripts'), join(skill, 'references'), 'scripts/rein']) {
+  for (const dir of [join(skill, 'scripts'), 'scripts/rein']) {
     const entries = await readdir(join(root, dir), { recursive: true, withFileTypes: true });
     for (const entry of entries) {
       if (!entry.isDirectory()) {

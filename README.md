@@ -86,7 +86,7 @@ agy plugin install <clone した場所>/plugins/setup-rein
 
 プラグインを更新しても、対象 repo の`scripts/rein/`は古いバージョンのままです。対象 repo で`setup-rein`スキルを呼び、導入済みの実行部の更新を頼みます。スキルは[`apply --update`](plugins/setup-rein/skills/setup-rein/SKILL.md#導入済みのファイルを更新する)を実行し、`package.json`の scripts との差分を表示します。
 
-0.6.4 以前の`mutation.md`の例に沿って、エージェントの出力の`improve-tests: exit`か`improve-lint: exit`の行を読む shell で CI を組んだ対象 repo は、更新の後、その CI が常に非ゼロで終わります。改善の手順は、終わり方を最後の行に書かず、`improve finish`で渡すようになったためです。CI のコマンドを、[定期実行の手順](plugins/setup-rein/skills/setup-rein/references/mutation.md)の`improve run`の形へ替えます。
+0.6.4 以前の`mutation.md`の例に沿って、エージェントの出力の`improve-tests: exit`か`improve-lint: exit`の行を読む shell で CI を組んだ対象 repo は、更新の後、その CI が常に非ゼロで終わります。改善の手順は、終わり方を最後の行に書かず、`improve finish`で渡すようになったためです。CI のコマンドを、[定期実行の手順](#改善を定期実行する)の`improve run`の形へ替えます。
 
 ## 導入後の対象 repo
 
@@ -162,6 +162,18 @@ agy では、同じスクリプトが`run_command`の前の`PreToolUse`と後の
 
 hook を切るには、`.rein.json`に`"commitHook": false`を書きます。repo に commit されるので、チームの全員で揃います。手で置いた hook があれば外します。手動hookからの移行は[エージェントへの指示と引き継ぎ](plugins/setup-rein/skills/setup-rein/SKILL.md#エージェントへの指示と引き継ぎ)に従います。
 
+## 改善を定期実行する
+
+以下の例はエージェントが確認なしで既定ブランチに切り替え、commit、push、draft PR の作成まで行える設定です。全履歴を取得した専用の checkout で、同時に 1 件だけ実行してください。エージェントと `gh` の認証を済ませ、Git と PR への書き込み権限を用意します。作成した PR で CI を起動するには GitHub App などのトークンを使います。
+
+対象の package 直下で、目的とエージェントに合わせて次のうち 1 行を実行します。Bun runner では先頭の `node` を `bun` に替えます。`tests` は mutation を接続してから、対象と除外を Git の pathspec で指定します。`lint` は単独で使えます。
+
+```sh
+node scripts/rein/runtime.mjs improve run tests --module 'src/*.ts' --module ':!*.test.ts' -- claude -p --permission-mode bypassPermissions
+node scripts/rein/runtime.mjs improve run tests --module 'src/*.ts' --module ':!*.test.ts' -- codex exec --sandbox danger-full-access
+node scripts/rein/runtime.mjs improve run lint -- claude -p --permission-mode bypassPermissions
+```
+
 ## 開発
 
 CIは `proofs/*.lean` のモデルを検証します。`bun run check`は`models/records.qnt`の Quint のモデルを実行し、依存記録の規則が 3 つの不変条件を破らないことを確かめます。どちらのモデルも TypeScript 実装との対応は手作業で確認します。
@@ -169,7 +181,6 @@ CIは `proofs/*.lean` のモデルを検証します。`bun run check`は`models
 | 置き場所 | 内容 |
 | --- | --- |
 | `src/` | CLI と実行部の正本 |
-| [導入スキルのreferences](plugins/setup-rein/skills/setup-rein/references) | 手順書の正本 |
 | `models/` | Quint のモデル。依存記録の規則を、`check:affected`の複数回の実行と、その間の編集と commit で試す |
 | `tests/` | テスト。直下に`<対象>.test.ts`を置く |
 | `scripts/` | 生成（`build.ts`）や lint のスクリプト。`rein/`はこの repo へ`apply`で配置した導入版 |
