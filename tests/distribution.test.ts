@@ -3,7 +3,7 @@ import { createHash } from 'node:crypto';
 import { readFile, readdir, rm, writeFile } from 'node:fs/promises';
 import { join, relative, resolve } from 'node:path';
 import { isRecord } from './support/json.ts';
-import releasePinsKeptApartFromBuilds from './fixtures/distribution-0.7.0.json';
+import releasePinsKeptApartFromBuilds from './fixtures/distribution-0.7.1.json';
 import { files, header, installedFixture, run } from './support/rein-batch.ts';
 import {
   bunFailedLine,
@@ -19,7 +19,7 @@ useGeneratedSkill();
 
 const runtime = 'scripts/rein/runtime.mjs';
 
-test('配布物と導入版の全ファイルが0.7.0のSHA-256と一致する', async () => {
+test('配布物と導入版の全ファイルが0.7.1のSHA-256と一致する', async () => {
   const root = resolve(import.meta.dir, '..');
   const plugin = 'plugins/setup-rein';
   const skill = join(plugin, 'skills/setup-rein');
