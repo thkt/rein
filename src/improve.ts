@@ -2,18 +2,31 @@ import assert from 'node:assert/strict';
 import { execFile, spawn, spawnSync } from 'node:child_process';
 import { once } from 'node:events';
 import { existsSync, mkdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
-import { dirname, join, posix, relative, resolve } from 'node:path';
+import { dirname, join, posix, relative, resolve, sep } from 'node:path';
 import { isDeepStrictEqual, parseArgs, promisify } from 'node:util';
-import { readConfig } from './config.ts';
+import { fileURLToPath } from 'node:url';
+import { commandRunner } from './command.ts';
+import { readConfig, repoPath } from './config.ts';
 import { changesWithStatus, gitText } from './git.ts';
+import { acceptMutation, withEdits } from './improve-files.ts';
+import { pendingPath, preparePullRequest, requireSettled } from './improve-pr.ts';
 import { packageScripts } from './inspect.ts';
 import type { PackageManager } from './installed.ts';
 import { lockfileNames } from './lockfiles.ts';
 import { assertNoChangesOutsideImprovement } from './mutation.ts';
-import { assertObject, hasErrorCode, isRecord, readObject } from './values.ts';
+import {
+  assertRepoRelativePath,
+  tryRead,
+  assertObject,
+  hasErrorCode,
+  isRecord,
+  nonblank,
+  readJson,
+  readObject,
+} from './values.ts';
 
 const usage =
-  'improveは「improve start <tests|lint>」か「improve findings」か「improve ast-grep-init」か「improve body <tests|lint|review|report>」か「improve pr <tests|lint> --title <題> --body-file <本文のファイル> [--path <変えたパス>]...」か「improve run <tests|lint> [--module <モジュールのpathspec>]... -- <エージェントのコマンド>」か「improve finish tests --exit <0|1>」か「improve finish lint --exit <0|1> --body-file <報告のファイル>」の形で呼びます';
+  'improveは「improve start <tests|lint>」か「improve findings」か「improve accept --key <鍵> --reason <理由>」か「improve review <収集結果> --items <起点候補>」か「improve diagnose <件数>」か「improve verify <モジュール> --key <鍵> [--items <差分>]」か「improve apply lint --items <差分> -- <検査>」か「improve scan --module <モジュール> [--timeout-ms <ミリ秒>]」か「improve count <収集結果> --items <指摘>」か「improve ast-grep-init」か「improve body <tests|lint|review|report>」か「improve pr <tests|lint> --title <題> --body-file <本文のファイル> [--path <変えたパス>]...」か「improve run <tests|lint> [--module <モジュールのpathspec>]... -- <エージェントのコマンド>」か「improve finish tests --exit <0|1>」か「improve finish lint --exit <0|1> --body-file <報告のファイル>」の形で呼びます';
 
 const branchPrefixes = { tests: 'rein/improve-tests-', lint: 'rein/improve-lint-' } as const;
 
@@ -162,8 +175,8 @@ async function ghJson(root: string, args: string[]): Promise<unknown> {
   return JSON.parse(await gh(root, args));
 }
 
-function records(value: unknown) {
-  assert(Array.isArray(value), 'ghの出力が配列ではありません');
+function records(value: unknown, message = 'ghの出力が配列ではありません') {
+  assert(Array.isArray(value), message);
   return value.map((entry: unknown) => {
     assertObject(entry);
     return entry;
@@ -187,6 +200,7 @@ async function defaultBranch(root: string) {
 }
 
 async function start(root: string, kind: Kind, manager: PackageManager) {
+  requireSettled(root);
   const script = requiredScripts[kind];
   assert(
     typeof packageScripts(root)[script] === 'string',
@@ -428,29 +442,169 @@ async function findings(root: string) {
   return { merged, pullRequests, reverts };
 }
 
+function reviewOrigins(source: Record<string, unknown>, items: unknown) {
+  const merged = records(source.merged).map(({ number, headRefName, mergedAt }) => {
+    assert(
+      nonblank(headRefName) && nonblank(mergedAt) && Number.isFinite(Date.parse(mergedAt)),
+      'mergeしたPRの情報が不足しています',
+    );
+    return { number: prNumber(number), headRefName, time: Date.parse(mergedAt) };
+  });
+  const origins = new Map<string, (typeof merged)[number]>();
+  for (const { rule, pr } of records(items, '起点候補の配列が必要です')) {
+    assert(nonblank(rule), '規則名が必要です');
+    const candidate = merged.find((entry) => entry.number === pr);
+    assert(
+      candidate !== undefined && candidate.headRefName.startsWith(branchPrefixes.lint),
+      `改善のPRを確認できません: ${String(pr)}`,
+    );
+    const previous = origins.get(rule);
+    if (!previous || previous.time < candidate.time) {
+      origins.set(rule, candidate);
+    }
+  }
+  return [...origins].map(([rule, origin]) => ({
+    rule,
+    origin: origin.number,
+    prs: merged.filter((entry) => entry.time > origin.time).map((entry) => entry.number),
+  }));
+}
+
+function mutationItem(item: unknown, name: string) {
+  return (
+    isRecord(item) &&
+    nonblank(item.key) &&
+    nonblank(item.path) &&
+    Number.isSafeInteger(item.line) &&
+    nonblank(item.rule) &&
+    typeof item.original === 'string' &&
+    typeof item.replacement === 'string' &&
+    (name !== 'errors' || nonblank(item.reason))
+  );
+}
+
+function mutationList(stdout: string) {
+  const report: unknown = tryRead((): unknown => JSON.parse(stdout));
+  if (!isRecord(report)) {
+    return undefined;
+  }
+  for (const name of ['survived', 'uncovered', 'timedOut', 'errors']) {
+    const items = report[name];
+    if (!Array.isArray(items) || !items.every((item: unknown) => mutationItem(item, name))) {
+      return undefined;
+    }
+  }
+  return report;
+}
+
+function checkModule(root: string, path: string) {
+  assert(nonblank(path) && !path.startsWith('-'), usage);
+  assertRepoRelativePath(repoPath(root, path));
+}
+
+function runMutation(root: string, manager: PackageManager, args: string[], timeoutMs?: number) {
+  const run = commandRunner(fileURLToPath(import.meta.url), 'mutationを同じ引数で再実行');
+  const prefix =
+    manager === 'bun'
+      ? ['bun', 'run', 'mutation']
+      : [manager, '-s', 'run', 'mutation', ...(manager === 'npm' ? ['--'] : [])];
+  return run([...prefix, ...args], { cwd: root, stdout: 'capture', allowFailure: true, timeoutMs });
+}
+
+async function scanModules(
+  root: string,
+  manager: PackageManager,
+  modules: string[],
+  timeoutMs: number | undefined,
+) {
+  for (const path of modules) {
+    checkModule(root, path);
+  }
+  const results = [];
+  const incomplete = [];
+  for (const module of modules) {
+    // oxlint-disable-next-line no-await-in-loop
+    const { stdout, code, signal, timedOut } = await runMutation(
+      root,
+      manager,
+      [module],
+      timeoutMs,
+    );
+    const report = mutationList(stdout);
+    if (report) {
+      results.push({ module, report });
+    }
+    if (timedOut) {
+      incomplete.push({ module, reason: '時間切れ' });
+    } else if (code !== 0) {
+      incomplete.push({ module, reason: `終了${signal ?? code}` });
+    } else if (!report) {
+      incomplete.push({ module, reason: '一覧のJSONを読めません' });
+    }
+  }
+  if (incomplete.length > 0) {
+    process.exitCode = 1;
+  }
+  return { results, incomplete };
+}
+
+function prNumber(value: unknown) {
+  assert(
+    typeof value === 'number' && Number.isSafeInteger(value) && value > 0,
+    'PR番号は正の整数で指定してください',
+  );
+  return value;
+}
+
+function countFindings(source: Record<string, unknown>, items: unknown) {
+  const known = new Set(records(source.pullRequests).map((pr) => prNumber(pr.number)));
+  for (const revert of records(source.reverts)) {
+    assert(Array.isArray(revert.pullRequests), 'revertのPR番号の配列が必要です');
+    for (const number of revert.pullRequests) {
+      known.add(prNumber(number));
+    }
+  }
+  const groups = new Map<string, Set<number>>();
+  for (const item of records(items, '指摘の配列が必要です')) {
+    const { issue, pr } = item;
+    assert(nonblank(issue), '指摘の名前が必要です');
+    const number = prNumber(pr);
+    assert(known.has(number), `収集結果にないPRです: ${number}`);
+    const prs = groups.get(issue) ?? new Set<number>();
+    prs.add(number);
+    groups.set(issue, prs);
+  }
+  const counted = [...groups].map(([issue, prs]) => ({
+    issue,
+    prs: [...prs].sort((a, b) => a - b),
+  }));
+  return {
+    rules: counted.filter(({ prs }) => prs.length >= 2),
+    candidates: counted.filter(({ prs }) => prs.length === 1),
+  };
+}
+
 type PullRequest = { title: string; bodyFile: string; paths: string[] };
 
 const codeFile = /\.(?:[cm]?[jt]s|[jt]sx)$/;
 const configFile = /(?:^|\/)(?:\.[^/]+|[^/]+\.config\.[^/]+)$/;
 
-function fileOutsideCheckout(root: string, bodyFile: string) {
+function fileOutsideCheckout(root: string, bodyFile: string, option = '--body-file') {
   const top = realpathSync(gitText(root, ['rev-parse', '--show-toplevel']).trim());
   const body = realpathSync(resolve(root, bodyFile));
   assert(
-    relative(top, body).startsWith('..'),
-    `--body-fileはcheckoutの外に置いてください: ${bodyFile}`,
+    relative(top, body).startsWith('..' + sep),
+    `${option}はcheckoutの外に置いてください: ${bodyFile}`,
   );
   return body;
 }
 
-async function openPullRequest(
+async function checkPullRequest(
   root: string,
   kind: Kind,
   manager: PackageManager,
-  { title, bodyFile, paths }: PullRequest,
+  paths: string[],
 ) {
-  const body = fileOutsideCheckout(root, bodyFile);
-  assertBodyFilled(readFileSync(body, 'utf8'), kind);
   const feedback = spawnSync(manager, ['run', 'check:feedback'], {
     cwd: root,
     stdio: ['ignore', 2, 2],
@@ -472,25 +626,82 @@ async function openPullRequest(
     const undeclared = lintChangesOutsideDeclared(root, changed, paths);
     assert(undeclared.length === 0, `--pathに無い変更があります: ${undeclared.join(', ')}`);
   }
+}
+
+async function existingDraft(root: string, branch: string, base: string, commit: string) {
+  const matches = records(
+    await ghJson(root, [
+      'pr',
+      'list',
+      '--head',
+      branch,
+      '--state',
+      'all',
+      '--json',
+      'headRefName,headRefOid,baseRefName,isDraft,isCrossRepository,state,url',
+    ]),
+  );
+  if (matches.length === 0) {
+    return undefined;
+  }
+  const [pr] = matches;
+  assert(
+    matches.length === 1 &&
+      pr &&
+      pr.headRefName === branch &&
+      pr.headRefOid === commit &&
+      pr.baseRefName === base &&
+      pr.isDraft === true &&
+      pr.isCrossRepository === false &&
+      pr.state === 'OPEN' &&
+      nonblank(pr.url),
+    '既存PRが再開するdraft PRと一致しません',
+  );
+  return pr.url;
+}
+
+async function openPullRequest(
+  root: string,
+  kind: Kind,
+  manager: PackageManager,
+  { title, bodyFile, paths }: PullRequest,
+) {
+  const body = fileOutsideCheckout(root, bodyFile);
+  const bodyText = readFileSync(body, 'utf8');
+  assertBodyFilled(bodyText, kind);
+  if (!existsSync(pendingPath(root))) {
+    await checkPullRequest(root, kind, manager, paths);
+  }
   const base = await defaultBranch(root);
-  const branch = branchPrefixes[kind] + new Date().toISOString().replaceAll(/\D/g, '').slice(0, 14);
-  gitText(root, ['switch', '--create', branch]);
-  gitText(root, ['add', '--all', '--', ':/']);
-  gitText(root, ['commit', '--message', title]);
-  gitText(root, ['push', '--set-upstream', 'origin', branch]);
-  const url = await gh(root, [
-    'pr',
-    'create',
-    '--draft',
-    '--base',
-    base,
-    '--head',
-    branch,
-    '--title',
+  const { path, branch, commit, resuming, needsPush } = preparePullRequest(
+    root,
+    branchPrefixes[kind],
     title,
-    '--body-file',
-    body,
-  ]);
+    [base, bodyText, ...paths],
+  );
+  const existing = resuming ? await existingDraft(root, branch, base, commit) : undefined;
+  if (needsPush) {
+    assert(existing === undefined, '既存PRのbranchがoriginにありません');
+    gitText(root, ['push', '--set-upstream', 'origin', branch]);
+  }
+  assert(readFileSync(body, 'utf8') === bodyText, 'PRの本文が変わりました');
+  const url =
+    existing ??
+    (await gh(root, [
+      'pr',
+      'create',
+      '--draft',
+      '--base',
+      base,
+      '--head',
+      branch,
+      '--title',
+      title,
+      '--body-file',
+      body,
+    ]));
+  assert(nonblank(url), 'PRのURLを取得できません');
+  rmSync(path);
   return { branch, url: url.trim() };
 }
 
@@ -550,6 +761,7 @@ function readResult(path: string, kind: Kind) {
 }
 
 async function runAgent(root: string, kind: Kind, modulePathspecs: string[], command: string[]) {
+  requireSettled(root);
   const result = resultPath(root);
   rmSync(result, { force: true });
   gitText(root, ['fetch', 'origin']);
@@ -600,6 +812,10 @@ type Call = {
   manager: PackageManager;
   kind: string | undefined;
   options: {
+    reason?: string;
+    key?: string;
+    'timeout-ms'?: string;
+    items?: string;
     title?: string;
     'body-file'?: string;
     path?: string[];
@@ -615,6 +831,115 @@ const optionsWithin = ({ options }: Call, allowed: string[]) =>
   Object.keys(options).every((option) => allowed.includes(option));
 
 const actions: Record<string, (call: Call) => unknown> = {
+  accept(call) {
+    const { key, reason } = call.options;
+    assert(
+      call.kind === undefined &&
+        nonblank(key) &&
+        nonblank(reason) &&
+        optionsWithin(call, ['key', 'reason']),
+      usage,
+    );
+    return acceptMutation(call.root, key, reason);
+  },
+  apply(call) {
+    const {
+      root,
+      command,
+      options: { items },
+    } = call;
+    assert(
+      call.kind === 'lint' &&
+        nonblank(items) &&
+        command !== undefined &&
+        command.length > 0 &&
+        optionsWithin(call, ['items']),
+      usage,
+    );
+    return withEdits(root, 'lint', fileOutsideCheckout(root, items, '--items'), async () => {
+      const run = commandRunner(
+        fileURLToPath(import.meta.url),
+        '差分と検査を確認してimprove apply lintを再実行',
+      );
+      const { code, stdout } = await run(command, {
+        cwd: root,
+        stdout: 'capture',
+        allowFailure: true,
+      });
+      process.stderr.write(stdout);
+      assert(code === 0, '規則の検査に失敗しました');
+      return { applied: true };
+    });
+  },
+  async verify(call) {
+    const {
+      root,
+      manager,
+      kind,
+      options: { key, items },
+    } = call;
+    assert(nonblank(kind) && nonblank(key) && optionsWithin(call, ['key', 'items']), usage);
+    checkModule(root, kind);
+    return withEdits(
+      root,
+      'tests',
+      items === undefined ? undefined : fileOutsideCheckout(root, items, '--items'),
+      async () => {
+        const { stdout, code } = await runMutation(root, manager, [kind, '--key', key]);
+        const report: unknown = JSON.parse(stdout);
+        assertObject(report);
+        assert(report.key === key && nonblank(report.verdict), '指定した鍵の判定を読めません');
+        if (code !== 0 || report.verdict !== 'killed' || report.unobserved !== undefined) {
+          process.exitCode = 1;
+        }
+        return report;
+      },
+    );
+  },
+  scan(call) {
+    const { module: modules = [], 'timeout-ms': limit } = call.options;
+    assert(
+      call.kind === undefined &&
+        modules.length > 0 &&
+        optionsWithin(call, ['module', 'timeout-ms']),
+      usage,
+    );
+    const timeoutMs = limit === undefined ? undefined : Number(limit);
+    assert(
+      timeoutMs === undefined ||
+        (Number.isSafeInteger(timeoutMs) && timeoutMs > 0 && timeoutMs <= 2147483647),
+      usage,
+    );
+    return scanModules(call.root, call.manager, modules, timeoutMs);
+  },
+  diagnose(call) {
+    assert(nonblank(call.kind) && optionsWithin(call, []), usage);
+    const { invalid, valid, existing } = readObject(call.kind);
+    for (const count of [invalid, valid, existing]) {
+      assert(
+        typeof count === 'number' && Number.isSafeInteger(count) && count >= 0,
+        '診断の件数には0以上の整数が必要です',
+      );
+    }
+    assert(invalid !== 0 && valid === 0, '違反の例だけを報告する規則にしてください');
+    return { severity: existing === 0 ? 'error' : 'warning' };
+  },
+  review(call) {
+    const {
+      kind,
+      options: { items },
+    } = call;
+    assert(nonblank(kind) && nonblank(items) && optionsWithin(call, ['items']), usage);
+    return reviewOrigins(readObject(kind), readJson(items));
+  },
+  count(call) {
+    const {
+      kind,
+      options: { items },
+    } = call;
+    assert(nonblank(kind) && nonblank(items) && optionsWithin(call, ['items']), usage);
+    return countFindings(readObject(kind), readJson(items));
+  },
   findings(call) {
     assert(call.kind === undefined && optionsWithin(call, []), usage);
     return findings(call.root);
@@ -683,6 +1008,10 @@ export function improve(root: string, args: string[], manager: PackageManager) {
     args: separator === -1 ? args : args.slice(0, separator),
     allowPositionals: true,
     options: {
+      reason: { type: 'string' },
+      key: { type: 'string' },
+      'timeout-ms': { type: 'string' },
+      items: { type: 'string' },
       title: { type: 'string' },
       'body-file': { type: 'string' },
       path: { type: 'string', multiple: true },
@@ -693,7 +1022,9 @@ export function improve(root: string, args: string[], manager: PackageManager) {
   const [action = '', kind, ...rest] = positionals;
   const handler = Object.hasOwn(actions, action) ? actions[action] : undefined;
   assert(
-    handler !== undefined && rest.length === 0 && (command === undefined || action === 'run'),
+    handler !== undefined &&
+      rest.length === 0 &&
+      (command === undefined || action === 'run' || action === 'apply'),
     usage,
   );
   return handler({ root, manager, kind, options, command });

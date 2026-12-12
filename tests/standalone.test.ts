@@ -116,13 +116,19 @@ test('プラグインのhooks.jsonは、Bashの前と後と失敗の後にhooks/
   expect(existsSync(join(pluginRoot, 'hooks/commit-hook.mjs'))).toBe(true);
 });
 
-test('improve-testsスキルが従わせる手順のパスは、applyが導入先へ置く改善の手順のパスと一致する', async () => {
+test('improve-testsスキルは導入版を読み、未導入なら何も書かずに失敗する', async () => {
   const body = await readFile(join(pluginSkills, 'improve-tests/SKILL.md'), 'utf8');
-  const paths = [...body.matchAll(/`([^`]*improve-tests\.md)`/g)].map((match) => String(match[1]));
-  expect(paths.length).toBeGreaterThan(0);
-  for (const path of paths) {
-    expect(path).toBe(improveTestsPath);
-  }
+  const path = /`cat ([^`]+)`/.exec(body)?.[1];
+  assert(path === improveTestsPath);
+  await fixture(files, async (f) => {
+    const read = () => spawnSync('cat', [path], { cwd: f.repo, encoding: 'utf8' });
+    expect(read().status).toBe(1);
+    expect(git(f.repo, 'status', '--porcelain')).toBe('');
+    expectSuccess(applyFeedback(f, 'bun run check:affected'));
+    const result = read();
+    expect(result.status).toBe(0);
+    expect(result.stdout).toBe(await improveTestsProcedure());
+  });
 });
 
 test('手順書・SKILL.md・READMEのリンクは、実在するファイルとその見出しを指す', async () => {
@@ -164,7 +170,7 @@ async function improveTestsProcedure() {
   return bundledReference('improve-tests.md');
 }
 
-async function mutationUsageForms() {
+test('mutationは一覧と鍵指定の使い方を表示する', async () => {
   const usage = spawnSync(process.execPath, [join(setup, '../runtime.mjs'), 'mutation'], {
     cwd: tmpdir(),
     encoding: 'utf8',
@@ -174,9 +180,11 @@ async function mutationUsageForms() {
   const forms = [...usage.stderr.matchAll(/「(mutation [^」]+)」/g)].map((match) =>
     String(match[1]),
   );
-  expect(forms, usage.stderr).toHaveLength(2);
-  return forms;
-}
+  expect(forms, usage.stderr).toEqual([
+    'mutation <モジュール> [--with-assurance]',
+    'mutation <モジュール> --key <鍵> [--with-assurance]',
+  ]);
+});
 
 function formPattern(form: string) {
   const pattern = form
@@ -200,25 +208,14 @@ function formPattern(form: string) {
   return new RegExp(`^${pattern}$`);
 }
 
-test('導入先に置く改善の手順は、ほかの手順書へのリンクを持たず、mutationの呼び方がruntimeの使い方の表示と一致し、鍵を単一引用符で囲む', async () => {
+test('導入先に置く改善の手順は、ほかの手順書へのリンクを持たず、scanとverifyを使い、鍵を単一引用符で囲む', async () => {
   const procedure = await improveTestsProcedure();
   expect(procedure).toContain('# テストの改善の手順');
   expect(procedure).not.toMatch(/\]\((?!https:)[^)]*\)/);
 
-  const forms = await mutationUsageForms();
-  expect(procedure).toMatch(/--key '<[^>]+>'/);
+  expect(procedure).toContain("`improve scan --module '<モジュール>'`");
+  expect(procedure).toContain("`improve verify <モジュール> --key '<鍵>'`");
   expect(procedure).not.toMatch(/--key <[^>]+>/);
-  const unquoted = procedure.replaceAll(/'(<[^>]+>)'/g, '$1');
-  for (const form of forms) {
-    expect(unquoted).toContain(`\`${form.replaceAll(/ \[[^\]]+\]/g, '')}\``);
-  }
-  const written = [...procedure.matchAll(/`(mutation [^`]+)`/g)].map((match) => String(match[1]));
-  for (const call of written) {
-    expect(
-      forms.some((form) => form === call || formPattern(form).test(call)),
-      `runtimeの使い方の表示にない呼び方: ${call}`,
-    ).toBe(true);
-  }
 });
 
 test('導入先に置くlintの手順は、見出しを持ち、ほかの手順書へのリンクを持たない', async () => {
@@ -264,7 +261,7 @@ async function improveUsageForms() {
   const forms = [...usage.stderr.matchAll(/「(improve [^」]+)」/g)].map((match) =>
     String(match[1]),
   );
-  expect(forms, usage.stderr).toHaveLength(8);
+  expect(forms, usage.stderr).toHaveLength(15);
   return forms;
 }
 

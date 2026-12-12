@@ -178,13 +178,11 @@ CIは `proofs/*.lean` のモデルを検証します。`bun run check`は`models
 | `scripts/` | 生成（`build.ts`）や lint のスクリプト。`rein/`はこの repo へ`apply`で配置した導入版 |
 | `plugins/setup-rein/` | プラグイン。スキルの`scripts/`は生成物 |
 
-`src/`または手順の正本（`improve-tests.md`、`improve-lint.md`）を変更したら`bun run build:rein`で再生成します。`bun run check`は、静的検査、生成物と正本の照合、全テストを実行します。全テストは 4 並列で実行します。`--parallel`の値を省くと CPU のコア数になり、コア数と同じ並列数では 4 並列より遅くなるためです。
+正本やプラグインの版を変えたら `bun run build:rein` で同梱版と導入版を再生成し、`bun run check` で検査します。リリース時は同じ PR で `plugins/setup-rein/.claude-plugin/plugin.json` の `version` と[変更履歴](CHANGELOG.md)を更新します。
 
-テストファイルを個別に実行するときは、`bun test ./tests/<ファイル名>`を使います。テストのタイムアウトは、フラグや preload でなく、テストのファイルの中にあります。各テストファイルは最上位で`useDefaultTimeout()`を呼び、既定のタイムアウトを 60 秒にします。このため、`bun test`を直接呼んでも、`bun run test`と`check:affected`と同じタイムアウトで動きます。
+テストを個別に実行するには `bun test ./tests/<ファイル名>` を使います。新しいテストファイルでは最上位で `useDefaultTimeout()` を呼びます。
 
-`bun run mutation <モジュール>`は、モジュールの壊し方の一覧を出します。一覧が判定するのは、`src/`を直接 import するテストだけです。CLI を子プロセスで起動するテストが通る場所の壊し方には、一覧で`childProcess: true`が付きます。`childProcess: true`の壊し方は、`bun run mutation <モジュール> --key '<鍵>'`で 1 件ずつ判定できます。1 件の判定には、全テストを 1 回走らせる時間がかかります。
-
-バージョンを上げるときは、`plugins/setup-rein/.claude-plugin/plugin.json`の`version`と[変更履歴](CHANGELOG.md)を同じ PR で変えます。生成物の先頭にバージョンを書くので、`version`を変えたら`bun run build:rein`で再生成します。このコマンドは導入版の`scripts/rein/`も書きます。
+`bun run mutation <モジュール>` の一覧は直接 import したテストで判定します。`childProcess: true` の項目は `bun run mutation <モジュール> --key '<鍵>'` で 1 件ずつ確かめます。各回に全テスト 1 回分の時間がかかります。
 
 Bun のバージョンは`package.json`の`packageManager`、Node.js のバージョンは`.node-version`で固定しています。CI も同じファイルを読みます。`~/.bun`へ書き込めないサンドボックスでは、`bun install --frozen-lockfile --ignore-scripts --cache-dir=<書ける場所>`で依存を導入します。
 

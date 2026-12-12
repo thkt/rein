@@ -15,10 +15,15 @@
   "dependencies": [
     {
       "inputs": [
+        "plugins/setup-rein/skills/improve-tests/SKILL.md",
         "plugins/setup-rein/skills/setup-rein/SKILL.md",
         "plugins/setup-rein/skills/setup-rein/references/*.md"
       ],
       "tests": ["tests/standalone.test.ts"]
+    },
+    {
+      "inputs": ["plugins/setup-rein/skills/setup-rein/references/mutation.md"],
+      "tests": ["tests/improve.test.ts"]
     },
     {
       "inputs": ["CHANGELOG.md", "plugins/setup-rein/.claude-plugin/plugin.json"],

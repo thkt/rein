@@ -1,46 +1,31 @@
-# ツールの選定と静的検査
+# 既存の検査範囲を保ち、不足する静的検査を選ぶ
+
+`inspect`と通常check・CIを照合する。採用する機能は導入版のhelpとschemaで確かめる。
 
 | 既存構成 | 選び方 |
 | --- | --- |
-| ESLint・Prettier | 設定・プラグインを再利用する。型情報やimportを使うlintはプロジェクト全体の情報を保つ |
-| Biome | 既存のformatter・lint対象と規則を確認し、同じ対象へOxlint・Oxfmtを重ねない |
-| Bunの整形 | 固定runtimeの書込みなし検査を利用する。対象のバージョンの機能を確認する |
-| 未導入のJS／TS | Oxlint・Oxfmtを候補にし、必要な規則・対象拡張子と互換性を確認する |
-| 型検査 | 既存tsconfig・生成物・プロジェクト単位を保つ。Bunでは[内蔵型検査](#bun内蔵の型検査を接続する)の機能・互換性を確認して接続する。準備に含まれる型検査をfeedbackで重ねない |
-| fallow | entry・framework・生成物・動的利用を専用設定へ反映する。未使用コード・依存・循環の採否と解析完了を確認する。生成物の`scripts/rein/`を解析から外す場合は、`apply`が入れた`@mizchi/mutator`も未使用の依存の検査から外す。`@mizchi/mutator`は`scripts/rein/runtime.mjs`だけが実行時に解決して起こすためである |
+| ESLint・Prettier | 設定とプラグインを再利用する |
+| Biome | 同じ対象へOxlint・Oxfmtを重ねない |
+| Bunの整形 | 固定版で書き込みなしの検査を使う |
+| 未導入のJS／TS | 規則・対象拡張子が合えばOxlint・Oxfmtを候補にする |
+| fallow | entry・framework・生成物・動的利用を反映し、未使用・循環・重複・複雑度の採否を個別に決める。`scripts/rein/`を除外した場合はそこからだけ起動する`@mizchi/mutator`も未使用依存の検査から外す |
 
-バージョンは導入のたびに配布元のregistryで調べる。対象repoと利用者のpackage manager設定（公開後の待機期間、registryの指定など）を満たす最新の安定版から、必要な機能と互換性を確認して選ぶ。設定を満たすバージョンがなければ、設定を回避せず人へ判断を戻す。
+対象repoと利用者の設定に従い、配布元registryの公開日時を版ごとのJSONに保存する。`tools --repo /absolute/project --published <JSON> --before <待機期間を引いた日時>`で候補を取り、互換性を新しい順に確かめる。候補がなければ制限を回避せず利用者に相談する。
 
-依存は対象repoのdevDependenciesへ固定バージョンで置く。スキルのnode_modules、グローバルツール、毎回取得する最新版に日常実行を依存させない。runtime付属機能にはruntimeの固定を使う。npmは既存package-lock、pnpmは既存pnpm-lock、Bunは既存Bun lockを更新し、通常の固定依存インストールから起動を確認する。
+不足分は固定版をdevDependenciesに置き、既存lockfileを更新する。通常の固定依存インストールで起動を確認する。runtime付属機能はruntimeの版を固定する。
 
 ## 変更ファイルに整形検査をかける
 
-対象packageのscriptから `node scripts/rein/runtime.mjs changed --ext .ts,.tsx -- prettier --check` のように呼ぶ。Bunテストでは実行系を `bun` にする。formatterは書き込みなしで実行する。flat configのESLintで無視対象を明示した警告が出る場合は `--no-warn-ignored` を付ける。
+`node scripts/rein/runtime.mjs changed --ext .ts,.tsx -- prettier --check`のように呼ぶ。Bunテストなら`bun`、Gitルート基準のlintなら区切りの前に`--git-root`を使う。flat configのESLintで無視対象の警告が出たら`--no-warn-ignored`を付ける。
 
-Gitのルートより下のpackageへ導入し、lintをGitのルートから実行する前提で設定しているrepo（抑制ファイルのキーがGitのルートからのパスである場合など）では、最初の`--`の前に`--git-root`を足す。コマンドはGitのルートで動き、packageの中の変更だけをGitのルートからのパスで受け取る。
+導入したブランチで、対象が0件のときにコマンドを実行しないことを確かめるには、導入の変更をcommitし、最初の`--`の前に`--base HEAD`を足して直接実行する。
 
-導入したブランチで、対象が0件のときにコマンドを実行しないことを確かめるには、導入の変更をcommitし、scriptの呼び出しの最初の`--`の前に`--base HEAD`を足して直接実行する。
+変更ファイルへの限定は整形とファイル内で閉じる規則だけ。型・import・参照関係や判断できない検査は全体を保つ。`check:feedback`は診断専用とし、自動修正や削除を行わず、解析不完全を成功扱いしない。大量の既存違反や必須検査の省略は影響を示し利用者に相談する。
 
-lintのファイル内規則だけを変更ファイルへ限定する。型・importの検査、型検査、fallowの参照関係は、変更ファイルだけへ狭めない。安全な限定を確認できなければ全件のまま接続する。fallowの重複・複雑度等の追加レポートは個別に採否を決め、全機能を必須化しない。
+## 型検査の構成
 
-`check:feedback`は診断だけを行う。formatterの`--check`、lintの修正なしの操作を使い、自動修正は`format`・`lint:fix`等へ分ける。fallow候補からコードを自動削除しない。解析不完全を終了0へ補正しない。初回の既存違反や整形差分が大きい場合は量と影響を示し、合意範囲へ照合する。大量のignoreで通さない。必須検査を省く必要や大規模移行は人へ判断を戻す。
+Bunを日常利用する場合だけ固定版の`bun check --no-script`を候補にする。型検査パッケージを増やさず、NodeだけのrepoにはBunを入れない。既存の型定義・診断との違いが解消しなければ既存の検査を使う。
 
-公式の機能参照は[Oxlint](https://oxc.rs/docs/guide/usage/linter)、[Oxfmt](https://oxc.rs/docs/guide/usage/formatter)、[fallow](https://fallow.tools/docs/)を使う。Webの現行説明と導入したバージョンが一致するとは限らないため、ローカルのバージョン・help・schemaへ照合する。
-
-## Bun内蔵の型検査を接続する
-
-Bunを日常実行に使うrepoでは、固定したBunの`bun check --no-script`を反復中の型検査の候補にする。追加の型検査パッケージは導入しない。npm・pnpmとNodeだけで動くrepoにはBunを追加せず、既存の型検査を保つ。
-
-### 既存の検査範囲を保つ
-
-既存package scriptsと実際の準備処理・CIを読み、型検査が使うtsconfig、CLIの上書きオプション、生成物、project references、型テスト、補助スクリプトの検査を確認する。`files`・`include`・`exclude`・`extends`と参照先を維持し、テストからimportされないソースやassuranceも型検査から落とさない。関連テストの選択集合や変更ファイルの一覧を、型検査の対象に流用しない。
-
-内蔵型検査には`--no-script`を付け、同名のpackage scriptや全体checkの再帰起動を避ける。`-p`で既存のtsconfigを指定し、既存が参照先も検査する`tsc -b`なら`-b`を使う。複数の独立したtsconfigは、それぞれ実行する。型検査では生成物が出ないため、既存の型生成・build・codegen・framework専用検査は保つ。
-
-固定Bunの機能と既存TypeScriptの設定・型定義・診断を照合し、差が未解決なら既存の型検査を使う。検査を通す目的でstrictnessを下げたり、対象や診断を除外したりしない。既存の全体check・CIの型検査は保ち、その置換は別の合意と検証で扱う。
-
-### 準備処理か反復コマンドへ接続する
-
-codegenが必要なら生成後に型検査を実行する。
-
-記録器`record-modules.ts`はBunの型定義を使う。対象repoに`@types/bun`がない場合、記録器を型検査の対象へ入れると型エラーになる。記録器を型検査から外す場合は、生成元で型検査済みであることを確認する。記録器も型検査する場合は、`@types/bun`を固定Bunと同じバージョンで導入し、その追加を依存の変更として扱う。
+- 既存のtsconfig・CLI引数・参照先・型テスト・補助スクリプト・assurance・未importのソースを保つ。独立した設定ごとに`-p`、既存が`tsc -b`なら`-b`を使う。
+- 型生成やcodegenの後に検査し、準備とfeedbackで重複させない。build・framework専用検査・全体check・CIを保ち、厳しさを下げない。
+- `record-modules.ts`を除外するなら生成元の型検査を確認する。含めるなら固定Bunと同じ版の`@types/bun`が必要で、追加は依存変更として扱う。

@@ -4,6 +4,7 @@ import { existsSync, mkdtempSync, rmSync, readFileSync, realpathSync } from 'nod
 import { tmpdir } from 'node:os';
 import { isAbsolute, join } from 'node:path';
 import { bunfigHasSettingsOutsideInstall } from './bunfig.ts';
+import { fullVariable } from './changes.ts';
 import { classification } from './classification.ts';
 import { readConfig } from './config.ts';
 import type { FeedbackConfig } from './config.ts';
@@ -23,10 +24,30 @@ import { readBunSuites } from './bun-report.ts';
 import { commandRunner, FailureAlreadyReported } from './command.ts';
 import { testTargets } from './test-targets.ts';
 import { unreadInputs } from './unread-inputs.ts';
-import { errorMessage, hasErrorCode, shellQuote, versionAtLeast } from './values.ts';
+import { readObject, errorMessage, hasErrorCode, shellQuote, versionAtLeast } from './values.ts';
 
 declare const minimumBun: string;
 declare const mutatorVersion: string;
+
+function publicationTime(value: unknown) {
+  assert(
+    typeof value === 'string' &&
+      /T.*(Z|[+-]\d\d:\d\d)$/.test(value) &&
+      Number.isFinite(Date.parse(value)),
+    '公開日時と期限にはタイムゾーン付きの日時が必要です',
+  );
+  return Date.parse(value);
+}
+
+function toolVersions(path: string, before: string) {
+  const cutoff = publicationTime(before);
+  const versions = Object.entries(readObject(path))
+    .filter(([version, time]) => /^\d+\.\d+\.\d+$/.test(version) && publicationTime(time) <= cutoff)
+    .map(([version]) => version)
+    .sort((a, b) => Bun.semver.order(b, a));
+  assert(versions.length > 0, '期限までに公開された安定版がありません');
+  console.log(JSON.stringify({ versions }));
+}
 
 function install(root: string, inspected: ManagedInspection, packages: string[]) {
   assert(packages.length > 0, '--package NAME@固定バージョンを指定してください');
@@ -359,6 +380,11 @@ const usage = `使い方: bun setup.mjs <操作> --repo <package.jsonがある�
                 --linter <oxlint|biome|eslint>
                 --lint-path <lintのコマンドが検査するパスの--repoからの相対パス>（複数指定可、--linterと併用）
 
+  tools  registryの公開日時から採用できる安定版の候補を新しい版から表示します
+         --published <版をキー、公開日時を値とするJSONファイル> --before <待機期間を引いた日時。UTCか時差付き、当該日時を含む>
+
+  verify  分類・全quality・feedbackを順に実行し、未観測の入力をJSONで表示します。テストの依存記録を更新します
+
   unread-inputs  Gitが持つファイルと未追跡のファイルのうち、どのテストも読まず、設定にも当たらないものをJSONで表示します。ファイルは変更しません
 
 共通:
@@ -401,6 +427,8 @@ async function setup(argv: string[]) {
   const {
     '--repo': [root = ''] = [],
     '--feedback-command': [feedback = ''] = [],
+    '--published': [published = ''] = [],
+    '--before': [before = ''] = [],
     '--package': packages = [],
     '--tsconfig': tsconfigs = [],
     '--linter': [linter] = [],
@@ -432,6 +460,25 @@ async function setup(argv: string[]) {
       '--linter',
       '--lint-path',
     ),
+    tools: setupOperation(() => toolVersions(published, before), '--published', '--before'),
+    verify: setupOperation(async (repo) => {
+      const { packageManager } = inspectManaged(repo);
+      const run = setupRunner('setup.mjs verifyを同じ引数で再実行');
+      async function check(script: string, env = process.env) {
+        const { code, stdout } = await run([packageManager, 'run', script], {
+          cwd: repo,
+          stdout: 'capture',
+          allowFailure: true,
+          env,
+        });
+        assert(code === 0, `${script}が失敗しました\n${stdout}`);
+      }
+      await check('check:classification');
+      const full = { ...process.env, [fullVariable]: '1' };
+      await check('check:affected', full);
+      await check('check:feedback', full);
+      console.log(JSON.stringify({ unreadInputs: await unreadInputs(repo, run) }, null, 2));
+    }),
     'unread-inputs': setupOperation(async (repo) => {
       const run = setupRunner('setup.mjs unread-inputsを同じ引数で再実行');
       console.log(JSON.stringify(await unreadInputs(repo, run), null, 2));
@@ -441,7 +488,7 @@ async function setup(argv: string[]) {
   const definition = Object.hasOwn(operations, operation) && operations[operation];
   assert(
     definition !== false && definition !== undefined,
-    '操作はinspect・install・apply・compare-tests・test-targets・unread-inputsです',
+    '操作はinspect・install・apply・compare-tests・test-targets・unread-inputs・verify・toolsです',
   );
   for (const [key, supplied] of values) {
     assert(

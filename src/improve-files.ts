@@ -1,0 +1,171 @@
+import assert from 'node:assert/strict';
+import {
+  realpathSync,
+  fchmodSync,
+  lstatSync,
+  readFileSync,
+  writeFileSync,
+  renameSync,
+  rmSync,
+  openSync,
+  closeSync,
+} from 'node:fs';
+import { dirname, join, posix } from 'node:path';
+import { matchesAny, readConfig, mutantsRecordFile } from './config.ts';
+import {
+  assertRepoRelativePath,
+  assertObject,
+  isRecord,
+  nonblank,
+  readJson,
+  errorMessage,
+} from './values.ts';
+
+function contents(path: string) {
+  const stat = lstatSync(path, { throwIfNoEntry: false });
+  if (!stat) {
+    return null;
+  }
+  assert(stat.isFile() && stat.nlink === 1, `通常のファイルだけを変更できます: ${path}`);
+  const bytes = readFileSync(path);
+  const text = bytes.toString('utf8');
+  assert(Buffer.from(text).equals(bytes), `UTF-8のファイルが必要です: ${path}`);
+  return text;
+}
+
+export function replace(path: string, before: string | null, after: string | null, mode?: number) {
+  const lock = path + '.rein-lock';
+  const originalMode = mode ?? lstatSync(path, { throwIfNoEntry: false })?.mode;
+  const fd = openSync(lock, 'wx', 0o600);
+  let moved = false;
+  try {
+    if (after !== null) {
+      writeFileSync(fd, after);
+      if (originalMode !== undefined) {
+        fchmodSync(fd, originalMode & 0o777);
+      }
+    }
+    assert(contents(path) === before, `実行中にファイルが変わりました: ${path}`);
+    if (after === null) {
+      rmSync(path);
+    } else {
+      renameSync(lock, path);
+      moved = true;
+    }
+  } finally {
+    closeSync(fd);
+    if (!moved) {
+      rmSync(lock, { force: true });
+    }
+  }
+}
+
+export function acceptMutation(root: string, key: string, reason: string) {
+  const path = join(root, mutantsRecordFile);
+  const before = contents(path);
+  const records: unknown = JSON.parse(before ?? '{}');
+  assert(isRecord(records), `${mutantsRecordFile}の形式が不正です`);
+  for (const [name, entry] of Object.entries(records)) {
+    assert(isRecord(entry) && typeof entry.reason === 'string', `記録の理由を読めません: ${name}`);
+  }
+  if (Object.hasOwn(records, key)) {
+    const previous = records[key];
+    assert(isRecord(previous) && previous.reason === reason, `別の理由で記録されています: ${key}`);
+    return { added: false };
+  }
+  const prefix = before?.trimEnd().slice(0, -1).trimEnd() ?? '{';
+  const separator = Object.keys(records).length ? ',' : '';
+  replace(
+    path,
+    before,
+    `${prefix}${separator}\n  ${JSON.stringify(key)}: ${JSON.stringify({ reason })}\n}\n`,
+  );
+  return { added: true };
+}
+
+const lintFile =
+  /(?:^|\/)(?:\.(?:oxlint|eslint)rc(?:\.[\w]+)?|(?:eslint|oxlint)\.config\.[\w]+|biome\.jsonc?|sgconfig\.ya?ml)$|(?:^|\/)(?:ast-grep|rules|rule-tests)\/.+\.ya?ml$/;
+
+function checkLocation(path: string) {
+  assert(realpathSync(dirname(path)) === dirname(path), `リンク先には書き込めません: ${path}`);
+}
+
+function plannedEdits(root: string, kind: 'tests' | 'lint', file: string) {
+  const edits = readJson(file);
+  assert(Array.isArray(edits) && edits.length > 0, '空でない差分の配列が必要です');
+  const globs = kind === 'tests' ? readConfig(root).testGlobs : undefined;
+  const paths = new Set<string>();
+  return edits.map((edit: unknown) => {
+    assertObject(edit);
+    const { path, before, after } = edit;
+    assert(
+      nonblank(path) && posix.normalize(path) === path && !paths.has(path),
+      '差分のパスが不正か重複しています',
+    );
+    paths.add(path);
+    assertRepoRelativePath(path);
+    assert(
+      !/(^|\/)(\.git|\.github|node_modules)(\/|$)/i.test(path),
+      `変更できないパスです: ${path}`,
+    );
+    assert(
+      globs ? matchesAny(path, globs) && after !== null : lintFile.test(path),
+      `対象外の変更です: ${path}`,
+    );
+    assert(
+      (before === null || typeof before === 'string') &&
+        (after === null || typeof after === 'string') &&
+        before !== after,
+      'beforeとafterには変更前後の全文か不在を表すnullが必要です',
+    );
+    const target = join(root, path);
+    checkLocation(target);
+    assert(contents(target) === before, `変更前の内容が一致しません: ${path}`);
+    return { target, before, after, mode: lstatSync(target, { throwIfNoEntry: false })?.mode };
+  });
+}
+
+function restore(edits: ReturnType<typeof plannedEdits>) {
+  const conflicts = [];
+  for (const { target, before, after, mode } of edits.reverse()) {
+    try {
+      checkLocation(target);
+      replace(target, after, before, mode);
+    } catch (error) {
+      conflicts.push(errorMessage(error));
+    }
+  }
+  assert(conflicts.length === 0, `復元できない変更があります: ${conflicts.join('、')}`);
+}
+
+export async function withEdits<T>(
+  root: string,
+  kind: 'tests' | 'lint',
+  file: string | undefined,
+  check: () => Promise<T>,
+) {
+  if (file === undefined) {
+    return check();
+  }
+  const edits = plannedEdits(root, kind, file);
+  const applied = [];
+  let keep = false;
+  try {
+    for (const edit of edits) {
+      checkLocation(edit.target);
+      replace(edit.target, edit.before, edit.after);
+      applied.push(edit);
+    }
+    const result = await check();
+    for (const { target, after } of edits) {
+      checkLocation(target);
+      assert(contents(target) === after, `検査中にファイルが変わりました: ${target}`);
+    }
+    keep = process.exitCode === undefined || process.exitCode === 0;
+    return result;
+  } finally {
+    if (!keep) {
+      restore(applied);
+    }
+  }
+}

@@ -100,14 +100,112 @@ function bunfigHasSettingsOutsideInstall(root) {
   }
   return !1;
 }
+import { spawnSync } from "child_process";
+var bufferLimit = 67108864, gitError = (args, stderr) => Error(`git ${args.join(" ")} failed: ${stderr}`);
+function gitSync(cwd, args, env) {
+  return spawnSync("git", args, { cwd, encoding: "utf8", env, maxBuffer: bufferLimit });
+}
+function gitText(cwd, args) {
+  const result = gitSync(cwd, args);
+  if (result.error !== void 0)
+    throw gitError(args, result.error.message);
+  if (result.status !== 0)
+    throw gitError(args, result.stderr);
+  return result.stdout;
+}
+function gitOutput(root, args, env) {
+  const result = gitSync(root, args, env);
+  return result.status === 0 && result.error === void 0 ? result.stdout.trim() : void 0;
+}
+function defaultBase(root) {
+  const verified = (ref) => gitOutput(root, ["rev-parse", "--verify", "--quiet", ref]), remoteHead = gitOutput(root, [
+    "symbolic-ref",
+    "--quiet",
+    "--short",
+    "refs/remotes/origin/HEAD"
+  ]);
+  if (remoteHead !== void 0 && remoteHead !== "") {
+    const commit = verified(`refs/remotes/${remoteHead}`);
+    return commit !== void 0 && commit !== "" ? { base: remoteHead, commit } : { base: null, reason: `origin/HEAD\u306E\u6307\u3059\u5148\u306E${remoteHead}\u304C\u3042\u308A\u307E\u305B\u3093` };
+  }
+  for (const [prefix, label] of [
+    ["refs/remotes/origin/", "origin/"],
+    ["refs/heads/", ""]
+  ]) {
+    const found = ["main", "master"].flatMap((name) => {
+      const commit = verified(`${prefix}${name}`);
+      return commit !== void 0 && commit !== "" ? [{ base: `${label}${name}`, commit }] : [];
+    });
+    if (found.length === 1 && found[0])
+      return found[0];
+    if (found.length > 1)
+      return { base: null, reason: `${label}main\u3068${label}master\u306E\u4E21\u65B9\u304C\u3042\u308A\u307E\u3059` };
+  }
+  return { base: null, reason: "origin/HEAD\u304C\u306A\u304F\u3001main\u3082master\u3082\u3042\u308A\u307E\u305B\u3093" };
+}
+import { existsSync as existsSync2 } from "fs";
+import { dirname as dirname3, join as join4, relative, sep } from "path";
+import { mkdirSync, writeFileSync } from "fs";
+import { dirname as dirname2, join as join3 } from "path";
+var packageManagers = ["bun", "npm", "pnpm"], installedDirectory = "scripts/rein", runtimePath = `${installedDirectory}/runtime.mjs`, recorderPath = `${installedDirectory}/record-modules.ts`, improveTestsPath = "scripts/rein/improve-tests.md", improveLintPath = "scripts/rein/improve-lint.md", mutationPreloadPath = `${installedDirectory}/mutation-preload.ts`, packageManagerToken = "__REIN_TARGET_PACKAGE_MANAGER__";
+function generatedVersion(body) {
+  return /^\/\/ \u30D0\u30FC\u30B8\u30E7\u30F3: (\d+\.\d+\.\d+)\s*$/.exec(body.split(`
+`, 2)[1] ?? "")?.[1];
+}
+function installedFiles(readSkillFile, packageManager, runner, mutation) {
+  const bun = runner === "bun", runtime = readSkillFile("scripts/runtime.mjs").replaceAll(packageManagerToken, packageManager), files = new Map([[runtimePath, runtime]]);
+  for (const [target, source, enabled] of [
+    [recorderPath, "scripts/record-modules.ts", bun],
+    [mutationPreloadPath, "scripts/mutation-preload.ts", bun && mutation],
+    [improveTestsPath, "references/improve-tests.md", mutation],
+    [improveLintPath, "references/improve-lint.md", !0]
+  ])
+    if (enabled)
+      files.set(target, readSkillFile(source));
+  return files;
+}
+function* changedPlacements(root, files) {
+  for (const [path, body] of files) {
+    const target = join3(root, path), previous = existingText(target);
+    if (previous !== body)
+      yield { path, target, body, previous };
+  }
+}
+function writePlaced(target, body) {
+  mkdirSync(dirname2(target), { recursive: !0 });
+  writeFileSync(target, body);
+}
+var names = {
+  bun: "bun.lock",
+  npm: "package-lock.json",
+  yarn: "yarn.lock",
+  pnpm: "pnpm-lock.yaml"
+}, lockfileNames = packageManagers.map((manager) => names[manager]);
+function nearestLockfiles(root, top, ancestor) {
+  for (let directory = root;; directory = dirname3(directory)) {
+    const files = Object.entries(names).flatMap(([manager, name]) => {
+      const absolute = join4(directory, name), path = relative(root, absolute).split(sep).join("/");
+      return (directory !== root && ancestor ? ancestor(manager, path) : existsSync2(absolute)) ? [{ manager, path }] : [];
+    });
+    if (files.length || directory === top || !directory.startsWith(top + sep))
+      return { directory, files };
+  }
+}
+var baseVariable = "REIN_BASE", fullVariable = "REIN_FULL", runtimeSources = {
+  option: { diagnosticSubject: "--base\u306B\u6307\u5B9A\u3057\u305F\u53C2\u7167", runtimeDisplayLabel: "\u5B9F\u884C\u6642\u306E\u6307\u5B9A" },
+  environment: {
+    diagnosticSubject: `${baseVariable}\u306B\u6307\u5B9A\u3057\u305F\u53C2\u7167`,
+    runtimeDisplayLabel: `${baseVariable}\u306E\u6307\u5B9A`
+  }
+};
 import assert4 from "assert/strict";
 import { lstatSync, readdirSync, statSync as statSync2 } from "fs";
 import { join as join7 } from "path";
 import assert2 from "assert/strict";
-import { existsSync as existsSync2, realpathSync } from "fs";
-import { isAbsolute as isAbsolute2, join as join3, relative, resolve, sep } from "path";
+import { existsSync as existsSync3, realpathSync } from "fs";
+import { isAbsolute as isAbsolute2, join as join5, relative as relative2, resolve, sep as sep2 } from "path";
 function legacyConfigDiagnostic(root) {
-  if (existsSync2(join3(root, ".rein.json")) || !existsSync2(join3(root, ".feedback-loop.json")))
+  if (existsSync3(join5(root, ".rein.json")) || !existsSync3(join5(root, ".feedback-loop.json")))
     return;
   return ".feedback-loop.json\u306F\u65E7\u540Dfeedback-loop\u306E\u8A2D\u5B9A\u3067\u3001rein\u306F\u8AAD\u307F\u307E\u305B\u3093\u3002https://github.com/thkt/rein/blob/main/CHANGELOG.md#060 \u306E\u300C\u66F4\u65B0\u306E\u3068\u304D\u306B\u78BA\u8A8D\u3059\u308B\u70B9\u300D\u306B\u5F93\u3063\u3066\u79FB\u3057\u3066\u304F\u3060\u3055\u3044";
 }
@@ -115,7 +213,7 @@ function readConfig(root) {
   const legacy = legacyConfigDiagnostic(root);
   if (legacy !== void 0)
     assert2.fail(legacy);
-  const value = readObject(join3(root, ".rein.json")), {
+  const value = readObject(join5(root, ".rein.json")), {
     runner,
     base,
     collect,
@@ -205,11 +303,11 @@ function matchesAny(path, globs) {
 }
 var mutantsRecordFile = "mutator.accepted.json";
 function relativeInside(root, absolute) {
-  const local = relative(root, absolute);
-  return local === ".." || local.startsWith(`..${sep}`) || isAbsolute2(local) ? void 0 : local.split(sep).join("/");
+  const local = relative2(root, absolute);
+  return local === ".." || local.startsWith(`..${sep2}`) || isAbsolute2(local) ? void 0 : local.split(sep2).join("/");
 }
 function repoPath(root, path) {
-  const absolute = resolve(root, path), canonical = existsSync2(absolute) ? realpathSync(absolute) : absolute;
+  const absolute = resolve(root, path), canonical = existsSync3(absolute) ? realpathSync(absolute) : absolute;
   return relativeInside(root, canonical) ?? absolute;
 }
 import assert3 from "assert/strict";
@@ -217,104 +315,7 @@ import { dirname as dirname4, join as join6 } from "path";
 import { mkdtemp, readFile, rm } from "fs/promises";
 import { tmpdir } from "os";
 import { createRequire } from "module";
-import { mkdirSync, writeFileSync } from "fs";
-import { dirname as dirname2, join as join4 } from "path";
-var packageManagers = ["bun", "npm", "pnpm"], installedDirectory = "scripts/rein", runtimePath = `${installedDirectory}/runtime.mjs`, recorderPath = `${installedDirectory}/record-modules.ts`, improveTestsPath = "scripts/rein/improve-tests.md", improveLintPath = "scripts/rein/improve-lint.md", mutationPreloadPath = `${installedDirectory}/mutation-preload.ts`, packageManagerToken = "__REIN_TARGET_PACKAGE_MANAGER__";
-function generatedVersion(body) {
-  return /^\/\/ \u30D0\u30FC\u30B8\u30E7\u30F3: (\d+\.\d+\.\d+)\s*$/.exec(body.split(`
-`, 2)[1] ?? "")?.[1];
-}
-function installedFiles(readSkillFile, packageManager, runner, mutation) {
-  const bun = runner === "bun", runtime = readSkillFile("scripts/runtime.mjs").replaceAll(packageManagerToken, packageManager), files = new Map([[runtimePath, runtime]]);
-  for (const [target, source, enabled] of [
-    [recorderPath, "scripts/record-modules.ts", bun],
-    [mutationPreloadPath, "scripts/mutation-preload.ts", bun && mutation],
-    [improveTestsPath, "references/improve-tests.md", mutation],
-    [improveLintPath, "references/improve-lint.md", !0]
-  ])
-    if (enabled)
-      files.set(target, readSkillFile(source));
-  return files;
-}
-function* changedPlacements(root, files) {
-  for (const [path, body] of files) {
-    const target = join4(root, path), previous = existingText(target);
-    if (previous !== body)
-      yield { path, target, body, previous };
-  }
-}
-function writePlaced(target, body) {
-  mkdirSync(dirname2(target), { recursive: !0 });
-  writeFileSync(target, body);
-}
-import { existsSync as existsSync3 } from "fs";
-import { dirname as dirname3, join as join5, relative as relative2, sep as sep2 } from "path";
-var names = {
-  bun: "bun.lock",
-  npm: "package-lock.json",
-  yarn: "yarn.lock",
-  pnpm: "pnpm-lock.yaml"
-}, lockfileNames = packageManagers.map((manager) => names[manager]);
-function nearestLockfiles(root, top, ancestor) {
-  for (let directory = root;; directory = dirname3(directory)) {
-    const files = Object.entries(names).flatMap(([manager, name]) => {
-      const absolute = join5(directory, name), path = relative2(root, absolute).split(sep2).join("/");
-      return (directory !== root && ancestor ? ancestor(manager, path) : existsSync3(absolute)) ? [{ manager, path }] : [];
-    });
-    if (files.length || directory === top || !directory.startsWith(top + sep2))
-      return { directory, files };
-  }
-}
-import { spawnSync } from "child_process";
-var bufferLimit = 67108864, gitError = (args, stderr) => Error(`git ${args.join(" ")} failed: ${stderr}`);
-function gitSync(cwd, args, env) {
-  return spawnSync("git", args, { cwd, encoding: "utf8", env, maxBuffer: bufferLimit });
-}
-function gitText(cwd, args) {
-  const result = gitSync(cwd, args);
-  if (result.error !== void 0)
-    throw gitError(args, result.error.message);
-  if (result.status !== 0)
-    throw gitError(args, result.stderr);
-  return result.stdout;
-}
-function gitOutput(root, args, env) {
-  const result = gitSync(root, args, env);
-  return result.status === 0 && result.error === void 0 ? result.stdout.trim() : void 0;
-}
-function defaultBase(root) {
-  const verified = (ref) => gitOutput(root, ["rev-parse", "--verify", "--quiet", ref]), remoteHead = gitOutput(root, [
-    "symbolic-ref",
-    "--quiet",
-    "--short",
-    "refs/remotes/origin/HEAD"
-  ]);
-  if (remoteHead !== void 0 && remoteHead !== "") {
-    const commit = verified(`refs/remotes/${remoteHead}`);
-    return commit !== void 0 && commit !== "" ? { base: remoteHead, commit } : { base: null, reason: `origin/HEAD\u306E\u6307\u3059\u5148\u306E${remoteHead}\u304C\u3042\u308A\u307E\u305B\u3093` };
-  }
-  for (const [prefix, label] of [
-    ["refs/remotes/origin/", "origin/"],
-    ["refs/heads/", ""]
-  ]) {
-    const found = ["main", "master"].flatMap((name) => {
-      const commit = verified(`${prefix}${name}`);
-      return commit !== void 0 && commit !== "" ? [{ base: `${label}${name}`, commit }] : [];
-    });
-    if (found.length === 1 && found[0])
-      return found[0];
-    if (found.length > 1)
-      return { base: null, reason: `${label}main\u3068${label}master\u306E\u4E21\u65B9\u304C\u3042\u308A\u307E\u3059` };
-  }
-  return { base: null, reason: "origin/HEAD\u304C\u306A\u304F\u3001main\u3082master\u3082\u3042\u308A\u307E\u305B\u3093" };
-}
-var baseVariable = "REIN_BASE", runtimeSources = {
-  option: { diagnosticSubject: "--base\u306B\u6307\u5B9A\u3057\u305F\u53C2\u7167", runtimeDisplayLabel: "\u5B9F\u884C\u6642\u306E\u6307\u5B9A" },
-  environment: {
-    diagnosticSubject: `${baseVariable}\u306B\u6307\u5B9A\u3057\u305F\u53C2\u7167`,
-    runtimeDisplayLabel: `${baseVariable}\u306E\u6307\u5B9A`
-  }
-}, fullRunGlobs = [
+var fullRunGlobs = [
   "package.json",
   ...lockfileNames,
   "tsconfig.json",
@@ -1021,6 +1022,15 @@ ${output}`);
     await rm2(dir, { recursive: !0, force: !0 });
   }
 }
+function publicationTime(value) {
+  assert11(typeof value === "string" && /T.*(Z|[+-]\d\d:\d\d)$/.test(value) && Number.isFinite(Date.parse(value)), "\u516C\u958B\u65E5\u6642\u3068\u671F\u9650\u306B\u306F\u30BF\u30A4\u30E0\u30BE\u30FC\u30F3\u4ED8\u304D\u306E\u65E5\u6642\u304C\u5FC5\u8981\u3067\u3059");
+  return Date.parse(value);
+}
+function toolVersions(path, before) {
+  const cutoff = publicationTime(before), versions = Object.entries(readObject(path)).filter(([version, time]) => /^\d+\.\d+\.\d+$/.test(version) && publicationTime(time) <= cutoff).map(([version]) => version).sort((a, b) => Bun.semver.order(b, a));
+  assert11(versions.length > 0, "\u671F\u9650\u307E\u3067\u306B\u516C\u958B\u3055\u308C\u305F\u5B89\u5B9A\u7248\u304C\u3042\u308A\u307E\u305B\u3093");
+  console.log(JSON.stringify({ versions }));
+}
 function install(root, inspected, packages) {
   assert11(packages.length > 0, "--package NAME@\u56FA\u5B9A\u30D0\u30FC\u30B8\u30E7\u30F3\u3092\u6307\u5B9A\u3057\u3066\u304F\u3060\u3055\u3044");
   const installed = { ...inspected.dependencies, ...inspected.devDependencies }, requested = new Map;
@@ -1220,6 +1230,11 @@ var usage = `\u4F7F\u3044\u65B9: bun setup.mjs <\u64CD\u4F5C> --repo <package.js
                 --linter <oxlint|biome|eslint>
                 --lint-path <lint\u306E\u30B3\u30DE\u30F3\u30C9\u304C\u691C\u67FB\u3059\u308B\u30D1\u30B9\u306E--repo\u304B\u3089\u306E\u76F8\u5BFE\u30D1\u30B9>\uFF08\u8907\u6570\u6307\u5B9A\u53EF\u3001--linter\u3068\u4F75\u7528\uFF09
 
+  tools  registry\u306E\u516C\u958B\u65E5\u6642\u304B\u3089\u63A1\u7528\u3067\u304D\u308B\u5B89\u5B9A\u7248\u306E\u5019\u88DC\u3092\u65B0\u3057\u3044\u7248\u304B\u3089\u8868\u793A\u3057\u307E\u3059
+         --published <\u7248\u3092\u30AD\u30FC\u3001\u516C\u958B\u65E5\u6642\u3092\u5024\u3068\u3059\u308BJSON\u30D5\u30A1\u30A4\u30EB> --before <\u5F85\u6A5F\u671F\u9593\u3092\u5F15\u3044\u305F\u65E5\u6642\u3002UTC\u304B\u6642\u5DEE\u4ED8\u304D\u3001\u5F53\u8A72\u65E5\u6642\u3092\u542B\u3080>
+
+  verify  \u5206\u985E\u30FB\u5168quality\u30FBfeedback\u3092\u9806\u306B\u5B9F\u884C\u3057\u3001\u672A\u89B3\u6E2C\u306E\u5165\u529B\u3092JSON\u3067\u8868\u793A\u3057\u307E\u3059\u3002\u30C6\u30B9\u30C8\u306E\u4F9D\u5B58\u8A18\u9332\u3092\u66F4\u65B0\u3057\u307E\u3059
+
   unread-inputs  Git\u304C\u6301\u3064\u30D5\u30A1\u30A4\u30EB\u3068\u672A\u8FFD\u8DE1\u306E\u30D5\u30A1\u30A4\u30EB\u306E\u3046\u3061\u3001\u3069\u306E\u30C6\u30B9\u30C8\u3082\u8AAD\u307E\u305A\u3001\u8A2D\u5B9A\u306B\u3082\u5F53\u305F\u3089\u306A\u3044\u3082\u306E\u3092JSON\u3067\u8868\u793A\u3057\u307E\u3059\u3002\u30D5\u30A1\u30A4\u30EB\u306F\u5909\u66F4\u3057\u307E\u305B\u3093
 
 \u5171\u901A:
@@ -1254,6 +1269,8 @@ async function setup(argv) {
   const [name = "", ...args] = options, values = parseOptions(args), {
     "--repo": [root = ""] = [],
     "--feedback-command": [feedback = ""] = [],
+    "--published": [published = ""] = [],
+    "--before": [before = ""] = [],
     "--package": packages = [],
     "--tsconfig": tsconfigs = [],
     "--linter": [linter] = [],
@@ -1268,12 +1285,31 @@ async function setup(argv) {
     "apply --update": setupOperation((repo) => update(repo, inspectManaged(repo))),
     "compare-tests": setupOperation((repo) => compareTests(repo, separator < 0 ? [] : argv.slice(separator + 1)), "--"),
     "test-targets": setupOperation((repo) => testTargets(repo, { tsconfigs, linter, lintPaths }, setupRunner("setup.mjs test-targets\u3092\u540C\u3058\u5F15\u6570\u3067\u518D\u5B9F\u884C")), "--tsconfig", "--linter", "--lint-path"),
+    tools: setupOperation(() => toolVersions(published, before), "--published", "--before"),
+    verify: setupOperation(async (repo) => {
+      const { packageManager } = inspectManaged(repo), run = setupRunner("setup.mjs verify\u3092\u540C\u3058\u5F15\u6570\u3067\u518D\u5B9F\u884C");
+      async function check(script, env = process.env) {
+        const { code, stdout } = await run([packageManager, "run", script], {
+          cwd: repo,
+          stdout: "capture",
+          allowFailure: !0,
+          env
+        });
+        assert11(code === 0, `${script}\u304C\u5931\u6557\u3057\u307E\u3057\u305F
+${stdout}`);
+      }
+      await check("check:classification");
+      const full = { ...process.env, [fullVariable]: "1" };
+      await check("check:affected", full);
+      await check("check:feedback", full);
+      console.log(JSON.stringify({ unreadInputs: await unreadInputs(repo, run) }, null, 2));
+    }),
     "unread-inputs": setupOperation(async (repo) => {
       const run = setupRunner("setup.mjs unread-inputs\u3092\u540C\u3058\u5F15\u6570\u3067\u518D\u5B9F\u884C");
       console.log(JSON.stringify(await unreadInputs(repo, run), null, 2));
     })
   }, operation = name === "apply" && values.delete("--update") ? "apply --update" : name, definition = Object.hasOwn(operations, operation) && operations[operation];
-  assert11(definition !== !1 && definition !== void 0, "\u64CD\u4F5C\u306Finspect\u30FBinstall\u30FBapply\u30FBcompare-tests\u30FBtest-targets\u30FBunread-inputs\u3067\u3059");
+  assert11(definition !== !1 && definition !== void 0, "\u64CD\u4F5C\u306Finspect\u30FBinstall\u30FBapply\u30FBcompare-tests\u30FBtest-targets\u30FBunread-inputs\u30FBverify\u30FBtools\u3067\u3059");
   for (const [key, supplied] of values) {
     assert11(key === "--repo" || definition.options.includes(key), `${operation}\u3067\u306F${key}\u3092\u6307\u5B9A\u3067\u304D\u307E\u305B\u3093`);
     assert11(supplied.every((value) => value.trim()), `${key}\u306E\u5024\u304C\u3042\u308A\u307E\u305B\u3093`);

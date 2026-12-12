@@ -1,4 +1,4 @@
-# テストの分類と関連テストの選び方
+# 通常checkのテストを分類し、関連テストの実行漏れを防ぐ
 
 ## 全テストの分類
 
@@ -24,13 +24,7 @@ assuranceに選んだ全ファイルは、分類に参加していない別の�
 | assuranceだけ | 設定を追加せず、報告に残す |
 | テストも実行系も読まないと確認できた | `ignoredChanges` |
 
-### 候補を探す
-
-1. 対象packageで全qualityの`check:affected`を成功させる。
-2. `setup.mjs`の`unread-inputs`を実行する。Vitestでは、この操作が関連テストのファイルをimportする。
-3. 出力に並んだファイルを読み、読み手を確かめる。記録にないだけで`ignoredChanges`に入れない。
-
-### 候補の読み手を確かめる
+`verify`の`unreadInputs`を読み、設定を変えずに候補だけ再取得するときは`unread-inputs`を使う。Vitestは関連テストをimportする。記録にないだけで`ignoredChanges`に入れない。
 
 - 実行系が読む設定を先に調べる。Bunのpreloadとそのimport先、package scriptsや引数の `--preload`、Vitestの `globalSetup`・`setupFiles`、自動で読み込む環境変数ファイルも含める。
 - テストのファイル読み込み、動的import、子プロセス、生成入力を調べる。qualityがassurance用ファイルを直接読む場合も対象にする。Vitestの `?raw` や `?url` は導入済みの版で変更を試す。

@@ -20,7 +20,7 @@ import { join } from 'node:path';
 import { mutatorVersion, useGeneratedSkill } from './support/rein-skill.ts';
 import { isRecord } from './support/json.ts';
 import { verifiedPath } from '../src/records.ts';
-import { baseEnv, fixture, header } from './support/runner-affected.ts';
+import { baseEnv, commitFixture, fixture, header } from './support/runner-affected.ts';
 import type { Fixture } from './support/runner-affected.ts';
 import { expectFailure, expectSuccess } from './support/command-exit.ts';
 import { useDefaultTimeout } from './support/default-timeout.ts';
@@ -142,11 +142,13 @@ for (const { args, diagnostic } of [
   { args: ['inspect', '--unknown'], diagnostic: 'inspectでは--unknownを指定できません' },
   {
     args: ['unknown'],
-    diagnostic: '操作はinspect・install・apply・compare-tests・test-targets・unread-inputsです',
+    diagnostic:
+      '操作はinspect・install・apply・compare-tests・test-targets・unread-inputs・verify・toolsです',
   },
   {
     args: ['update'],
-    diagnostic: '操作はinspect・install・apply・compare-tests・test-targets・unread-inputsです',
+    diagnostic:
+      '操作はinspect・install・apply・compare-tests・test-targets・unread-inputs・verify・toolsです',
   },
   { args: ['inspect', ''], diagnostic: '空の引数は指定できません' },
   { args: ['inspect', '--', '-h'], diagnostic: 'inspectでは--を指定できません' },
@@ -839,5 +841,46 @@ test('旧名の.feedback-loop.jsonだけがあれば、調査は移行の手順�
       expect(expectFailure(run(f, [setup, ...args, '--repo', f.repo])).output).toContain(migration);
     }
     expect(await snapshot(f.repo)).toEqual(before);
+  });
+});
+
+test('verifyは全qualityとfeedbackが通ったときだけ未観測の入力を返す', async () => {
+  await fixture({ ...files, 'note.txt': '未観測' }, async (f) => {
+    apply(f);
+    const verify = () => run(f, [setup, 'verify', '--repo', f.repo]);
+    const result = expectSuccess(verify());
+    expect(object(result.stdout).unreadInputs).toContain('note.txt');
+    expect(result.stderr).not.toContain('ASSURANCE_RAN');
+    commitFixture(f.repo, '導入');
+    expect(expectSuccess(verify()).stdout).toBe(result.stdout);
+    await writeFile(join(f.repo, 'scripts/probe.ts'), 'process.exit(1);');
+    expect(expectFailure(verify()).stdout).toBe('');
+    await writeFile(join(f.repo, 'scripts/probe.ts'), '');
+    await writeFile(join(f.repo, 'src/input.ts'), 'export const value = 99;');
+    expect(expectFailure(verify()).stdout).toBe('');
+  });
+});
+
+test('toolsは公開期限以内の安定版だけを新しい版から返し、候補なしや日時不明では止まる', async () => {
+  await fixture(files, async (f) => {
+    const path = join(f.signalsOutsideRepo, 'time.json');
+    const before = '2026-10-01T00:00:00Z';
+    const tools = (limit = before) =>
+      run(f, [setup, 'tools', '--repo', f.repo, '--published', path, '--before', limit]);
+    const published = {
+      '1.9.0': before,
+      '1.10.0': before,
+      '2.0.0-rc.1': before,
+      '2.0.0': '2026-10-01T00:00:01Z',
+      modified: before,
+    };
+    await writeFile(path, JSON.stringify(published));
+    const result = expectSuccess(tools());
+    expect(object(result.stdout).versions).toEqual(['1.10.0', '1.9.0']);
+    expect(expectSuccess(tools()).stdout).toBe(result.stdout);
+    expectFailure(tools('2026-09-30T23:59:59Z'));
+    expectFailure(tools('x'));
+    await writeFile(path, JSON.stringify({ ...published, '1.10.1': 'unknown' }));
+    expectFailure(tools());
   });
 });
