@@ -211,15 +211,14 @@ async function runOnChanged(root: string, args: string[]) {
     console.log(`変更したファイルがありません。コマンドを実行しません: ${command.join(' ')}`);
     return;
   }
-  for (const batch of batches(files)) {
+  await Array.fromAsync(batches(files), async (batch) => {
     const shown = batch.slice(0, shownFilesPerRun);
     const rest = batch.length - shown.length;
-    // oxlint-disable-next-line no-await-in-loop
     await run([...command, ...batch], {
       ...(gitRoot ? { cwd: gitRootPath } : {}),
       displayedArgv: [...command, ...shown, ...(rest > 0 ? [`…ほか${rest}件`] : [])],
     });
-  }
+  });
 }
 
 function settledValue<T>(result: PromiseSettledResult<T>) {

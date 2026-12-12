@@ -14,8 +14,6 @@ import { readConfig } from '../src/config.ts';
 import { readJson, isRecord } from '../src/values.ts';
 
 const repoRoot = resolve(import.meta.dir, '..');
-const banner =
-  '// 生成元: thkt/rein scripts/build.ts。直接編集せず、正本を変更して再生成してください\n';
 const pluginDirectory = 'plugins/setup-rein';
 const skill = `${pluginDirectory}/skills/setup-rein`;
 const commitHookPath = 'hooks/commit-hook.mjs';
@@ -47,7 +45,7 @@ export async function generate() {
   assert(isRecord(plugin));
   const version = String(plugin.version);
   assert(/^\d+\.\d+\.\d+$/.test(version), `plugin.jsonのversionを読めません: ${version}`);
-  const header = banner + versionLine(version);
+  const header = versionLine(version);
   assert(generatedVersion(header) !== undefined, '生成物の先頭行からバージョンを読めません');
   const match = /^bun@(\d+\.\d+\.\d+)$/.exec(String(pkg.packageManager));
   assert(
@@ -80,8 +78,8 @@ export async function generate() {
   return files;
 }
 
-export async function generateCommitHook() {
-  return banner + (await bundle('src/commit-hook.ts', 'node'));
+export function generateCommitHook() {
+  return bundle('src/commit-hook.ts', 'node');
 }
 
 function syncFiles(root: string, check: boolean, files: Iterable<readonly [string, string]>) {
