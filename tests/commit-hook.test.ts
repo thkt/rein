@@ -798,17 +798,18 @@ test('commitの後に足された項目の出力が1MiBを超えても、後ろ�
 });
 
 test('変えたパスの一覧が1MiBを超えるcommitでも、git statusが空のとき、後ろの層はそのディレクトリを検査する', async () => {
-  await fixture(feedbackPackage(''), async (f) => {
+  await fixture({ ...feedbackPackage('a'), ...feedbackPackage('b') }, async (f) => {
     beforeBash(f);
-    const directory = join(f.repo, 'many');
-    mkdirSync(directory);
-    for (let index = 0; index < 6000; index += 1) {
-      writeFileSync(join(directory, `${'x'.repeat(200)}${index}`), `${index}\n`);
+    const part = 'x'.repeat(180);
+    const directory = join(f.repo, 'a', part, part);
+    mkdirSync(directory, { recursive: true });
+    for (let index = 0; index < 2000; index += 1) {
+      writeFileSync(join(directory, `${part}${index}`), '');
     }
     git(f.repo, 'add', '-A');
     git(f.repo, 'commit', '--quiet', '-m', 'many');
     expect(git(f.repo, 'status', '--porcelain')).toBe('');
-    expect(afterBash(f).ran).toEqual([f.repo]);
+    expect(afterBash(f).ran).toEqual([join(f.repo, 'a')]);
   });
 });
 

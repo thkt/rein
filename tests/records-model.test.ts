@@ -7,8 +7,10 @@ useDefaultTimeout();
 
 const root = join(import.meta.dir, '..');
 const invariants = ['sound', 'noWaste', 'noLoss'];
+const totalSamples = 20_000;
+const batches = 4;
 
-function simulate(step: string) {
+function simulate(step: string, samples = totalSamples) {
   const result = spawnSync(
     'bun',
     [
@@ -20,7 +22,7 @@ function simulate(step: string) {
       `--step=${step}`,
       '--invariants',
       ...invariants,
-      '--max-samples=20000',
+      `--max-samples=${samples}`,
       '--max-steps=12',
     ],
     { cwd: root, encoding: 'utf8' },
@@ -28,11 +30,13 @@ function simulate(step: string) {
   return { code: result.status, output: `${result.stdout}${result.stderr}` };
 }
 
-test('#364で直した規則は、20,000通りの実行例で3つの不変条件を破らない', () => {
-  const { code, output } = simulate('step');
-  expect(output).toContain('[ok] No violation found');
-  expect(code, output).toBe(0);
-});
+for (let batch = 1; batch <= batches; batch++) {
+  test(`#364で直した規則は、計20,000通りの実行例で3つの不変条件を破らない（${batch}/${batches}）`, () => {
+    const { code, output } = simulate('step', totalSamples / batches);
+    expect(code, output).toBe(0);
+    expect(output).toContain('[ok] No violation found');
+  });
+}
 
 test.each([
   ['落ちたテストの記録を通った記録と区別しない規則', 'sound', 'stepFailedAsPassed'],
