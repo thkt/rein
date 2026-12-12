@@ -90,20 +90,15 @@ agy plugin install <clone した場所>/plugins/setup-rein
 
 ## 導入後の対象 repo
 
-対象 repo の全体 check（`package.json`の`check` script）は、静的検査と全テストを実行します。rein は、全体 check が実行するテストを quality と assurance に分けます。
+全体 check と CI は全テストを実行します。新規導入では、全テストが関連選択の候補（quality）になります。
 
-- quality：入出力や状態遷移などの公開契約を確かめます。異常時の終了コードも含みます。既定は quality です。
-- assurance：中断時の後始末、環境障害からの復帰、履歴の保全、repo 全体の整合を確かめます。全体 check と CI で実行し、`check:affected` では省きます。
-
-両方の目的が混在するファイルは quality に残します。
-
-assurance は、`setup-rein`スキルを実行したエージェントが内容を読んで判断し、該当するテストのパスを`.rein.json`に登録します。その指定は、分類に関わっていない別のエージェントが読んで照合します。同意しない指定は、スキルを実行したエージェントが直すか、理由を添えて人の判断に回します。
+`.rein.json`の`assurance`に指定したテストファイルは、`check:affected`と既定の`mutation`の対象から外れます。更新時は既存の指定を保ちます。
 
 スキルを実行したエージェントは、既存の検査やテストを外さず、採用した静的検査を全体 check と CI に追加します。そのうえで、対象 repo へ次のものを置きます。
 
 | 置かれるもの | 役割 |
 | --- | --- |
-| `.rein.json` | テストの収集範囲、quality と assurance の分類、関連選択の補いを書く設定。スキルを実行したエージェントが内容を確かめて用意する |
+| `.rein.json` | テストの収集範囲と関連選択の設定 |
 | `scripts/rein/` | `check:affected`、`check:classification`、`mutation`の実行部。Bun テストの repo では依存の記録器も置く。`mutation`を接続する repo では、エージェントがテストの改善の draft PR を作る手順`improve-tests.md`も置き、Bun テストの repo では`mutation`がテストに読ませる preload`mutation-preload.ts`も置く。`mutation`の値によらず、エージェントが繰り返すレビューの指摘と revert を lint の規則にする draft PR を作る手順`improve-lint.md`も置く。`mutation`は[@mizchi/mutator](https://github.com/mizchi/mutator)を起こし、`apply`がそれを`devDependencies`へ固定バージョンで入れる |
 | `package.json`の scripts | 反復コマンド（`check:feedback`、`check:affected`、`check:classification`）と、改善のコマンド（`mutation`）の登録 |
 | `.rein-records/` | Bun テストの repo で`check:affected`が保存する依存記録。Git の変更には現れない |
@@ -176,7 +171,7 @@ CIは `proofs/*.lean` のモデルを検証します。`bun run check`は`models
 | `src/` | CLI と実行部の正本 |
 | [導入スキルのreferences](plugins/setup-rein/skills/setup-rein/references) | 手順書の正本 |
 | `models/` | Quint のモデル。依存記録の規則を、`check:affected`の複数回の実行と、その間の編集と commit で試す |
-| `tests/` | テスト。直下に`<対象>.test.ts`を置き、assurance に分類したテストのパスを`.rein.json`に登録する |
+| `tests/` | テスト。直下に`<対象>.test.ts`を置く |
 | `scripts/` | 生成（`build.ts`）や lint のスクリプト。`rein/`はこの repo へ`apply`で配置した導入版 |
 | `plugins/setup-rein/` | プラグイン。スキルの`scripts/`は生成物 |
 

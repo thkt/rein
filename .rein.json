@@ -3,14 +3,6 @@
   "bunWorkers": 4,
   "allowSkipped": true,
   "testGlobs": ["tests/*.test.ts"],
-  "assurance": [
-    "tests/collection-interruption.test.ts",
-    "tests/command.test.ts",
-    "tests/command-interruption.test.ts",
-    "tests/host-interruption.test.ts",
-    "tests/interruption.test.ts",
-    "tests/mutation-interruption.test.ts"
-  ],
   "globalChanges": ["src/**"],
   "dependencies": [
     {
