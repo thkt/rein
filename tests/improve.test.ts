@@ -1727,6 +1727,38 @@ console.log(JSON.stringify({path,key:process.env.WRONG ?? key,verdict:process.en
   });
 });
 
+test('improve bodyは同じ編集で検出した別の変異を変更前の検証結果で区別する', async () => {
+  await installedFixture(files, async (f) => {
+    await writeFile(
+      join(f.repo, 'judge.ts'),
+      'console.log(JSON.stringify({key:process.argv.at(-1),verdict:process.env.VERDICT}));',
+    );
+    await setScript(f, 'mutation', 'bun judge.ts');
+    const gh = await fakeGh(f, readyToRun);
+    expectSuccess(improve(f, ['start', 'tests'], gh.env));
+    const plan = join(f.signalsOutsideRepo, 'changes.json');
+    const verify = (key: string, verdict = 'killed', ...options: string[]) =>
+      improve(f, ['verify', 'src/input.ts', '--key', key, ...options], { VERDICT: verdict });
+    expectFailure(verify('sibling', 'uncovered'));
+    expectSuccess(verify('existing'));
+    await writeFile(
+      plan,
+      JSON.stringify([{ path: 'test/new.test.ts', before: null, after: passingTest }]),
+    );
+    expectSuccess(verify('existing', 'killed', '--items', plan));
+    expectSuccess(verify('sibling'));
+    expectSuccess(verify('unknown'));
+    const body = expectSuccess(improve(f, ['body', 'tests'], {})).stdout;
+    expect(body).toContain(
+      '## 埋めた壊し方\n\n- src/input.ts sibling: uncovered → killed、test/new.test.ts',
+    );
+    expect(body).toContain(
+      '## 埋めていない壊し方\n\n- src/input.ts existing: killed（既存テストで検出済み） → killed（既存テストで検出済み）',
+    );
+    expect(body).toContain('unknown: killed（変更前の検出状況は未確認）');
+  });
+});
+
 test('improve acceptは記録を作り、同じ理由なら変更せず、衝突や壊れた記録を上書きしない', async () => {
   await installedFixture(files, async (f) => {
     const file = join(f.repo, 'mutator.accepted.json');

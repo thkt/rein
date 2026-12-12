@@ -28,6 +28,7 @@ import {
   assertObject,
   hasErrorCode,
   isRecord,
+  isStringArray,
   nonblank,
   readJson,
   readObject,
@@ -800,48 +801,65 @@ function reportSections(root: string, kind: BodyKind) {
   return verificationSections(entries);
 }
 
-function verificationDetails(report: Record<string, unknown>, paths: string[]) {
-  const location = mutationItem(report, 'verify')
+function verificationDetails(report: Record<string, unknown>) {
+  return mutationItem(report, 'verify')
     ? `${text(report.path)}:${String(report.line)} ${text(report.rule)} ${JSON.stringify(report.original)} → ${JSON.stringify(report.replacement)}`
     : '';
-  return [location, paths.join('、')].filter(Boolean).join('、');
 }
 
-function verificationResult(
-  { verdict, detected, unobserved }: Record<string, unknown>,
-  added: boolean,
-) {
+type Verification = {
+  id: string;
+  history: string[];
+  details: string;
+  existing: boolean;
+  missedAt?: number;
+  added: boolean;
+};
+
+function verificationResult(entry: Record<string, unknown>, item: Verification, edits: string[][]) {
+  const { verdict, detected, unobserved } = entry;
   if (unobserved === true) {
     return `${text(verdict)}（観測不能）`;
   }
-  if (detected === true && !added) {
+  if (detected !== true) {
+    if (entry.edited !== true && (verdict === 'survived' || verdict === 'uncovered')) {
+      item.missedAt = edits.length;
+    }
+    return verdict === 'killed' ? 'killed（検証失敗）' : text(verdict);
+  }
+  if (edits.length === 0 || item.existing) {
+    item.existing = true;
     return 'killed（既存テストで検出済み）';
   }
-  if (detected !== true && verdict === 'killed') {
-    return 'killed（検証失敗）';
+  const from = entry.edited === true ? edits.length - 1 : item.missedAt;
+  if (from !== undefined && from < edits.length && !item.added) {
+    item.added = true;
+    const files = [...new Set(edits.slice(from).flat())];
+    item.details = [text(entry.details), ...files].filter(Boolean).join('、');
   }
-  return text(verdict);
+  return item.added ? 'killed' : 'killed（変更前の検出状況は未確認）';
 }
 
 function verificationSections(entries: Record<string, unknown>[]) {
-  const attempts = new Map<
-    string,
-    { id: string; history: string[]; added: boolean; details: string }
-  >();
+  const attempts = new Map<string, Verification>();
+  const edits: string[][] = [];
   for (const entry of entries) {
-    const { module, key, edited, detected, details } = entry;
+    const { module, key, details, paths } = entry;
+    if (entry.detected === true && entry.edited === true) {
+      edits.push(isStringArray(paths) ? paths : []);
+    }
     const id = JSON.stringify([module, key]);
-    const item = attempts.get(id) ?? {
+    const item: Verification = attempts.get(id) ?? {
       id: `${text(module)} ${text(key)}`,
       history: [],
+      existing: false,
       added: false,
       details: text(details),
     };
-    item.added = detected === true && (item.added || edited === true);
-    if (edited === true && detected === true) {
-      item.details = text(details);
+    if (entry.detected !== true) {
+      item.added = false;
     }
-    item.history.push(verificationResult(entry, item.added));
+    item.history.push(verificationResult(entry, item, edits));
     attempts.set(id, item);
   }
   const filled: Record<string, string> = {};
@@ -1084,7 +1102,8 @@ const actions: Record<string, (call: Call) => unknown> = {
       detected: verified.detected,
       unobserved: verified.report.unobserved !== undefined,
       edited: verified.paths.length > 0,
-      details: verificationDetails(verified.report, verified.detected ? verified.paths : []),
+      paths: verified.detected ? verified.paths : [],
+      details: verificationDetails(verified.report),
     });
     return verified.report;
   },
