@@ -2,6 +2,26 @@
 
 [更新手順](README.md#更新する) · [リリース日と関連PR](https://github.com/thkt/rein/releases) · [過去の検証条件と詳細](https://github.com/thkt/feedback-loop/blob/b10493236f1932f00203186eccad25c50c53d45f/CHANGELOG.md)
 
+## 0.7.0
+
+### 更新のときに確認する点
+
+- 定期実行の CI で `improve-tests: exit` や `improve-lint: exit` を出力の末尾から読んでいる場合は、[定期実行の例](plugins/setup-rein/skills/setup-rein/references/mutation.md)の `improve run` に切り替えてください。エージェントが `improve finish` で渡した結果を、CLI の終了コードで受け取れます。従来の方法では成功時も CI が失敗します。（[#457](https://github.com/thkt/rein/pull/457)）
+- Bun で `.rein.json` の `bunArgs` または `testArgs` に `--timeout` を指定している場合、更新前にその指定を外してください。テストファイルで `setDefaultTimeout` を呼ぶか、テストごとに時間を指定します。従来の指定が残っていると設定の読み込みで止まります。（[#443](https://github.com/thkt/rein/pull/443)）
+- プラグインの更新後、各対象 repo で [導入済みの実行部を更新](README.md#更新する)してください。Codex で hook の再承認を求められたら、`/hooks` で承認するまで commit の検査は動きません。旧版の `scripts/rein/improve-tests.md` と `improve-lint.md` は更新後も残りますが、新しい実行部は読みません。（[#453](https://github.com/thkt/rein/pull/453)、[#478](https://github.com/thkt/rein/pull/478)）
+
+### 導入と関連テスト
+
+- 新規導入では全テストを関連選択の候補にします。更新時は既存の `assurance` の指定を維持します。Vitest では `collect` を省略すると `vitest list` で対象を集めます。（[#476](https://github.com/thkt/rein/pull/476)、[#450](https://github.com/thkt/rein/pull/450)）
+- Bun で壊し方の記録ファイルだけを変更したときも、依存記録のない候補を実行します。テストに届かない変更に対する `ignoredChanges` の見直し案内を廃止しました。（[#441](https://github.com/thkt/rein/pull/441)）
+- Antigravity CLI（agy）からの commit 検査に対応しました。`core.logAllRefUpdates=false` の repo で reflog がない場合の通知を廃止しました。（[#437](https://github.com/thkt/rein/pull/437)、[#453](https://github.com/thkt/rein/pull/453)）
+
+### テストと lint の改善
+
+- 改善 PR が開いていれば、定期実行はエージェントを起動せず正常終了します。検証結果から既存テストでの検出と新たな検出を分け、lint の候補には重複を除いた PR 数を表示します。（[#478](https://github.com/thkt/rein/pull/478)）
+- 子プロセスで動く変異を Vitest でも作業ツリーの写しで再検査します。Bun では preload が対象を先に読み込むと全件が未到達になる問題と、preload がテスト用 hook を呼ぶと検査が止まる問題を修正しました。（[#430](https://github.com/thkt/rein/pull/430)、[#445](https://github.com/thkt/rein/pull/445)、[#447](https://github.com/thkt/rein/pull/447)）
+- 検査に失敗したときに今回の差分を戻し、ドラフト PR 作成が中断した場合は同じ checkout で同じ本文とコマンドを使って再開できるようにしました。（[bcc47c8](https://github.com/thkt/rein/commit/bcc47c8)、[#475](https://github.com/thkt/rein/pull/475)）
+
 ## 0.6.4
 
 - lint の規則の提案の手順 `improve-lint.md` で、以前に足した規則の見直し方を変えました。規則を維持する理由は、規則の元になった指摘と同じ指摘が残ったかで書きます。規則が対象とするファイルを変えた PR の数、そのうち同じ指摘が出た PR の数、抑える指示を足した PR の数を並べ、件数の増減は書きません。（[#416](https://github.com/thkt/rein/pull/416)）
