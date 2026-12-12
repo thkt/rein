@@ -860,13 +860,20 @@ const actions: Record<string, (call: Call) => unknown> = {
         fileURLToPath(import.meta.url),
         '差分と検査を確認してimprove apply lintを再実行',
       );
-      const { code, stdout } = await run(command, {
-        cwd: root,
-        stdout: 'capture',
-        allowFailure: true,
-      });
-      process.stderr.write(stdout);
-      assert(code === 0, '規則の検査に失敗しました');
+      async function check(argv: string[], message: string) {
+        const { code, stdout } = await run(argv, {
+          cwd: root,
+          stdout: 'capture',
+          allowFailure: true,
+        });
+        process.stderr.write(stdout);
+        assert(code === 0, message);
+      }
+      await check(command, '規則の検査に失敗しました');
+      const feedback = [call.manager, 'run', 'check:feedback'];
+      if (!isDeepStrictEqual(command, feedback)) {
+        await check(feedback, 'check:feedbackが通りません');
+      }
       return { applied: true };
     });
   },

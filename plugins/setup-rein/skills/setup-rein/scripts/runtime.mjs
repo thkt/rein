@@ -2668,13 +2668,20 @@ var actions = {
     assert14(call.kind === "lint" && nonblank(items) && command !== undefined && command.length > 0 && optionsWithin(call, ["items"]), usage);
     return withEdits(root, "lint", fileOutsideCheckout(root, items, "--items"), async () => {
       const run = commandRunner(fileURLToPath2(import.meta.url), "差分と検査を確認してimprove apply lintを再実行");
-      const { code, stdout } = await run(command, {
-        cwd: root,
-        stdout: "capture",
-        allowFailure: true
-      });
-      process.stderr.write(stdout);
-      assert14(code === 0, "規則の検査に失敗しました");
+      async function check(argv, message) {
+        const { code, stdout } = await run(argv, {
+          cwd: root,
+          stdout: "capture",
+          allowFailure: true
+        });
+        process.stderr.write(stdout);
+        assert14(code === 0, message);
+      }
+      await check(command, "規則の検査に失敗しました");
+      const feedback = [call.manager, "run", "check:feedback"];
+      if (!isDeepStrictEqual(command, feedback)) {
+        await check(feedback, "check:feedbackが通りません");
+      }
       return { applied: true };
     });
   },

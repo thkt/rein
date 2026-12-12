@@ -92,8 +92,10 @@ agy plugin install <clone した場所>/plugins/setup-rein
 
 対象 repo の全体 check（`package.json`の`check` script）は、静的検査と全テストを実行します。rein は、全体 check が実行するテストを quality と assurance に分けます。
 
-- quality：品質担保のためのテスト。コードが約束する振る舞い（要求、入出力、公開契約など）が変更で壊れていないかを確かめる。全体 check のテストは既定ですべて quality になる
-- assurance：安心のためのテスト。中断や環境障害などの異常時にも壊れないことを確かめる。`check:affected`の実行対象には選ばないが、全体 check と CI では必ず実行する
+- quality：入出力や状態遷移などの公開契約を確かめます。異常時の終了コードも含みます。既定は quality です。
+- assurance：中断時の後始末、環境障害からの復帰、履歴の保全、repo 全体の整合を確かめます。全体 check と CI で実行し、`check:affected` では省きます。
+
+両方の目的が混在するファイルは quality に残します。
 
 assurance は、`setup-rein`スキルを実行したエージェントが内容を読んで判断し、該当するテストのパスを`.rein.json`に登録します。その指定は、分類に関わっていない別のエージェントが読んで照合します。同意しない指定は、スキルを実行したエージェントが直すか、理由を添えて人の判断に回します。
 
@@ -180,7 +182,7 @@ CIは `proofs/*.lean` のモデルを検証します。`bun run check`は`models
 
 正本やプラグインの版を変えたら `bun run build:rein` で同梱版と導入版を再生成し、`bun run check` で検査します。リリース時は同じ PR で `plugins/setup-rein/.claude-plugin/plugin.json` の `version` と[変更履歴](CHANGELOG.md)を更新します。
 
-テストを個別に実行するには `bun test ./tests/<ファイル名>` を使います。新しいテストファイルでは最上位で `useDefaultTimeout()` を呼びます。
+テストを個別に実行するには `bun test ./tests/<ファイル名>` を使います。
 
 `bun run mutation <モジュール>` の一覧は直接 import したテストで判定します。`childProcess: true` の項目は `bun run mutation <モジュール> --key '<鍵>'` で 1 件ずつ確かめます。各回に全テスト 1 回分の時間がかかります。
 

@@ -1741,6 +1741,27 @@ console.log(JSON.stringify({key:'k',verdict:process.env.VERDICT}));
   });
 });
 
+test('improve apply lintは例の検査が通ってもfeedbackが失敗した規則を戻す', async () => {
+  await installedFixture({ ...files, '.oxlintrc.json': '{}\n' }, async (f) => {
+    const path = '.oxlintrc.json';
+    const plan = join(f.signalsOutsideRepo, 'plan.json');
+    const after = '{"rules":{"eqeqeq":"error"}}\n';
+    await writeFile(plan, JSON.stringify([{ path, before: '{}\n', after }]));
+    await setScript(
+      f,
+      'check:feedback',
+      `bun -e 'process.exit((await Bun.file(".oxlintrc.json").json()).rules ? 1 : 0)'`,
+    );
+    const apply = () =>
+      improve(f, ['apply', 'lint', '--items', plan, '--', 'bun', '-e', 'console.log(1)'], {});
+    expectFailure(apply());
+    expect(await readFile(join(f.repo, path), 'utf8')).toBe('{}\n');
+    await setScript(f, 'check:feedback', 'echo ok');
+    expect(parsed(expectSuccess(apply()).stdout)).toEqual({ applied: true });
+    expect(await readFile(join(f.repo, path), 'utf8')).toBe(after);
+  });
+});
+
 test('improve apply lintは明示した規則の追加・修正・撤回を検査し、失敗時には他の編集を残して戻す', async () => {
   await installedFixture(
     { ...files, '.oxlintrc.json': '{}\n', 'ast-grep/old.yml': 'old\n' },
