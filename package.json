@@ -15,7 +15,7 @@
     "check:unused": "bun scripts/lint/fallow.ts dead-code",
     "check:cycles": "bun scripts/lint/fallow.ts architecture",
     "check:static": "bun run lint && bun run format:check && bun run complexity && bun run typecheck && bun run check:unused && bun run check:cycles && bun run check:generated",
-    "check": "bun run check:static && bun run check:classification && bun run test",
+    "check": "ast-grep scan && ast-grep test --skip-snapshot-tests && bun run check:static && bun run check:classification && bun run test",
     "check:feedback": "ast-grep scan && bun run check:static && bun run check:affected",
     "check:affected": "bun scripts/rein/runtime.mjs affected",
     "check:classification": "bun scripts/rein/runtime.mjs classification",

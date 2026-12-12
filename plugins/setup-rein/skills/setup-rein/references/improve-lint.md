@@ -1,63 +1,25 @@
 # lintの規則の提案の手順
 
-採用済みの規則を見直す。変更を提案しないときだけ、複数のPRで繰り返す指摘を規則にする。提案は1件のdraft PRにまとめ、mergeは利用者に任せる。
-
-## 始める前の確認
-
-既定ブランチの最新commitを全履歴付きでcheckoutし、packageのディレクトリで`node scripts/rein/runtime.mjs improve start lint`を実行する。Bunテストでは`node`を`bun`に替える。以下も同じ実行部で呼ぶ。
-
-失敗なら何も変えず終了1、`proceed: false`なら何も変えず終了0。続ける場合は`improve findings`の出力を保存する。収集結果・分類・本文・報告はすべてcheckout外の一時ファイルに置く。
-
-## 規則の変更と検査
-
-追加・修正・撤回は直接書き換えず、checkout外のJSONに`[{"path":"ast-grep/rules/a.yml","before":"変更前の全文","after":"変更後の全文"}]`を用意する。新規は`before`、削除は`after`を`null`にする。
-
-`improve apply lint --items '<差分>' -- <検査>`に検査コマンドと引数を渡す。下記の例の検査やfeedbackが失敗すれば非ゼロになるようにする。失敗時は今回の差分が戻る。対象外の設定形式、競合、復元失敗は手で上書きせず報告する。
+全履歴付き既定ブランチ最新のpackageで`node scripts/rein/runtime.mjs improve start lint`（Bunなら以下もbun）。失敗は変更せず終了1、proceedがfalseなら終了0。`improve findings`の結果と作業用JSON・本文・報告はcheckout外に置く。
 
 ## 採用した規則の見直し
 
-`merged`のうち`rein/improve-lint-`で始まるbranchのPRで、現在も有効な規則を調べる。本文と`gh pr diff <番号>`を照合し、「足した規則」と、「見直した規則」のうち「判断と理由」で対象を限定したか書き方を修正したものを`[{"rule":"規則名","pr":123}]`の形で列挙する。
+mergedのrein/improve-lint-で始まるPRの本文と差分から、現役の「足した規則」と「見直した規則」で修正・限定したものを`[{"rule":"規則名","pr":123}]`にする。`improve review '<収集結果>' --items '<起点候補>'`のprsで対象ファイルに触れた変更と議論を調べる。不足はghで補う。
 
-`improve review '<収集結果>' --items '<起点候補>'`の規則ごとの`prs`から、対象ファイルを変えたPRを読む。対象はlinterの設定かast-grepの`files`と`ignores`で決める。`pullRequests`にない詳細は`gh`で補う。
+対象なし・目的消失の疑い・不明は保留し相談する。誤検知による抑制は対象限定、再発は修正か撤回、それ以外で抑制もなければ維持する。診断件数の前後を比べ、変更時は`improve body review`に「判断と理由」を書いて新規集計を省く。
 
-レビュー、会話、行コメント、本文と差分から、同じ指摘の再発、規則を抑える指示の追加と理由、診断に従った修正を調べる。上から最初の条件を採る。
+## 新規提案
 
-| 条件 | 判断 |
-| --- | --- |
-| 対象PRなし | 保留 |
-| 規則の目的がなくなった可能性がある | 保留し、利用者に確かめる |
-| 抑制の理由が誤検知を示す | 対象の限定 |
-| 同じ指摘を規則が見逃した | 書き方の修正か撤回 |
-| 抑制も同じ指摘もない | 維持 |
-| その他 | 保留し、不明点を報告 |
+差分から機械判定できる修正依頼だけを同じ書き方ごとにまとめる。本文も含め、採らなかった指摘、主観、承認、回答、CI・botの結果は除く。revertは戻した差分を元PRへの指摘として扱う。
 
-限定は対象・除外設定、修正は規則の中身を変える。撤回は規則とそのテストを外す。違反例・許容例・既存コードの診断件数を変更前後で比べる。変更があれば`improve body review`を使い、指摘を集めずPR作成へ進む。
+`improve count '<収集結果>' --items '<指摘>'`に`[{"issue":"指摘名","pr":123}]`を渡す。rulesだけを検討する。製品コード・既存違反を変えず、既存lintを優先する。型依存は型認識lintだけ。それ以外で必要なら`improve ast-grep-init`を使い、invalid・validを作って`ast-grep test --skip-snapshot-tests`を通す。
 
-## 指摘を数える
+対象のlintで違反例・許容例・既存コードを検査し、`{"invalid":1,"valid":0,"existing":0}`を`improve diagnose '<件数>'`に渡してseverityを使う。警告でもfeedbackが失敗する場合、型不要ならast-grepで試す。表せない理由を残す。新規は`improve body lint`を埋める。
 
-`pullRequests`のレビュー、会話、行コメント、本文中の指摘一覧を項目ごとに読む。書き手を問わず、差分の書き方を直すよう求めるものを採る。`reverts`は戻した差分を読み、元のPRへの指摘とする。
+## 変更と終了
 
-- 差分で判別できる「Buttonの余白を利用側で変えない」は対象。「名前が分かりにくい」、承認、質問への回答、CIやbotの実行結果は集計も報告もしない。
-- 本文で直さなかった、または採らなかったと明記した指摘は「採らなかった指摘」にだけ残す。
-- 同じ書き方の修正には同じ名前を付け、`[{"issue":"指摘名","pr":123}]`にまとめる。
+`[{"path":"ast-grep/rules/a.yml","before":"変更前全文","after":"変更後全文"}]`（新規のbefore・削除のafterはnull）で`improve apply lint --items '<差分>' -- <検査>`を使う。競合・復元失敗は上書きしない。他の規則は弱めない。
 
-`improve count '<収集結果>' --items '<指摘>'`の`candidates`を「候補」に書き、`rules`だけを規則にする。
+提案時は`improve pr lint --title '<題>' --body-file '<本文>' --path '<変更パス>'...`。sgconfig.yml・ast-grep配下・初期化分を除くパスを列挙する。中断時は同じcheckout・本文・コマンドで再開し、mergeしない。
 
-## 規則を作る
-
-製品コードや既存の違反は直さない。追加できる依存は`@ast-grep/cli`だけ。
-
-1. `check:feedback`が使うlinterの既存規則・選択肢・プラグインを優先する。対象ディレクトリに違反例と許容例を一時的に置き、同じlintで確かめ、例を消す。
-2. 型で決まる指摘は型認識のlintでのみ表す。それ以外で既存のlinterで表せなければ`improve ast-grep-init`を使う。配置先は出力か`sgconfig.yml`で確認し、`invalid`と`valid`を書き、`ast-grep test --skip-snapshot-tests`を通す。
-3. その規則の診断件数を違反例・許容例・既存コードの順に`{"invalid":1,"valid":0,"existing":0}`の形で保存する。既存コードはlintか`ast-grep scan`で数える。`improve diagnose '<件数>'`の`severity`を使う（既存のlinterで警告は`warn`）。見逃しや誤検知は検査失敗とし、例と結果を報告する。
-4. 既存のlinterで追加した警告が`check:feedback`を失敗させ、型に依存しなければast-grepの警告を試す。表せない指摘と理由を報告する。
-
-## PRと終了結果
-
-PR作成が中断したら本文とcheckoutを保ち、同じPR作成コマンドを再実行する。照合に失敗したら別のbranchやPRを作らず報告する。
-
-提案がなければ終了0。`check:feedback`が通らなければ今回の規則だけを直して再試行し、通せなければ終了1。他の規則を弱めたり対象を狭めたりしない。
-
-新規提案は`improve body lint`、見直しは先の雛形を埋め、`improve pr lint --title '<題>' --body-file '<本文>' --path '<変更パス>'...`を実行する。`sgconfig.yml`、`ast-grep/`配下、初期化で変えたファイル以外を`--path`で列挙する。
-
-どの経路でも`improve body report`に「見直した規則」の判断と理由を記す。集計前に終われば未集計の理由を書く。成功時は`improve finish lint --exit 0 --body-file '<報告>'`、実行や入力の不備、PR作成失敗時は`improve finish lint --exit 1 --body-file '<報告>'`で終える。
+`improve body report`の「見直した規則」「候補」「採らなかった指摘」を埋め、未集計なら理由を書く。提案なしを含む成功は`improve finish lint --exit 0 --body-file '<報告>'`、失敗は`improve finish lint --exit 1 --body-file '<報告>'`。

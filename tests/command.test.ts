@@ -1,6 +1,6 @@
 import { afterEach, expect, spyOn, test } from 'bun:test';
 import { existsSync, readFileSync } from 'node:fs';
-import { mkdtemp, realpath, rm, writeFile } from 'node:fs/promises';
+import { mkdtemp, realpath, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { FailureAlreadyReported, commandRunner, pipeCloseWaitMs } from '../src/command.ts';
@@ -228,24 +228,3 @@ setInterval(() => {}, 1000);`;
     await rm(dir, { recursive: true, force: true });
   }
 }, 30000);
-
-test('BUN_OPTIONSで指定したpreloadは、実行するコマンドでだけ動き、監視プロセスでは動かない', async () => {
-  const dir = await mkdtemp(join(await realpath(tmpdir()), 'command-preload-'));
-  try {
-    const preloadedPids = join(dir, 'preloaded-pids');
-    const preload = join(dir, 'preload.ts');
-    await writeFile(
-      preload,
-      `require('node:fs').appendFileSync(${JSON.stringify(preloadedPids)}, process.pid + '\\n');\n`,
-    );
-    const command = join(dir, 'command.ts');
-    await writeFile(command, '');
-    await run([process.execPath, command], {
-      env: { ...envWithoutOuterRecorder(), BUN_OPTIONS: `--preload=${preload}` },
-      stdout: 'ignore',
-    });
-    expect(readFileSync(preloadedPids, 'utf8').trim().split('\n')).toHaveLength(1);
-  } finally {
-    await rm(dir, { recursive: true, force: true });
-  }
-});

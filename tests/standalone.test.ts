@@ -140,7 +140,7 @@ test('手順書・SKILL.md・READMEのリンクは、実在するファイルと
   ];
   const links = (await Promise.all(sources.map(relativeLinks))).flat();
   expect(links.map((link) => relative(repoRoot, link.target))).toContain(
-    'plugins/setup-rein/skills/setup-rein/references/runners.md',
+    'plugins/setup-rein/skills/setup-rein/references/mutation.md',
   );
   for (const { file, link, target } of links) {
     expect(existsSync(target), `${relative(repoRoot, file)} -> ${link}`).toBe(true);
@@ -234,23 +234,6 @@ for (const name of ['improve-tests.md', 'improve-lint.md']) {
   });
 }
 
-test('導入先に置くlintの手順は、判別の基準の例を1か所だけ持ち、指摘を数える節の中に置く', async () => {
-  const procedure = await bundledReference('improve-lint.md');
-  const lines = procedure.split('\n');
-  const exampleLines = lines.flatMap((line, index) =>
-    line.includes('Buttonの余白を利用側で変えない') ? [index] : [],
-  );
-  expect(exampleLines).toHaveLength(1);
-  const countHeading = lines.indexOf('## 指摘を数える');
-  expect(countHeading).toBeGreaterThan(-1);
-  const nextHeading = lines.findIndex(
-    (line, index) => index > countHeading && line.startsWith('## '),
-  );
-  expect(nextHeading).toBeGreaterThan(countHeading);
-  expect(Number(exampleLines[0])).toBeGreaterThan(countHeading);
-  expect(Number(exampleLines[0])).toBeLessThan(nextHeading);
-});
-
 async function improveUsageForms() {
   const usage = spawnSync(process.execPath, [join(setup, '../runtime.mjs'), 'improve'], {
     cwd: tmpdir(),
@@ -317,19 +300,6 @@ test('改善の手順とlintの手順が書くimproveの呼び方は、runtime�
       name,
     ).toEqual([]);
   }
-});
-
-test('ツール選定手順のchangedの確認の段落は、commitと--base HEADを足す手順を、ほかの節へ頼らずに書く', async () => {
-  const guide = await bundledReference('tools.md');
-  const paragraph = guide
-    .split('\n')
-    .find((line) =>
-      line.startsWith('導入したブランチで、対象が0件のときにコマンドを実行しないこと'),
-    );
-  expect(paragraph).toBeDefined();
-  expect(paragraph).toContain('導入の変更をcommit');
-  expect(paragraph).toContain('`--base HEAD`を足して直接実行');
-  expect(paragraph).not.toContain('](#');
 });
 
 test('このrepoのcheck:feedbackは関連テストへ接続し、全体checkには分類検査を残す', async () => {

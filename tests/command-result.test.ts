@@ -1,5 +1,5 @@
 import { expect, spyOn, test } from 'bun:test';
-import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import {
@@ -30,6 +30,27 @@ test('コマンドが0以外の終了コードで終わると、その終了コ�
     );
   } finally {
     written.mockRestore();
+  }
+});
+
+test('BUN_OPTIONSで指定したpreloadは、実行するコマンドでだけ動き、監視プロセスでは動かない', async () => {
+  const dir = await mkdtemp(join(await realpath(tmpdir()), 'command-preload-'));
+  try {
+    const preloadedScripts = join(dir, 'preloaded-scripts');
+    const preload = join(dir, 'preload.ts');
+    await writeFile(
+      preload,
+      `require('node:fs').appendFileSync(${JSON.stringify(preloadedScripts)}, process.argv[1] + '\\n');\n`,
+    );
+    const command = join(dir, 'command.ts');
+    await writeFile(command, '');
+    await run([process.execPath, command], {
+      env: { ...envWithoutOuterRecorder(), BUN_OPTIONS: `--preload=${preload}` },
+      stdout: 'ignore',
+    });
+    expect(await readFile(preloadedScripts, 'utf8')).toBe(`${command}\n`);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
   }
 });
 

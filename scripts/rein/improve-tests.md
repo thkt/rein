@@ -1,40 +1,13 @@
 # テストの改善の手順
 
-既存のテストが見逃す変異を検出するテストを足し、draft PRで提案する。製品コードは変えず、mergeは利用者に任せる。
+既定ブランチ最新のpackageで`node scripts/rein/runtime.mjs improve start tests`（Bunなら以下もbun）。対象なし・失敗は変更せず終了1、proceedがfalseなら終了0。製品コードは変えない。
 
-## 始める前の確認
+`improve scan --module '<モジュール>'`に対象を列挙し、上限指定は--timeout-msに渡す。非ゼロでもresultsを読み、incompleteとerrorsを報告する。survived・uncoveredについて次を行う。
 
-既定ブランチの最新commitで、packageからの相対パスでモジュールを受け取る。指定がなければ何も変えず終了1。packageのディレクトリで`node scripts/rein/runtime.mjs improve start tests`を実行する。Bunテストでは`node`を`bun`に替える。以降も同じ実行部で呼ぶ。
+- childProcessなら先に`improve verify <モジュール> --key '<鍵>'`で再検査する。killedなら不要、観測不能なら「埋めていない壊し方」に理由を残す。
+- 同等・価値がない変異は`improve accept --key '<鍵>' --reason '<理由>'`。それ以外は呼び出し側から見た現状を守る。境界値や未到達の入力を選び、対象をmockせず独立に求めた結果と比べる。
+- 既存テストか同じ配置・命名のテスト専用ファイルで直接importする。難しければ理由を報告する。checkout外に`[{"path":"test/a.test.ts","before":"変更前全文","after":"変更後全文"}]`（新規はbeforeがnull）を置き、`improve verify <モジュール> --key '<鍵>' --items '<差分>'`を使う。未検出なら再試行は1回まで。両方の結果を報告し、競合や復元失敗では上書きしない。
 
-失敗なら何も変えず終了1、`proceed: false`なら何も変えず終了0。
+検出・記録を追加したら`improve body tests`を埋めてcheckout外に保存し、`improve pr tests --title '<題>' --body-file '<本文>'`。中断時は同じcheckout・本文・コマンドで再開する。mergeしない。
 
-## 変異を調べる
-
-`improve scan --module '<モジュール>'`に対象ごとに`--module`を渡す。1件の上限が指定されていれば`--timeout-ms`にミリ秒で渡す。非ゼロでも`results`を処理し、`incomplete`と各一覧の`errors`を報告する。一覧の`timedOut`は検出済みとする。
-
-`survived`と`uncovered`は呼び出し側から見て判断する。
-
-- 動作が同じかテストを足す価値がなければ、`improve accept --key '<鍵>' --reason '<理由>'`で記録する。理由が衝突したら上書きしない。
-- 許されたファイルだけでは検証できなければ、変更せず理由を報告する。
-- `childProcess: true`は先に鍵で再検査する。`killed`なら変更不要。`unobserved`や結果を読めない場合は変更せず「埋めていない壊し方」に理由を書く。それ以外はimportして呼ぶテストを書く。子プロセスでしか動かせない場合はその旨を報告する。
-- 守れる動作は変異後のほうが正しく見えても現状をテストする。`uncovered`は分岐に届く入力、`survived`は境界値など結果が変わる入力を選ぶ。
-
-## テストと再検査
-
-既存の対象テストへ足す。なければ同じディレクトリから親へ順に例を探し、同じ配置・命名で`testGlobs`に合わせる。例がなければその場所を通る既存テストに足す。新規ファイルはテスト専用とし、自動検出される設定や製品が読む場所を避ける。
-
-期待値は手計算か独立した実装で求め、戻り値・エラー・状態変化・外部への作用を具体的に確かめる。対象をmockせず、結果を期待値に写さない。テスト名は動作を表し、後始末は自分が作ったものに限る。
-
-既存テストの再検査は`improve verify <モジュール> --key '<鍵>'`で1件ずつ行う。
-
-テストは直接書き換えず、checkout外のJSONに`[{"path":"test/a.test.ts","before":"変更前の全文","after":"変更後の全文"}]`を用意する。新規なら`before`は`null`。対象は既存ディレクトリの`testGlobs`に合うファイルに限る。
-
-`improve verify <モジュール> --key '<鍵>' --items '<差分>'`で検出した変更だけを残す。未検出なら差分を直し、もう1回だけ試す。2回とも未検出なら試したテストと両方の判定を報告する。競合や復元失敗時は上書きせず止まる。
-
-## PRと終了結果
-
-PR作成が中断したら本文とcheckoutを保ち、同じPR作成コマンドを再実行する。照合に失敗したら別のbranchやPRを作らず報告する。
-
-検出か記録を追加した場合だけ、`improve body tests`を埋めてcheckout外に保存し、`improve pr tests --title '<題>' --body-file '<本文>'`を実行する。
-
-未完了のモジュールがある場合、実行失敗やPR作成失敗の場合は`improve finish tests --exit 1`、それ以外は`improve finish tests --exit 0`で終える。
+未完了・失敗は`improve finish tests --exit 1`、成功は`improve finish tests --exit 0`。

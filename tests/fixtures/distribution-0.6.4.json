@@ -1,17 +1,15 @@
 {
   "plugins/setup-rein/hooks/commit-hook.mjs": "6ba9a221094480f61abe2a2fe2f7ad4c1f85a76fea00f0c7ed72f0a20c4e5aa6",
-  "plugins/setup-rein/skills/setup-rein/references/improve-lint.md": "ab31900f563f9a739a19dc213184c52b961b68a1cdf7615365d1a3f4778f91ec",
-  "plugins/setup-rein/skills/setup-rein/references/improve-tests.md": "ed5844f3c2d28f5a23b77e2abdab9256d3dcf0c84f69f786bfa270cfb503b7d2",
-  "plugins/setup-rein/skills/setup-rein/references/mutation.md": "307549cdd9aaa7464d62a113567d8238a3b942e569610127406f7634dc410828",
-  "plugins/setup-rein/skills/setup-rein/references/runners.md": "2471bd236686ca75308f8db8c4f720e4fc8def5c83e704e01ab1c0d3a4f03dfb",
-  "plugins/setup-rein/skills/setup-rein/references/tools.md": "f05062449112fc379a95a9c9e31a4f7d89f5e86a6d85f0395dbbc612dca9bcf0",
+  "plugins/setup-rein/skills/setup-rein/references/improve-lint.md": "69ad96cd3fa3aad4597fa4d92a1adf99e1ff9c5e39d88036505004e2c5243402",
+  "plugins/setup-rein/skills/setup-rein/references/improve-tests.md": "e0cd9607fe7c91d79d1012696f5fd8e177085a0d05efc33666fc82c2ac3c1d1b",
+  "plugins/setup-rein/skills/setup-rein/references/mutation.md": "d123dda7101491fdfd55c15f61a9e608012ae0d7df0e61a242587922a8753188",
   "plugins/setup-rein/skills/setup-rein/scripts/mutation-preload.ts": "06fb0b8f3f57703e0e24e9b142cdf0d8fc822a6e9465c84aa39025caad4fb81a",
   "plugins/setup-rein/skills/setup-rein/scripts/record-modules.ts": "4bbd5f5e94a1d545ce8380d7e25ce2444b7e2fb679f02659df58d84cd5ecc027",
-  "plugins/setup-rein/skills/setup-rein/scripts/runtime.mjs": "6388c026c9410cab766a4d064252c6326e2c2d88102a1b92336d620fc628d6db",
+  "plugins/setup-rein/skills/setup-rein/scripts/runtime.mjs": "c06b5114a0e10262d1761eb6c5672deee79a4885fecb2e8c4c7d37142ee8dc6f",
   "plugins/setup-rein/skills/setup-rein/scripts/setup.mjs": "0a344d9f20c1c775de80c4fa0b43f08e4fa931c968259434a31a781e4802ceca",
-  "scripts/rein/improve-lint.md": "ab31900f563f9a739a19dc213184c52b961b68a1cdf7615365d1a3f4778f91ec",
-  "scripts/rein/improve-tests.md": "ed5844f3c2d28f5a23b77e2abdab9256d3dcf0c84f69f786bfa270cfb503b7d2",
+  "scripts/rein/improve-lint.md": "69ad96cd3fa3aad4597fa4d92a1adf99e1ff9c5e39d88036505004e2c5243402",
+  "scripts/rein/improve-tests.md": "e0cd9607fe7c91d79d1012696f5fd8e177085a0d05efc33666fc82c2ac3c1d1b",
   "scripts/rein/mutation-preload.ts": "06fb0b8f3f57703e0e24e9b142cdf0d8fc822a6e9465c84aa39025caad4fb81a",
   "scripts/rein/record-modules.ts": "4bbd5f5e94a1d545ce8380d7e25ce2444b7e2fb679f02659df58d84cd5ecc027",
-  "scripts/rein/runtime.mjs": "0a9b61a2a5be1bde3f403d60c448445d9de286d5f7b1fde7a710e65edb9a67f3"
+  "scripts/rein/runtime.mjs": "7859bc6f9e7e1b655f8a17d960b1545d49a16dbd0ed7f853d9b39092ed48577e"
 }

@@ -12,25 +12,18 @@ import { useDefaultTimeout } from './support/default-timeout.ts';
 useDefaultTimeout();
 useGeneratedSkill();
 
-async function affectedWithOutputClosedByReader(
-  f: Fixture,
-  executable: string,
-  closedOutputs: readonly ('stdout' | 'stderr')[],
-) {
+async function affectedExitCode(f: Fixture, executable: string) {
   const child = spawn(executable, ['scripts/rein/runtime.mjs', 'affected'], {
     cwd: f.repo,
     env: baseEnv(f),
     stdio: ['ignore', 'pipe', 'pipe'],
   });
-  const closed = new Promise<number | null>((done) => child.once('close', (code) => done(code)));
-  for (const output of ['stdout', 'stderr'] as const) {
-    if (closedOutputs.includes(output)) {
-      child[output].destroy();
-    } else {
-      child[output].resume();
-    }
-  }
-  return closed;
+  child.stdout.destroy();
+  child.stderr.destroy();
+  return new Promise<number | null>((done, fail) => {
+    child.once('error', fail);
+    child.once('close', done);
+  });
 }
 
 const vitestFiles = {
@@ -43,32 +36,21 @@ test('a', () => expect(value).toBeGreaterThan(0));
   'test/b.test.ts': `${vitestHeader}test('b', () => expect(1).toBe(1));\n`,
 };
 
-const bothOutputs = ['stdout', 'stderr'] as const;
+for (const [runner, executable, project] of [
+  ['Bun', process.execPath, files],
+  ['Vitest', 'node', vitestFiles],
+] as const) {
+  test(`${runner}の検査が通れば、出力の読み手が先に閉じてもaffectedの終了コードは0になる`, async () => {
+    await installedFixtureWithModules(project, async (f) => {
+      await writeFile(join(f.repo, 'src/input.ts'), 'export const value = 2;\n');
+      expect(await affectedExitCode(f, executable)).toBe(0);
+    });
+  }, 120000);
 
-test('Bunで起動したruntimeは、テストが始まる前に出力の読み手が標準出力と標準エラーを閉じても、テストが通れば0で終わる', async () => {
-  await installedFixtureWithModules(files, async (f) => {
-    await writeFile(join(f.repo, 'src/input.ts'), 'export const value = 2;\n');
-    expect(await affectedWithOutputClosedByReader(f, process.execPath, bothOutputs)).toBe(0);
-  });
-}, 120000);
-
-test('Bunで起動したruntimeは、テストが始まる前に出力の読み手が標準出力と標準エラーを閉じても、テストが落ちれば非ゼロで終わる', async () => {
-  await installedFixtureWithModules(files, async (f) => {
-    await writeFile(join(f.repo, 'src/input.ts'), 'export const value = 0;\n');
-    expect(await affectedWithOutputClosedByReader(f, process.execPath, bothOutputs)).not.toBe(0);
-  });
-}, 120000);
-
-test('Nodeで起動したVitestの導入先のruntimeは、テストが始まる前に出力の読み手が標準出力と標準エラーを閉じても、テストが通れば0で終わる', async () => {
-  await installedFixtureWithModules(vitestFiles, async (f) => {
-    await writeFile(join(f.repo, 'src/input.ts'), 'export const value = 2;\n');
-    expect(await affectedWithOutputClosedByReader(f, 'node', bothOutputs)).toBe(0);
-  });
-}, 120000);
-
-test('Nodeで起動したVitestの導入先のruntimeは、テストが始まる前に出力の読み手が標準出力と標準エラーを閉じても、テストが落ちれば非ゼロで終わる', async () => {
-  await installedFixtureWithModules(vitestFiles, async (f) => {
-    await writeFile(join(f.repo, 'src/input.ts'), 'export const value = 0;\n');
-    expect(await affectedWithOutputClosedByReader(f, 'node', bothOutputs)).not.toBe(0);
-  });
-}, 120000);
+  test(`${runner}の検査が落ちれば、出力の読み手が先に閉じてもaffectedの終了コードは非ゼロになる`, async () => {
+    await installedFixtureWithModules(project, async (f) => {
+      await writeFile(join(f.repo, 'src/input.ts'), 'export const value = 0;\n');
+      expect(await affectedExitCode(f, executable)).toBeGreaterThan(0);
+    });
+  }, 120000);
+}
