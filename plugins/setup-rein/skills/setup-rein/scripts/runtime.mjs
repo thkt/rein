@@ -58,12 +58,10 @@ function optionalObject(path) {
 }
 function stringRecord(value) {
   assertObject(value);
-  const result = {};
-  for (const [key, item] of Object.entries(value)) {
+  return Object.fromEntries(Object.entries(value).map(([key, item]) => {
     assert(typeof item === "string", `${key}は文字列で指定してください`);
-    result[key] = item;
-  }
-  return result;
+    return [key, item];
+  }));
 }
 function* optionValues(args, ...names) {
   for (const [index, arg] of args.entries()) {
@@ -119,7 +117,7 @@ function gitText(cwd, args) {
 }
 function gitOutput(root, args, env) {
   const result = gitSync(root, args, env);
-  return result.status === 0 && result.error === undefined ? result.stdout.trim() : undefined;
+  return result.status === 0 && result.error === undefined ? result.stdout.trimEnd() : undefined;
 }
 function resolveCommit(root, ref, diagnosticSubject) {
   const unreadable = `${diagnosticSubject}をGitのcommitとして読めません: ${ref}`;
@@ -194,7 +192,7 @@ function nulSeparated(text) {
   return text.split("\x00").filter((path) => path !== "");
 }
 function prefixOf(root) {
-  return git(root, ["rev-parse", "--show-prefix"]).then((prefix) => prefix.trim());
+  return git(root, ["rev-parse", "--show-prefix"]).then((prefix) => prefix.trimEnd());
 }
 var wholeTree = ["--full-name", "-z", "--", ":/"];
 function untrackedPaths(root, scope) {
@@ -503,46 +501,48 @@ import { createRequire } from "node:module";
 import { pathToFileURL } from "node:url";
 import { existsSync as existsSync5 } from "node:fs";
 import { join as join7 } from "node:path";
-function classifyInputs({ root, quality, changes, config, verified }) {
+async function classifyInputs(ctx, source) {
+  const { root, quality, changes, config, verified, fullRunRequested } = ctx;
   const declared = new Set;
   const inputs = [];
   const deleted = [];
-  const requests = changes.changedInRootAndAncestorLockfiles.map((path) => {
-    const targets = [...quality.includes(path) ? [path] : [], ...mappedTests(path, config)];
+  const paths = fullRunRequested ? [] : changes.changedInRootAndAncestorLockfiles;
+  const requests = paths.map((path) => {
+    const mapped = mappedTests(path, config);
+    const ignored = matchesAny(path, config.ignoredChanges);
+    const targets = quality.includes(path) ? [path, ...mapped] : mapped;
     if (isFullRunInput(path, changes, config)) {
       if (!verified.has(path)) {
         inputs.push(path);
       }
-    } else if (!targets.length && (matchesAny(path, config.ignoredChanges) || path === mutantsRecordFile)) {
+    } else if (!targets.length && (ignored || path === mutantsRecordFile)) {
       declared.add(path);
     } else if (config.runner === "vitest" && !existsSync5(join7(root, path)) && !verified.has(path)) {
       deleted.push(path);
     }
-    return { path, targets: targets.filter((test) => quality.includes(test)) };
+    return {
+      path,
+      ignored,
+      mapped: mapped.length > 0,
+      targets: targets.filter((test) => quality.includes(test))
+    };
   });
-  return { requests, inputs, deleted, declared };
+  const fullRun = new Set([...inputs, ...deleted]);
+  const reach = fullRunRequested ? undefined : await source.reach(requests, fullRun.size > 0);
+  const record = fullRunRequested ? `${fullVariable}の指定` : source.fullRunReason;
+  const reasons = {
+    inputs,
+    deleted,
+    unreached: new Array,
+    untracked: new Array,
+    ...record === undefined ? {} : { record },
+    reachConfirmed: record === undefined && reach !== undefined && (reach.unrecorded?.length ?? 0) === 0
+  };
+  return { requests, reasons, declared, fullRun, reach };
 }
 async function selectQuality(ctx, source) {
   const { config, quality, changes: affected, verified } = ctx;
-  if (ctx.fullRunRequested) {
-    const reasons = {
-      inputs: new Array,
-      deleted: new Array,
-      unreached: new Array,
-      untracked: new Array,
-      record: `${fullVariable}の指定`,
-      reachConfirmed: false
-    };
-    return {
-      kind: "all",
-      reasons,
-      files: quality,
-      assuranceReach: new Array,
-      verified: new Array,
-      ignoredButUsed: new Array
-    };
-  }
-  const { requests, inputs, deleted, declared } = classifyInputs(ctx);
+  const { requests, reasons, declared, fullRun, reach } = await classifyInputs(ctx, source);
   const exemptWhenUnreached = {
     ignored: new Array,
     mutantsRecord: new Array,
@@ -550,29 +550,16 @@ async function selectQuality(ctx, source) {
     assuranceReach: new Array,
     verified: new Array
   };
-  const fullRun = new Set([...inputs, ...deleted]);
-  const reachability = await source.reach(requests, fullRun.size > 0);
-  const reachQueried = reachability !== undefined;
   const {
     unrecorded = [],
     alwaysSelected = unrecorded,
     reached,
     reachingOnlyAssurance
-  } = reachability ?? {};
+  } = reach ?? {};
   const selected = new Set([...alwaysSelected, ...source.failing ?? []]);
-  const runnerTargets = (path) => reached?.get(path) ?? [];
-  const record = source.fullRunReason;
-  const reasons = {
-    inputs,
-    deleted,
-    unreached: new Array,
-    untracked: new Array,
-    ...record === undefined ? {} : { record },
-    reachConfirmed: record === undefined && reachQueried && unrecorded.length === 0
-  };
+  const ignoredButUsed = [];
   const untracked = new Set(affected.untracked);
-  const reasonOf = (path) => {
-    const mapped = mappedTests(path, config).length > 0;
+  const reasonOf = (path, mapped) => {
     if (!mapped && isAssurance(path, config)) {
       return exemptWhenUnreached.assurance;
     }
@@ -587,20 +574,19 @@ async function selectQuality(ctx, source) {
     }
     return untracked.has(path) ? reasons.untracked : reasons.unreached;
   };
-  for (const { path, targets } of requests) {
-    const files = [...targets, ...runnerTargets(path)];
-    const alreadyFullRunReason = fullRun.has(path);
-    if (files.length === 0 && reachQueried && !alreadyFullRunReason) {
-      reasonOf(path).push(path);
+  for (const { path, targets, mapped, ignored } of requests) {
+    const files = [...targets, ...reached?.get(path) ?? []];
+    if (files.length === 0 && reach !== undefined && !fullRun.has(path)) {
+      reasonOf(path, mapped).push(path);
+    }
+    if (ignored && files.length > 0) {
+      ignoredButUsed.push(path);
     }
     files.forEach((file) => selected.add(file));
   }
-  const details = {
-    assuranceReach: exemptWhenUnreached.assuranceReach,
-    verified: exemptWhenUnreached.verified,
-    ignoredButUsed: requests.filter(({ path, targets }) => matchesAny(path, config.ignoredChanges) && (targets.length > 0 || runnerTargets(path).length > 0)).map(({ path }) => path)
-  };
-  if (fullRun.size + reasons.unreached.length + reasons.untracked.length > 0 || record !== undefined) {
+  const { assuranceReach, verified: unchanged } = exemptWhenUnreached;
+  const details = { assuranceReach, verified: unchanged, ignoredButUsed };
+  if (fullRun.size + reasons.unreached.length + reasons.untracked.length > 0 || reasons.record !== undefined) {
     return { kind: "all", reasons, files: quality, ...details };
   }
   const files = quality.filter((file) => selected.has(file));
@@ -1157,16 +1143,9 @@ function openRecords(root, current, testFiles) {
       stale++;
     }
   }
-  let fullRunReason;
-  if (loaded.kind === "rejected") {
-    fullRunReason = loaded.reason;
-  } else if (previous.size > 0) {
-    fullRunReason = undefined;
-  } else if (stale > 0) {
-    fullRunReason = staleRecords;
-  } else {
-    fullRunReason = noRecords;
-  }
+  const missingReason = stale > 0 ? staleRecords : noRecords;
+  const fallback = previous.size === 0 ? missingReason : undefined;
+  const fullRunReason = loaded.kind === "rejected" ? loaded.reason : fallback;
   return {
     previous,
     failing,
@@ -2686,17 +2665,17 @@ function verificationResult(entry, item, edits) {
     }
     return verdict === "killed" ? "killed（検証失敗）" : text(verdict);
   }
-  if (edits.length === 0 || item.existing) {
-    item.existing = true;
+  if (edits.length === 0 || item.status === "existing") {
+    item.status = "existing";
     return "killed（既存テストで検出済み）";
   }
   const from = entry.edited === true ? edits.length - 1 : item.missedAt;
-  if (from !== undefined && from < edits.length && !item.added) {
-    item.added = true;
+  if (from !== undefined && from < edits.length && item.status !== "added") {
+    item.status = "added";
     const files = [...new Set(edits.slice(from).flat())];
     item.details = [text(entry.details), ...files].filter(Boolean).join("、");
   }
-  return item.added ? "killed" : "killed（変更前の検出状況は未確認）";
+  return item.status === "added" ? "killed" : "killed（変更前の検出状況は未確認）";
 }
 function verificationSections(entries) {
   const attempts = new Map;
@@ -2710,19 +2689,18 @@ function verificationSections(entries) {
     const item = attempts.get(id) ?? {
       id: `${text(module)} ${text(key)}`,
       history: [],
-      existing: false,
-      added: false,
+      status: "unknown",
       details: text(details)
     };
-    if (entry.detected !== true) {
-      item.added = false;
+    if (entry.detected !== true && item.status === "added") {
+      item.status = "unknown";
     }
     item.history.push(verificationResult(entry, item, edits));
     attempts.set(id, item);
   }
   const filled = {};
-  for (const { id, history, added, details } of attempts.values()) {
-    const heading = added ? "埋めた壊し方" : "埋めていない壊し方";
+  for (const { id, history, status, details } of attempts.values()) {
+    const heading = status === "added" ? "埋めた壊し方" : "埋めていない壊し方";
     filled[heading] = [
       filled[heading],
       [`- ${id}: ${history.join(" → ")}`, details].filter(Boolean).join("、")
@@ -2815,8 +2793,35 @@ async function runAgent(root, manager, kind, modulePathspecs, command) {
     rmSync4(result, { force: true });
   }
 }
+function parseCall(args) {
+  const separator = args.indexOf("--");
+  const command = separator === -1 ? undefined : args.slice(separator + 1);
+  const { values: options, positionals } = parseArgs({
+    args: separator === -1 ? args : args.slice(0, separator),
+    allowPositionals: true,
+    options: {
+      reason: { type: "string" },
+      key: { type: "string" },
+      "timeout-ms": { type: "string" },
+      items: { type: "string" },
+      title: { type: "string" },
+      "body-file": { type: "string" },
+      path: { type: "string", multiple: true },
+      module: { type: "string", multiple: true },
+      exit: { type: "string" }
+    }
+  });
+  const [action = "", kind, ...rest] = positionals;
+  assert14(rest.length === 0 && (command === undefined || action === "run" || action === "apply"), usage);
+  return { action, kind, options, command };
+}
 var isKind = (kind) => kind === "tests" || kind === "lint";
 var optionsWithin = ({ options }, allowed) => Object.keys(options).every((option) => allowed.includes(option));
+function findingInputs(call) {
+  const { items } = call.options;
+  assert14(nonblank(call.kind) && nonblank(items) && optionsWithin(call, ["items"]), usage);
+  return { source: readObject(call.kind), items: readJson(items) };
+}
 var actions = {
   accept(call) {
     const { key, reason } = call.options;
@@ -2824,11 +2829,8 @@ var actions = {
     return acceptMutation(call.root, key, reason);
   },
   apply(call) {
-    const {
-      root,
-      command,
-      options: { items }
-    } = call;
+    const { root, command, options } = call;
+    const { items } = options;
     assert14(call.kind === "lint" && nonblank(items) && command !== undefined && command.length > 0 && optionsWithin(call, ["items"]), usage);
     return withEdits(root, "lint", fileOutsideCheckout(root, items, "--items"), async () => {
       const run = commandRunner(fileURLToPath2(import.meta.url), "差分と検査を確認してimprove apply lintを再実行");
@@ -2850,12 +2852,8 @@ var actions = {
     });
   },
   async verify(call) {
-    const {
-      root,
-      manager,
-      kind,
-      options: { key, items }
-    } = call;
+    const { root, manager, kind, options } = call;
+    const { key, items } = options;
     assert14(nonblank(kind) && nonblank(key) && optionsWithin(call, ["key", "items"]), usage);
     checkModule(root, kind);
     const verified = await withEdits(root, "tests", items === undefined ? undefined : fileOutsideCheckout(root, items, "--items"), async (paths) => {
@@ -2898,20 +2896,12 @@ var actions = {
     return { severity: existing === 0 ? "error" : "warning" };
   },
   review(call) {
-    const {
-      kind,
-      options: { items }
-    } = call;
-    assert14(nonblank(kind) && nonblank(items) && optionsWithin(call, ["items"]), usage);
-    return reviewOrigins(readObject(kind), readJson(items));
+    const { source, items } = findingInputs(call);
+    return reviewOrigins(source, items);
   },
   count(call) {
-    const {
-      kind,
-      options: { items }
-    } = call;
-    assert14(nonblank(kind) && nonblank(items) && optionsWithin(call, ["items"]), usage);
-    const counted = countFindings(readObject(kind), readJson(items));
+    const { source, items } = findingInputs(call);
+    const counted = countFindings(source, items);
     const candidates = counted.candidates.map(({ issue, prs }) => `- 閾値未満: ${issue} (#${prs.join(", #")}、重複を除き${prs.length} PR)`).join(`
 `) || "なし";
     recordEvidence(call.root, "lint", { candidates });
@@ -2955,27 +2945,10 @@ var actions = {
   }
 };
 function improve(root, args, manager) {
-  const separator = args.indexOf("--");
-  const command = separator === -1 ? undefined : args.slice(separator + 1);
-  const { values: options, positionals } = parseArgs({
-    args: separator === -1 ? args : args.slice(0, separator),
-    allowPositionals: true,
-    options: {
-      reason: { type: "string" },
-      key: { type: "string" },
-      "timeout-ms": { type: "string" },
-      items: { type: "string" },
-      title: { type: "string" },
-      "body-file": { type: "string" },
-      path: { type: "string", multiple: true },
-      module: { type: "string", multiple: true },
-      exit: { type: "string" }
-    }
-  });
-  const [action = "", kind, ...rest] = positionals;
-  const handler = Object.hasOwn(actions, action) ? actions[action] : undefined;
-  assert14(handler !== undefined && rest.length === 0 && (command === undefined || action === "run" || action === "apply"), usage);
-  return handler({ root, manager, kind, options, command });
+  const call = parseCall(args);
+  const handler = Object.hasOwn(actions, call.action) ? actions[call.action] : undefined;
+  assert14(handler, usage);
+  return handler({ root, manager, ...call });
 }
 var verifiedVersion = 1;
 function openVerified(root, changes) {

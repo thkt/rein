@@ -61,7 +61,7 @@ function gitText(cwd, args) {
 }
 function gitOutput(root, args, env) {
   const result = gitSync(root, args, env);
-  return result.status === 0 && result.error === undefined ? result.stdout.trim() : undefined;
+  return result.status === 0 && result.error === undefined ? result.stdout.trimEnd() : undefined;
 }
 import assert2 from "node:assert/strict";
 import { existsSync as existsSync3 } from "node:fs";
@@ -471,81 +471,43 @@ function readInput(input) {
   const command = isRecord(input.tool_input) ? input.tool_input.command : undefined;
   return { host: "claude", layer: "front", command, session, cwd };
 }
-function claudeFront(found) {
-  if (found === undefined) {
-    return "";
+function frontOutput(host, found) {
+  if (!found) {
+    return;
+  }
+  const failed = found.failures.length > 0;
+  if (host === "agy") {
+    return failed ? { decision: "deny", reason: denyReason(found) } : undefined;
+  }
+  if (!failed && !found.notices.length) {
+    return;
   }
   const notice = found.notices.join(`
 `);
-  const messages = found.notices.length ? { systemMessage: notice } : {};
-  if (found.failures.length) {
-    const hookSpecificOutput = {
-      hookEventName: "PreToolUse",
-      permissionDecision: "deny",
-      permissionDecisionReason: denyReason(found)
-    };
-    return `${JSON.stringify({ ...messages, hookSpecificOutput })}
-`;
-  }
-  if (found.notices.length) {
-    const hookSpecificOutput = { hookEventName: "PreToolUse", additionalContext: notice };
-    return `${JSON.stringify({ ...messages, hookSpecificOutput })}
-`;
-  }
-  return "";
+  const decision = failed ? { permissionDecision: "deny", permissionDecisionReason: denyReason(found) } : { additionalContext: notice };
+  return {
+    systemMessage: found.notices.length ? notice : undefined,
+    hookSpecificOutput: { hookEventName: "PreToolUse", ...decision }
+  };
 }
-function claudeBack(found) {
-  if (found === undefined) {
-    return "";
-  }
-  const messages = found.notices.length ? { systemMessage: found.notices.join(`
-`) } : {};
-  if (found.failures.length) {
-    return `${JSON.stringify({ decision: "block", reason: blockReason(found), ...messages })}
-`;
-  }
-  if (found.notices.length) {
-    return `${JSON.stringify(messages)}
-`;
-  }
-  return "";
-}
-function agyFront(found) {
-  if (found === undefined) {
-    return "";
-  }
-  if (found.failures.length) {
-    return `${JSON.stringify({ decision: "deny", reason: denyReason(found) })}
-`;
-  }
-  return "";
-}
-function agyBack(found, result) {
-  if (found === undefined) {
-    return `{}
-`;
-  }
-  if (found.failures.length) {
-    const reason = blockReason(found);
-    const text = result === undefined ? reason : `${result}
-
-${reason}`;
-    return `${JSON.stringify({ overwriteResult: text })}
-`;
-  }
-  if (found.notices.length) {
-    if (result === undefined) {
-      return `{}
-`;
+function backOutput(hook, found) {
+  const reason = found && found.failures.length ? blockReason(found) : undefined;
+  const notice = found && found.notices.length ? found.notices.join(`
+`) : undefined;
+  if (hook.host === "claude") {
+    if (reason !== undefined) {
+      return { decision: "block", reason, systemMessage: notice };
     }
-    return `${JSON.stringify({ overwriteResult: `${result}
-
-${found.notices.join(`
-`)}` })}
-`;
+    return notice === undefined ? undefined : { systemMessage: notice };
   }
-  return `{}
-`;
+  const { result } = hook;
+  const message = reason ?? notice;
+  if (result === undefined || message === undefined) {
+    return { overwriteResult: reason };
+  }
+  return { overwriteResult: `${result}
+
+${message}` };
 }
 function main() {
   const input = optionalObject(0);
@@ -554,14 +516,10 @@ function main() {
   }
   const hook = readInput(input);
   const cwd = hook.cwd ?? process.cwd();
-  let output;
-  if (hook.layer === "front") {
-    const found = beforeBash(hook.command, cwd, hook.session);
-    output = hook.host === "agy" ? agyFront(found) : claudeFront(found);
-  } else {
-    const found = afterBash(cwd, hook.session);
-    output = hook.host === "agy" ? agyBack(found, hook.result) : claudeBack(found);
+  const output = hook.layer === "front" ? frontOutput(hook.host, beforeBash(hook.command, cwd, hook.session)) : backOutput(hook, afterBash(cwd, hook.session));
+  if (output !== undefined) {
+    process.stdout.write(`${JSON.stringify(output)}
+`);
   }
-  process.stdout.write(output);
 }
 main();

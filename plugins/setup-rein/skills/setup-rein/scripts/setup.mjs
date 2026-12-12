@@ -55,12 +55,10 @@ function readObject(path) {
 }
 function stringRecord(value) {
   assertObject(value);
-  const result = {};
-  for (const [key, item] of Object.entries(value)) {
+  return Object.fromEntries(Object.entries(value).map(([key, item]) => {
     assert(typeof item === "string", `${key}\u306F\u6587\u5B57\u5217\u3067\u6307\u5B9A\u3057\u3066\u304F\u3060\u3055\u3044`);
-    result[key] = item;
-  }
-  return result;
+    return [key, item];
+  }));
 }
 function shellQuote(argument) {
   return /^[\w./-]+$/.test(argument) ? argument : `'${argument.replaceAll("'", "'\\''")}'`;
@@ -114,7 +112,7 @@ function gitText(cwd, args) {
 }
 function gitOutput(root, args, env) {
   const result = gitSync(root, args, env);
-  return result.status === 0 && result.error === void 0 ? result.stdout.trim() : void 0;
+  return result.status === 0 && result.error === void 0 ? result.stdout.trimEnd() : void 0;
 }
 function defaultBase(root) {
   const verified = (ref) => gitOutput(root, ["rev-parse", "--verify", "--quiet", ref]), remoteHead = gitOutput(root, [
@@ -837,13 +835,11 @@ function referencedProjects(tsc, project, repo) {
   });
 }
 function tscProjects(tsc, repo, tsconfigs) {
-  const visited = new Set, pending = tsconfigs.map((path) => projectFile(repo, path));
-  for (let project = pending.shift();project !== void 0; project = pending.shift())
-    if (!visited.has(project)) {
-      visited.add(project);
-      pending.push(...referencedProjects(tsc, project, repo));
-    }
-  return [...visited];
+  const projects = new Set(tsconfigs.map((path) => projectFile(repo, path)));
+  for (const project of projects)
+    for (const reference of referencedProjects(tsc, project, repo))
+      projects.add(reference);
+  return [...projects];
 }
 function typecheck(repo, top, config, tsconfigs, tests) {
   if (tsconfigs.length === 0)

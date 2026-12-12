@@ -404,3 +404,34 @@ theorem agy_writes_no_bare_notice (layer : Layer) (found : Option Findings) (res
       simp [output, agyFront, agyBack]
 
 end CommitGate
+
+namespace CommitGate
+
+def sharedFront (host : Host) : Option Findings → Output
+  | none => .nothing
+  | some f =>
+    if host = .agy then if f.failed then .deny f.reason none else .nothing
+    else if !f.failed && !f.noticed then .nothing
+    else if f.failed then .deny f.reason (systemMessage f) else .notice f.notice
+
+def sharedBack (host : Host) (found : Option Findings) (result : Option Text) : Output :=
+  let reason := found.bind fun f => if f.failed then some f.reason else none
+  let notice := found.bind systemMessage
+  match host, reason, notice, result with
+  | .claude, some r, n, _ => .block r n
+  | .claude, none, some n, _ => .notice n
+  | .claude, none, none, _ => .nothing
+  | .agy, some r, _, _ => .overwrite (overwriteText result r)
+  | .agy, none, some n, some t => .overwrite (overwriteText (some t) n)
+  | .agy, none, _, _ => .emptyObject
+
+theorem shared_output_eq (host : Host) (layer : Layer) (found : Option Findings)
+    (result : Option Text) :
+    (match layer with
+    | .front => sharedFront host found
+    | .back => sharedBack host found result) = output host layer found result := by
+  rcases found with _ | ⟨failed, noticed, reason, notice⟩
+  · cases host <;> cases layer <;> cases result <;> rfl
+  · cases host <;> cases layer <;> cases result <;> cases failed <;> cases noticed <;> rfl
+
+end CommitGate

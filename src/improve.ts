@@ -811,9 +811,8 @@ type Verification = {
   id: string;
   history: string[];
   details: string;
-  existing: boolean;
+  status: 'unknown' | 'existing' | 'added';
   missedAt?: number;
-  added: boolean;
 };
 
 function verificationResult(entry: Record<string, unknown>, item: Verification, edits: string[][]) {
@@ -827,17 +826,17 @@ function verificationResult(entry: Record<string, unknown>, item: Verification, 
     }
     return verdict === 'killed' ? 'killed（検証失敗）' : text(verdict);
   }
-  if (edits.length === 0 || item.existing) {
-    item.existing = true;
+  if (edits.length === 0 || item.status === 'existing') {
+    item.status = 'existing';
     return 'killed（既存テストで検出済み）';
   }
   const from = entry.edited === true ? edits.length - 1 : item.missedAt;
-  if (from !== undefined && from < edits.length && !item.added) {
-    item.added = true;
+  if (from !== undefined && from < edits.length && item.status !== 'added') {
+    item.status = 'added';
     const files = [...new Set(edits.slice(from).flat())];
     item.details = [text(entry.details), ...files].filter(Boolean).join('、');
   }
-  return item.added ? 'killed' : 'killed（変更前の検出状況は未確認）';
+  return item.status === 'added' ? 'killed' : 'killed（変更前の検出状況は未確認）';
 }
 
 function verificationSections(entries: Record<string, unknown>[]) {
@@ -852,19 +851,18 @@ function verificationSections(entries: Record<string, unknown>[]) {
     const item: Verification = attempts.get(id) ?? {
       id: `${text(module)} ${text(key)}`,
       history: [],
-      existing: false,
-      added: false,
+      status: 'unknown',
       details: text(details),
     };
-    if (entry.detected !== true) {
-      item.added = false;
+    if (entry.detected !== true && item.status === 'added') {
+      item.status = 'unknown';
     }
     item.history.push(verificationResult(entry, item, edits));
     attempts.set(id, item);
   }
   const filled: Record<string, string> = {};
-  for (const { id, history, added, details } of attempts.values()) {
-    const heading = added ? '埋めた壊し方' : '埋めていない壊し方';
+  for (const { id, history, status, details } of attempts.values()) {
+    const heading = status === 'added' ? '埋めた壊し方' : '埋めていない壊し方';
     filled[heading] = [
       filled[heading],
       [`- ${id}: ${history.join(' → ')}`, details].filter(Boolean).join('、'),
@@ -998,28 +996,44 @@ async function runAgent(
   }
 }
 
-type Call = {
-  root: string;
-  manager: PackageManager;
-  kind: string | undefined;
-  options: {
-    reason?: string;
-    key?: string;
-    'timeout-ms'?: string;
-    items?: string;
-    title?: string;
-    'body-file'?: string;
-    path?: string[];
-    module?: string[];
-    exit?: string;
-  };
-  command: string[] | undefined;
-};
+function parseCall(args: string[]) {
+  const separator = args.indexOf('--');
+  const command = separator === -1 ? undefined : args.slice(separator + 1);
+  const { values: options, positionals } = parseArgs({
+    args: separator === -1 ? args : args.slice(0, separator),
+    allowPositionals: true,
+    options: {
+      reason: { type: 'string' },
+      key: { type: 'string' },
+      'timeout-ms': { type: 'string' },
+      items: { type: 'string' },
+      title: { type: 'string' },
+      'body-file': { type: 'string' },
+      path: { type: 'string', multiple: true },
+      module: { type: 'string', multiple: true },
+      exit: { type: 'string' },
+    },
+  });
+  const [action = '', kind, ...rest] = positionals;
+  assert(
+    rest.length === 0 && (command === undefined || action === 'run' || action === 'apply'),
+    usage,
+  );
+  return { action, kind, options, command };
+}
+
+type Call = ReturnType<typeof parseCall> & { root: string; manager: PackageManager };
 
 const isKind = (kind: string | undefined): kind is Kind => kind === 'tests' || kind === 'lint';
 
 const optionsWithin = ({ options }: Call, allowed: string[]) =>
   Object.keys(options).every((option) => allowed.includes(option));
+
+function findingInputs(call: Call) {
+  const { items } = call.options;
+  assert(nonblank(call.kind) && nonblank(items) && optionsWithin(call, ['items']), usage);
+  return { source: readObject(call.kind), items: readJson(items) };
+}
 
 const actions: Record<string, (call: Call) => unknown> = {
   accept(call) {
@@ -1034,11 +1048,8 @@ const actions: Record<string, (call: Call) => unknown> = {
     return acceptMutation(call.root, key, reason);
   },
   apply(call) {
-    const {
-      root,
-      command,
-      options: { items },
-    } = call;
+    const { root, command, options } = call;
+    const { items } = options;
     assert(
       call.kind === 'lint' &&
         nonblank(items) &&
@@ -1070,12 +1081,8 @@ const actions: Record<string, (call: Call) => unknown> = {
     });
   },
   async verify(call) {
-    const {
-      root,
-      manager,
-      kind,
-      options: { key, items },
-    } = call;
+    const { root, manager, kind, options } = call;
+    const { key, items } = options;
     assert(nonblank(kind) && nonblank(key) && optionsWithin(call, ['key', 'items']), usage);
     checkModule(root, kind);
     const verified = await withEdits(
@@ -1136,20 +1143,12 @@ const actions: Record<string, (call: Call) => unknown> = {
     return { severity: existing === 0 ? 'error' : 'warning' };
   },
   review(call) {
-    const {
-      kind,
-      options: { items },
-    } = call;
-    assert(nonblank(kind) && nonblank(items) && optionsWithin(call, ['items']), usage);
-    return reviewOrigins(readObject(kind), readJson(items));
+    const { source, items } = findingInputs(call);
+    return reviewOrigins(source, items);
   },
   count(call) {
-    const {
-      kind,
-      options: { items },
-    } = call;
-    assert(nonblank(kind) && nonblank(items) && optionsWithin(call, ['items']), usage);
-    const counted = countFindings(readObject(kind), readJson(items));
+    const { source, items } = findingInputs(call);
+    const counted = countFindings(source, items);
     const candidates =
       counted.candidates
         .map(
@@ -1222,30 +1221,8 @@ const actions: Record<string, (call: Call) => unknown> = {
 };
 
 export function improve(root: string, args: string[], manager: PackageManager) {
-  const separator = args.indexOf('--');
-  const command = separator === -1 ? undefined : args.slice(separator + 1);
-  const { values: options, positionals } = parseArgs({
-    args: separator === -1 ? args : args.slice(0, separator),
-    allowPositionals: true,
-    options: {
-      reason: { type: 'string' },
-      key: { type: 'string' },
-      'timeout-ms': { type: 'string' },
-      items: { type: 'string' },
-      title: { type: 'string' },
-      'body-file': { type: 'string' },
-      path: { type: 'string', multiple: true },
-      module: { type: 'string', multiple: true },
-      exit: { type: 'string' },
-    },
-  });
-  const [action = '', kind, ...rest] = positionals;
-  const handler = Object.hasOwn(actions, action) ? actions[action] : undefined;
-  assert(
-    handler !== undefined &&
-      rest.length === 0 &&
-      (command === undefined || action === 'run' || action === 'apply'),
-    usage,
-  );
-  return handler({ root, manager, kind, options, command });
+  const call = parseCall(args);
+  const handler = Object.hasOwn(actions, call.action) ? actions[call.action] : undefined;
+  assert(handler, usage);
+  return handler({ root, manager, ...call });
 }

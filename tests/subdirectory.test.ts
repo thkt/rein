@@ -615,6 +615,20 @@ async function changedInAndOut(f: Fixture) {
   await writeFile(join(f.repo, 'workspace/src/added.ts'), 'export const added = 1;\n');
 }
 
+test('changedはpackageの先頭の空白を保って追跡済みの変更を渡す', async () => {
+  const directory = ' pkg';
+  const files = {
+    ...underScriptlessGitRoot(cliFiles, directory),
+    'tools/record-args.ts': argsAndCwdRecorder,
+  };
+  await fixture(files, async (f) => {
+    const workspace = configuredWorkspace(f, 'bun', directory);
+    await writeFile(join(workspace.repo, 'src/input.ts'), 'export const value = 2;\n');
+    const result = expectSuccess(changedIn(workspace, ['--git-root']));
+    expect(recordedLine(result.output, 'ARGS'), result.output).toEqual([' pkg/src/input.ts']);
+  });
+});
+
 test('--git-rootを付けたchangedは、コマンドをGitのルートで実行し、packageの中の変更だけをGitのルートからのパスで渡す', async () => {
   await fixture(recorderAtGitRootAndPackage, async (f) => {
     const workspace = configuredWorkspace(f, 'bun');

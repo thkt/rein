@@ -447,67 +447,42 @@ function readInput(input: Record<string, unknown>): HookInput {
   return { host: 'claude', layer: 'front', command, session, cwd };
 }
 
-function claudeFront(found: Findings | undefined) {
-  if (found === undefined) {
-    return '';
+function frontOutput(host: HookInput['host'], found: Findings | undefined) {
+  if (!found) {
+    return undefined;
+  }
+  const failed = found.failures.length > 0;
+  if (host === 'agy') {
+    return failed ? { decision: 'deny', reason: denyReason(found) } : undefined;
+  }
+  if (!failed && !found.notices.length) {
+    return undefined;
   }
   const notice = found.notices.join('\n');
-  const messages = found.notices.length ? { systemMessage: notice } : {};
-  if (found.failures.length) {
-    const hookSpecificOutput = {
-      hookEventName: 'PreToolUse',
-      permissionDecision: 'deny',
-      permissionDecisionReason: denyReason(found),
-    };
-    return `${JSON.stringify({ ...messages, hookSpecificOutput })}\n`;
-  }
-  if (found.notices.length) {
-    const hookSpecificOutput = { hookEventName: 'PreToolUse', additionalContext: notice };
-    return `${JSON.stringify({ ...messages, hookSpecificOutput })}\n`;
-  }
-  return '';
+  const decision = failed
+    ? { permissionDecision: 'deny', permissionDecisionReason: denyReason(found) }
+    : { additionalContext: notice };
+  return {
+    systemMessage: found.notices.length ? notice : undefined,
+    hookSpecificOutput: { hookEventName: 'PreToolUse', ...decision },
+  };
 }
 
-function claudeBack(found: AfterFindings | undefined) {
-  if (found === undefined) {
-    return '';
-  }
-  const messages = found.notices.length ? { systemMessage: found.notices.join('\n') } : {};
-  if (found.failures.length) {
-    return `${JSON.stringify({ decision: 'block', reason: blockReason(found), ...messages })}\n`;
-  }
-  if (found.notices.length) {
-    return `${JSON.stringify(messages)}\n`;
-  }
-  return '';
-}
-
-function agyFront(found: Findings | undefined) {
-  if (found === undefined) {
-    return '';
-  }
-  if (found.failures.length) {
-    return `${JSON.stringify({ decision: 'deny', reason: denyReason(found) })}\n`;
-  }
-  return '';
-}
-
-function agyBack(found: AfterFindings | undefined, result: string | undefined) {
-  if (found === undefined) {
-    return '{}\n';
-  }
-  if (found.failures.length) {
-    const reason = blockReason(found);
-    const text = result === undefined ? reason : `${result}\n\n${reason}`;
-    return `${JSON.stringify({ overwriteResult: text })}\n`;
-  }
-  if (found.notices.length) {
-    if (result === undefined) {
-      return '{}\n';
+function backOutput(hook: Extract<HookInput, { layer: 'back' }>, found: AfterFindings | undefined) {
+  const reason = found && found.failures.length ? blockReason(found) : undefined;
+  const notice = found && found.notices.length ? found.notices.join('\n') : undefined;
+  if (hook.host === 'claude') {
+    if (reason !== undefined) {
+      return { decision: 'block', reason, systemMessage: notice };
     }
-    return `${JSON.stringify({ overwriteResult: `${result}\n\n${found.notices.join('\n')}` })}\n`;
+    return notice === undefined ? undefined : { systemMessage: notice };
   }
-  return '{}\n';
+  const { result } = hook;
+  const message = reason ?? notice;
+  if (result === undefined || message === undefined) {
+    return { overwriteResult: reason };
+  }
+  return { overwriteResult: `${result}\n\n${message}` };
 }
 
 function main() {
@@ -517,15 +492,13 @@ function main() {
   }
   const hook = readInput(input);
   const cwd = hook.cwd ?? process.cwd();
-  let output;
-  if (hook.layer === 'front') {
-    const found = beforeBash(hook.command, cwd, hook.session);
-    output = hook.host === 'agy' ? agyFront(found) : claudeFront(found);
-  } else {
-    const found = afterBash(cwd, hook.session);
-    output = hook.host === 'agy' ? agyBack(found, hook.result) : claudeBack(found);
+  const output =
+    hook.layer === 'front'
+      ? frontOutput(hook.host, beforeBash(hook.command, cwd, hook.session))
+      : backOutput(hook, afterBash(cwd, hook.session));
+  if (output !== undefined) {
+    process.stdout.write(`${JSON.stringify(output)}\n`);
   }
-  process.stdout.write(output);
 }
 
 main();
