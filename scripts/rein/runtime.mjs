@@ -1,4 +1,4 @@
-export const reinVersion = '0.6.4';
+export const reinVersion = '0.7.0';
 import assert2 from "node:assert/strict";
 import { execFile, spawnSync } from "node:child_process";
 import { posix, resolve } from "node:path";
