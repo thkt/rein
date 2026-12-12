@@ -2,7 +2,7 @@ import { afterAll, beforeAll } from 'bun:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
-import { cpSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { generate } from '../../scripts/build.ts';
@@ -45,11 +45,6 @@ export function useGeneratedSkill() {
     assert(
       spawnSync('git', ['rev-parse', '--git-dir'], { cwd: root }).status !== 0,
       `スキルの置き場がGit checkoutの中にあります。この中では、スキルがこのrepoのgitとnode_modulesに頼っていてもテストが通ります: ${root}`,
-    );
-    cpSync(
-      resolve(import.meta.dir, '../../plugins/setup-rein/skills/setup-rein/references'),
-      join(root, 'references'),
-      { recursive: true },
     );
     generated ??= generate();
     for (const [path, body] of await generated) {

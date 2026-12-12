@@ -1034,8 +1034,10 @@ async function reportFile(f: Fixture, text = filledBody(bodyHeadings.report)) {
 }
 
 test('定期実行の各例は、対象の手順を渡し、finishが成功を返せば通り、結果がなければ止まる', async () => {
-  const guide = await readFile(join(skillSetup, '../../references/mutation.md'), 'utf8');
-  const examples = guide.split('\n').filter((line) => line.startsWith('node '));
+  const guide = await readFile(join(import.meta.dir, '../README.md'), 'utf8');
+  const examples = guide
+    .split('\n')
+    .filter((line) => line.startsWith('node scripts/rein/runtime.mjs improve run '));
   expect(examples).toHaveLength(3);
   await installedFixture({ ...files, 'src/input.test.ts': passingTest }, async (f) => {
     addOrigin(f);

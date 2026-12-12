@@ -10,7 +10,7 @@
 
 ### 更新のときに確認する点
 
-- 定期実行の CI で `improve-tests: exit` や `improve-lint: exit` を出力の末尾から読んでいる場合は、[定期実行の例](plugins/setup-rein/skills/setup-rein/references/mutation.md)の `improve run` に切り替えてください。エージェントが `improve finish` で渡した結果を、CLI の終了コードで受け取れます。従来の方法では成功時も CI が失敗します。（[#457](https://github.com/thkt/rein/pull/457)）
+- 定期実行の CI で `improve-tests: exit` や `improve-lint: exit` を出力の末尾から読んでいる場合は、[定期実行の例](README.md#改善を定期実行する)の `improve run` に切り替えてください。エージェントが `improve finish` で渡した結果を、CLI の終了コードで受け取れます。従来の方法では成功時も CI が失敗します。（[#457](https://github.com/thkt/rein/pull/457)）
 - Bun で `.rein.json` の `bunArgs` または `testArgs` に `--timeout` を指定している場合、更新前にその指定を外してください。テストファイルで `setDefaultTimeout` を呼ぶか、テストごとに時間を指定します。従来の指定が残っていると設定の読み込みで止まります。（[#443](https://github.com/thkt/rein/pull/443)）
 - プラグインの更新後、各対象 repo で [導入済みの実行部を更新](README.md#更新する)してください。Codex で hook の再承認を求められたら、`/hooks` で承認するまで commit の検査は動きません。旧版の `scripts/rein/improve-tests.md` と `improve-lint.md` は更新後も残りますが、新しい実行部は読みません。（[#453](https://github.com/thkt/rein/pull/453)、[#478](https://github.com/thkt/rein/pull/478)）
 
@@ -54,7 +54,7 @@
 - Vitest 5.1.2 以降で `sinceLastRun` を設定した導入先で、`check:affected` が例外で止まる問題を修正しました。（[#394](https://github.com/thkt/rein/pull/394)）
 - Bun のテストが別のディレクトリで子 Bun を起動しても、`mutation` が最後まで動くようにしました。（[#401](https://github.com/thkt/rein/pull/401)）
 - `changed --git-root` で、コマンドを Git のルートで実行し、Git のルートからのパスを渡せるようにしました。（[#351](https://github.com/thkt/rein/pull/351)）
-- `apply` が、繰り返すレビューの指摘と revert を lint の規則にする draft PR の手順 `scripts/rein/improve-lint.md` を置きます。手順は以前に足した規則の誤検知と残った指摘から、限定か撤回も提案します。呼び出し方は [mutation.md](plugins/setup-rein/skills/setup-rein/references/mutation.md#lintの規則の提案の手順の呼び出し) にあります。（[#375](https://github.com/thkt/rein/pull/375)、[#382](https://github.com/thkt/rein/pull/382)、[#387](https://github.com/thkt/rein/pull/387)、[#400](https://github.com/thkt/rein/pull/400)）
+- `apply` が、繰り返すレビューの指摘と revert を lint の規則にする draft PR の手順 `scripts/rein/improve-lint.md` を置きます。手順は以前に足した規則の誤検知と残った指摘から、限定か撤回も提案します。呼び出し方は [mutation.md](https://github.com/thkt/rein/blob/v0.6.2/plugins/setup-rein/skills/setup-rein/references/mutation.md#lintの規則の提案の手順の呼び出し) にあります。（[#375](https://github.com/thkt/rein/pull/375)、[#382](https://github.com/thkt/rein/pull/382)、[#387](https://github.com/thkt/rein/pull/387)、[#400](https://github.com/thkt/rein/pull/400)）
 - `apply` が入れる `@mizchi/mutator` を 0.5.7 にしました。（[#395](https://github.com/thkt/rein/pull/395)）
 - 旧名の `.feedback-loop.json` だけがある repo では、`inspect` が診断に移行の手順への案内を出し、`apply` は何も変えずにその案内を表示して止まります。（[#403](https://github.com/thkt/rein/pull/403)）
 

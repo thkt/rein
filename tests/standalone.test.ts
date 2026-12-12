@@ -129,17 +129,13 @@ test('improve-testsスキルの開始コマンドは未導入なら何も書か�
   });
 });
 
-test('手順書・SKILL.md・READMEのリンクは、実在するファイルとその見出しを指す', async () => {
-  const skill = join(pluginSkills, 'setup-rein');
+test('SKILL.md・README・CHANGELOGの相対リンクは、実在するファイルとその見出しを指す', async () => {
   const sources = [
-    ...(await readdir(join(skill, 'references'))).map((name) => join(skill, 'references', name)),
     ...(await skillDirectories()).map((name) => join(pluginSkills, name, 'SKILL.md')),
     join(repoRoot, 'README.md'),
+    join(repoRoot, 'CHANGELOG.md'),
   ];
   const links = (await Promise.all(sources.map(relativeLinks))).flat();
-  expect(links.map((link) => relative(repoRoot, link.target))).toContain(
-    'plugins/setup-rein/skills/setup-rein/references/mutation.md',
-  );
   for (const { file, link, target } of links) {
     expect(existsSync(target), `${relative(repoRoot, file)} -> ${link}`).toBe(true);
   }
@@ -610,7 +606,7 @@ test('生成物が正本と食い違うと、checkは書き換えずに食い違
 
     await writeFile(join(root, skillPath, 'scripts/runtime.mjs'), '// 手で編集した\n');
     await writeFile(join(root, skillPath, 'scripts/extra.mjs'), '\n');
-    await writeFile(join(root, skillPath, 'references/collect.md'), '新しい手順\n');
+    await writeFile(join(root, skillPath, 'SKILL.md'), '新しい手順\n');
     await writeFile(join(root, 'plugins/setup-rein/hooks/commit-hook.mjs'), '// 手で編集した\n');
     const checked = build(root, '--check');
     expect(checked.code).toBe(1);
@@ -630,9 +626,7 @@ test('生成物が正本と食い違うと、checkは書き換えずに食い違
     const regenerated = build(root);
     expect(regenerated.code).toBe(1);
     expect(regenerated.stderr.split('\n')).toContain('生成対象外のファイル: scripts/extra.mjs');
-    expect(await readFile(join(root, skillPath, 'references/collect.md'), 'utf8')).toBe(
-      '新しい手順\n',
-    );
+    expect(await readFile(join(root, skillPath, 'SKILL.md'), 'utf8')).toBe('新しい手順\n');
   });
 });
 
