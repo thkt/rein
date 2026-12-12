@@ -1,9 +1,9 @@
-import { beforeAll, expect, test } from 'bun:test';
+import { expect, test } from 'bun:test';
 import { spawnSync } from 'node:child_process';
 import { existsSync } from 'node:fs';
 import { readFile, unlink, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import { generatedVersion, improveLintPath } from '../src/installed.ts';
+import { generatedVersion } from '../src/installed.ts';
 import { writeConfig, setup, snapshot } from './support/rein-batch.ts';
 import { baseEnv, commitFixture, fixture, git, header } from './support/runner-affected.ts';
 import type { Fixture } from './support/runner-affected.ts';
@@ -417,12 +417,7 @@ test('runnerをBunからVitestへ変えて更新しても配置済みの記録�
   });
 });
 
-let generatedLintProcedure: string;
-beforeAll(async () => {
-  generatedLintProcedure = await readFile(join(setup, '../../references/improve-lint.md'), 'utf8');
-});
-
-test('mutationがfalseの導入先でも、applyはlintの手順を同梱の写しのまま置き、消した後のapply --updateが置き直す', async () => {
+test('mutationがfalseでもapplyと更新で改善の手順を置かない', async () => {
   const withoutMutation = {
     ...files,
     'package.json': JSON.stringify({
@@ -436,12 +431,10 @@ test('mutationがfalseの導入先でも、applyはlintの手順を同梱の写�
   await fixture(withoutMutation, async (f) => {
     expectSuccess(run(f, ['apply', '--feedback-command', 'bun run check:affected']));
     expect(existsSync(join(f.repo, 'scripts/rein/improve-tests.md'))).toBe(false);
-    expect(await readFile(join(f.repo, improveLintPath), 'utf8')).toBe(generatedLintProcedure);
-
-    await unlink(join(f.repo, improveLintPath));
-    commitFixture(f.repo, 'installed before the lint procedure');
-    const updated = expectSuccess(run(f, ['apply', '--update']));
-    expect(updated.output).toContain(`配置: ${improveLintPath}`);
-    expect(await readFile(join(f.repo, improveLintPath), 'utf8')).toBe(generatedLintProcedure);
+    const path = join(f.repo, 'scripts/rein/improve-lint.md');
+    expect(existsSync(path)).toBe(false);
+    commitFixture(f.repo, 'installed');
+    expectSuccess(run(f, ['apply', '--update']));
+    expect(existsSync(path)).toBe(false);
   });
 });

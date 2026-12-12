@@ -121,7 +121,13 @@ function plannedEdits(root: string, kind: 'tests' | 'lint', file: string) {
     const target = join(root, path);
     checkLocation(target);
     assert(contents(target) === before, `変更前の内容が一致しません: ${path}`);
-    return { target, before, after, mode: lstatSync(target, { throwIfNoEntry: false })?.mode };
+    return {
+      path,
+      target,
+      before,
+      after,
+      mode: lstatSync(target, { throwIfNoEntry: false })?.mode,
+    };
   });
 }
 
@@ -142,10 +148,10 @@ export async function withEdits<T>(
   root: string,
   kind: 'tests' | 'lint',
   file: string | undefined,
-  check: () => Promise<T>,
+  check: (paths: string[]) => Promise<T>,
 ) {
   if (file === undefined) {
-    return check();
+    return check([]);
   }
   const edits = plannedEdits(root, kind, file);
   const applied = [];
@@ -156,7 +162,7 @@ export async function withEdits<T>(
       replace(edit.target, edit.before, edit.after);
       applied.push(edit);
     }
-    const result = await check();
+    const result = await check(edits.map(({ path }) => path));
     for (const { target, after } of edits) {
       checkLocation(target);
       assert(contents(target) === after, `検査中にファイルが変わりました: ${target}`);

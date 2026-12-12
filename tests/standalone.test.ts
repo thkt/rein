@@ -5,7 +5,6 @@ import { existsSync } from 'node:fs';
 import { cp, mkdtemp, readFile, readdir, realpath, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join, relative, resolve } from 'node:path';
-import { improveTestsPath } from '../src/installed.ts';
 import { versionAtLeast } from '../src/values.ts';
 import { isRecord } from './support/json.ts';
 import {
@@ -116,18 +115,17 @@ test('プラグインのhooks.jsonは、Bashの前と後と失敗の後にhooks/
   expect(existsSync(join(pluginRoot, 'hooks/commit-hook.mjs'))).toBe(true);
 });
 
-test('improve-testsスキルは導入版を読み、未導入なら何も書かずに失敗する', async () => {
+test('improve-testsスキルの開始コマンドは未導入なら何も書かずに失敗する', async () => {
   const body = await readFile(join(pluginSkills, 'improve-tests/SKILL.md'), 'utf8');
-  const path = /`cat ([^`]+)`/.exec(body)?.[1];
-  assert(path === improveTestsPath);
+  const command = /`node ([^`]+)`/.exec(body)?.[1];
+  assert(command === 'scripts/rein/runtime.mjs improve start tests');
   await fixture(files, async (f) => {
-    const read = () => spawnSync('cat', [path], { cwd: f.repo, encoding: 'utf8' });
-    expect(read().status).toBe(1);
+    const result = spawnSync(process.execPath, command.split(' '), {
+      cwd: f.repo,
+      encoding: 'utf8',
+    });
+    expect(result.status).toBe(1);
     expect(git(f.repo, 'status', '--porcelain')).toBe('');
-    expectSuccess(applyFeedback(f, 'bun run check:affected'));
-    const result = read();
-    expect(result.status).toBe(0);
-    expect(result.stdout).toBe(await improveTestsProcedure());
   });
 });
 
@@ -162,14 +160,6 @@ test('手順書・SKILL.md・READMEのリンクは、実在するファイルと
   }
 });
 
-async function bundledReference(name: string) {
-  return readFile(join(setup, '../../references', name), 'utf8');
-}
-
-async function improveTestsProcedure() {
-  return bundledReference('improve-tests.md');
-}
-
 test('mutationは一覧と鍵指定の使い方を表示する', async () => {
   const usage = spawnSync(process.execPath, [join(setup, '../runtime.mjs'), 'mutation'], {
     cwd: tmpdir(),
@@ -184,122 +174,6 @@ test('mutationは一覧と鍵指定の使い方を表示する', async () => {
     'mutation <モジュール> [--with-assurance]',
     'mutation <モジュール> --key <鍵> [--with-assurance]',
   ]);
-});
-
-function formPattern(form: string) {
-  const pattern = form
-    .split(/(<[^>]+>|\[|\])/)
-    .map((part) => {
-      if (part === '[') {
-        return '(?:';
-      }
-      if (part === ']') {
-        return ')?';
-      }
-      if (part.startsWith('<')) {
-        return '(?!-)\\S+';
-      }
-      return part
-        .replace(/[.*+?^${}()|\\]/g, '\\$&')
-        .replace(/^\\\.\\\.\\\./, '(?: \\S+)*')
-        .replace(/ $/, '(?: |$)');
-    })
-    .join('');
-  return new RegExp(`^${pattern}$`);
-}
-
-test('導入先に置く改善の手順は、ほかの手順書へのリンクを持たず、scanとverifyを使い、鍵を単一引用符で囲む', async () => {
-  const procedure = await improveTestsProcedure();
-  expect(procedure).toContain('# テストの改善の手順');
-  expect(procedure).not.toMatch(/\]\((?!https:)[^)]*\)/);
-
-  expect(procedure).toContain("`improve scan --module '<モジュール>'`");
-  expect(procedure).toContain("`improve verify <モジュール> --key '<鍵>'`");
-  expect(procedure).not.toMatch(/--key <[^>]+>/);
-});
-
-test('導入先に置くlintの手順は、見出しを持ち、ほかの手順書へのリンクを持たない', async () => {
-  const procedure = await bundledReference('improve-lint.md');
-  expect(procedure).toContain('# lintの規則の提案の手順');
-  expect(procedure).toContain('\n## 採用した規則の見直し\n');
-  expect(procedure).not.toMatch(/\]\((?!https:)[^)]*\)/);
-});
-
-for (const name of ['improve-tests.md', 'improve-lint.md']) {
-  test(`導入先に置く${name}は、終わり方を最後の行に書かせない`, async () => {
-    const procedure = await bundledReference(name);
-    for (const removed of ['終わり方', 'improve-tests: exit', 'improve-lint: exit']) {
-      expect(procedure).not.toContain(removed);
-    }
-  });
-}
-
-async function improveUsageForms() {
-  const usage = spawnSync(process.execPath, [join(setup, '../runtime.mjs'), 'improve'], {
-    cwd: tmpdir(),
-    encoding: 'utf8',
-    env: envWithoutOuterRecorder(),
-  });
-  expect(usage.status).toBe(1);
-  const forms = [...usage.stderr.matchAll(/「(improve [^」]+)」/g)].map((match) =>
-    String(match[1]),
-  );
-  expect(forms, usage.stderr).toHaveLength(15);
-  return forms;
-}
-
-for (const [name, kind, heading] of [
-  ['improve-tests.md', 'tests', '埋めていない壊し方'],
-  ['improve-lint.md', 'lint', '足した規則'],
-  ['improve-lint.md', 'review', '見直した規則'],
-  ['improve-lint.md', 'review', '判断と理由'],
-  ['improve-lint.md', 'report', '見直した規則'],
-  ['improve-lint.md', 'report', '候補'],
-  ['improve-lint.md', 'report', '採らなかった指摘'],
-] as const) {
-  test(`${name}が名前で引く「${heading}」の節は、improve body ${kind}の雛形の見出しにある`, async () => {
-    const template = spawnSync(
-      process.execPath,
-      [join(setup, '../runtime.mjs'), 'improve', 'body', kind],
-      { cwd: tmpdir(), encoding: 'utf8', env: envWithoutOuterRecorder() },
-    );
-
-    expect(template.status, template.stderr).toBe(0);
-    expect(template.stdout.split('\n')).toContain(`## ${heading}`);
-    expect(await bundledReference(name)).toContain(`「${heading}」`);
-  });
-}
-
-test('改善の手順とlintの手順が書くimproveの呼び方は、runtimeの使い方の表示と一致し、自分の種類のstartとprとfinishを持ち、相手の種類を持たない', async () => {
-  const forms = await improveUsageForms();
-  for (const [name, own, other] of [
-    ['improve-tests.md', 'tests', 'lint'],
-    ['improve-lint.md', 'lint', 'tests'],
-  ] as const) {
-    const procedure = (await bundledReference(name)).replaceAll(/'(<[^>]+>)'/g, '$1');
-    const written = [
-      ...procedure.matchAll(/`(?:node scripts\/rein\/runtime\.mjs )?(improve [^`]+)`/g),
-    ].map((match) => String(match[1]));
-    for (const call of written) {
-      expect(
-        forms.some((form) => formPattern(form).test(call)),
-        `${name}: runtimeの使い方の表示にない呼び方: ${call}`,
-      ).toBe(true);
-    }
-    expect(written, name).toContain(`improve start ${own}`);
-    expect(
-      written.some((call) => call.startsWith(`improve pr ${own} `)),
-      name,
-    ).toBe(true);
-    expect(
-      written.some((call) => call.startsWith(`improve finish ${own} `)),
-      name,
-    ).toBe(true);
-    expect(
-      written.filter((call) => new RegExp(`^improve (start|pr|finish) ${other}( |$)`).test(call)),
-      name,
-    ).toEqual([]);
-  }
 });
 
 test('このrepoのcheck:feedbackは関連テストへ接続し、全体checkには分類検査を残す', async () => {
@@ -735,8 +609,6 @@ test('生成物が正本と食い違うと、checkは書き換えずに食い違
     expect(build(root, '--check')).toEqual({ code: 0, stderr: '' });
 
     await writeFile(join(root, skillPath, 'scripts/runtime.mjs'), '// 手で編集した\n');
-    const procedure = join(root, skillPath, 'references/improve-tests.md');
-    await writeFile(procedure, '更新した改善手順\n');
     await writeFile(join(root, skillPath, 'scripts/extra.mjs'), '\n');
     await writeFile(join(root, skillPath, 'references/collect.md'), '新しい手順\n');
     await writeFile(join(root, 'plugins/setup-rein/hooks/commit-hook.mjs'), '// 手で編集した\n');
@@ -744,7 +616,6 @@ test('生成物が正本と食い違うと、checkは書き換えずに食い違
     expect(checked.code).toBe(1);
     const checkedLines = checked.stderr.split('\n');
     expect(checkedLines).toContain('正本と食い違う生成物: scripts/runtime.mjs');
-    expect(checkedLines).toContain('生成物と食い違う導入版: scripts/rein/improve-tests.md');
     expect(checkedLines).toContain(
       '正本と食い違う生成物: plugins/setup-rein/hooks/commit-hook.mjs',
     );
@@ -762,8 +633,6 @@ test('生成物が正本と食い違うと、checkは書き換えずに食い違
     expect(await readFile(join(root, skillPath, 'references/collect.md'), 'utf8')).toBe(
       '新しい手順\n',
     );
-    expect(await readFile(procedure, 'utf8')).toBe('更新した改善手順\n');
-    expect(await readFile(join(root, improveTestsPath), 'utf8')).toBe('更新した改善手順\n');
   });
 });
 

@@ -11,10 +11,6 @@ export const runtimePath = `${installedDirectory}/runtime.mjs`;
 
 export const recorderPath = `${installedDirectory}/record-modules.ts`;
 
-export const improveTestsPath = 'scripts/rein/improve-tests.md';
-
-export const improveLintPath = 'scripts/rein/improve-lint.md';
-
 export const mutationPreloadPath = `${installedDirectory}/mutation-preload.ts`;
 
 export const packageManagerToken = '__REIN_TARGET_PACKAGE_MANAGER__';
@@ -46,8 +42,6 @@ export function installedFiles(
   for (const [target, source, enabled] of [
     [recorderPath, 'scripts/record-modules.ts', bun],
     [mutationPreloadPath, 'scripts/mutation-preload.ts', bun && mutation],
-    [improveTestsPath, 'references/improve-tests.md', mutation],
-    [improveLintPath, 'references/improve-lint.md', true],
   ] as const) {
     if (enabled) {
       files.set(target, readSkillFile(source));

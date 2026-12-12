@@ -16,7 +16,7 @@ claude plugin install setup-rein@rein
 
 導入後は、対象 repo の Claude Code で`setup-rein`スキルを呼びます。導入手順は[スキル本体](plugins/setup-rein/skills/setup-rein/SKILL.md)にあります。
 
-プラグインを入れると、`improve-tests`スキルも使えます。`mutation`を接続した対象 repo の Claude Code で`/improve-tests src/x.ts`のように改善するモジュールを渡して呼ぶと、エージェントは対象 repo の[改善の手順](plugins/setup-rein/skills/setup-rein/references/improve-tests.md)`scripts/rein/improve-tests.md`に従います。merge せずに閉じた PR の壊し方は、次の実行でまた出ます。出さないようにするには、その壊し方を理由を付けて`mutator.accepted.json`へ足します。
+プラグインを入れると、`improve-tests`スキルも使えます。`mutation`を接続した対象 repo の Claude Code で`/improve-tests src/x.ts`のように改善するモジュールを渡して呼ぶと、導入済みの実行部が改善手順を返します。merge せずに閉じた PR の壊し方は、次の実行でまた出ます。出さないようにするには、その壊し方を理由を付けて`mutator.accepted.json`へ足します。
 
 ## Codex へ導入する
 
@@ -99,7 +99,7 @@ agy plugin install <clone した場所>/plugins/setup-rein
 | 置かれるもの | 役割 |
 | --- | --- |
 | `.rein.json` | テストの収集範囲と関連選択の設定 |
-| `scripts/rein/` | `check:affected`、`check:classification`、`mutation`の実行部。Bun テストの repo では依存の記録器も置く。`mutation`を接続する repo では、エージェントがテストの改善の draft PR を作る手順`improve-tests.md`も置き、Bun テストの repo では`mutation`がテストに読ませる preload`mutation-preload.ts`も置く。`mutation`の値によらず、エージェントが繰り返すレビューの指摘と revert を lint の規則にする draft PR を作る手順`improve-lint.md`も置く。`mutation`は[@mizchi/mutator](https://github.com/mizchi/mutator)を起こし、`apply`がそれを`devDependencies`へ固定バージョンで入れる |
+| `scripts/rein/` | `check:affected`、`check:classification`、`mutation`の実行部。Bun テストの repo では依存の記録器も置く。Bun で`mutation`を接続すると`mutation-preload.ts`も置く。`mutation`は[@mizchi/mutator](https://github.com/mizchi/mutator)を起こし、`apply`がそれを`devDependencies`へ固定バージョンで入れる |
 | `package.json`の scripts | 反復コマンド（`check:feedback`、`check:affected`、`check:classification`）と、改善のコマンド（`mutation`）の登録 |
 | `.rein-records/` | Bun テストの repo で`check:affected`が保存する依存記録。Git の変更には現れない |
 
