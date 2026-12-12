@@ -164,7 +164,7 @@ hook を切るには、`.rein.json`に`"commitHook": false`を書きます。rep
 
 ## 開発
 
-CIは `proofs/*.lean` のモデルを検証します。`bun run check`は`models/records.qnt`の Quint のモデルを実行し、依存記録の規則が 3 つの不変条件を破らないことを確かめます。どちらのモデルも TypeScript 実装との対応は手作業で確認します。[状態遷移と契約](proofs/README.md)に証明の前提、反例、実装との対応をまとめています。
+CIは `proofs/*.lean` のモデルを検証します。`bun run check`は`models/records.qnt`の Quint のモデルを実行し、依存記録の規則が 3 つの不変条件を破らないことを確かめます。どちらのモデルも TypeScript 実装との対応は手作業で確認します。
 
 | 置き場所 | 内容 |
 | --- | --- |
