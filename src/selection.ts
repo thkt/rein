@@ -32,50 +32,50 @@ type Source = {
 
 type Selection = Awaited<ReturnType<typeof selectQuality>>;
 
-function classifyInputs({ root, quality, changes, config, verified }: QualityRunInput) {
+async function classifyInputs(ctx: QualityRunInput, source: Source) {
+  const { root, quality, changes, config, verified, fullRunRequested } = ctx;
   const declared = new Set<string>();
   const inputs: string[] = [];
   const deleted: string[] = [];
-  const requests = changes.changedInRootAndAncestorLockfiles.map((path) => {
-    const targets = [...(quality.includes(path) ? [path] : []), ...mappedTests(path, config)];
+  const paths = fullRunRequested ? [] : changes.changedInRootAndAncestorLockfiles;
+  const requests = paths.map((path) => {
+    const mapped = mappedTests(path, config);
+    const ignored = matchesAny(path, config.ignoredChanges);
+    const targets = quality.includes(path) ? [path, ...mapped] : mapped;
     if (isFullRunInput(path, changes, config)) {
       if (!verified.has(path)) {
         inputs.push(path);
       }
-    } else if (
-      !targets.length &&
-      (matchesAny(path, config.ignoredChanges) || path === mutantsRecordFile)
-    ) {
+    } else if (!targets.length && (ignored || path === mutantsRecordFile)) {
       declared.add(path);
     } else if (config.runner === 'vitest' && !existsSync(join(root, path)) && !verified.has(path)) {
       deleted.push(path);
     }
-    return { path, targets: targets.filter((test) => quality.includes(test)) };
+    return {
+      path,
+      ignored,
+      mapped: mapped.length > 0,
+      targets: targets.filter((test) => quality.includes(test)),
+    };
   });
-  return { requests, inputs, deleted, declared };
+  const fullRun = new Set([...inputs, ...deleted]);
+  const reach = fullRunRequested ? undefined : await source.reach(requests, fullRun.size > 0);
+  const record = fullRunRequested ? `${fullVariable}の指定` : source.fullRunReason;
+  const reasons = {
+    inputs,
+    deleted,
+    unreached: new Array<string>(),
+    untracked: new Array<string>(),
+    ...(record === undefined ? {} : { record }),
+    reachConfirmed:
+      record === undefined && reach !== undefined && (reach.unrecorded?.length ?? 0) === 0,
+  };
+  return { requests, reasons, declared, fullRun, reach };
 }
 
 export async function selectQuality(ctx: QualityRunInput, source: Source) {
   const { config, quality, changes: affected, verified } = ctx;
-  if (ctx.fullRunRequested) {
-    const reasons = {
-      inputs: new Array<string>(),
-      deleted: new Array<string>(),
-      unreached: new Array<string>(),
-      untracked: new Array<string>(),
-      record: `${fullVariable}の指定`,
-      reachConfirmed: false,
-    };
-    return {
-      kind: 'all' as const,
-      reasons,
-      files: quality,
-      assuranceReach: new Array<string>(),
-      verified: new Array<string>(),
-      ignoredButUsed: new Array<string>(),
-    };
-  }
-  const { requests, inputs, deleted, declared } = classifyInputs(ctx);
+  const { requests, reasons, declared, fullRun, reach } = await classifyInputs(ctx, source);
   const exemptWhenUnreached = {
     ignored: new Array<string>(),
     mutantsRecord: new Array<string>(),
@@ -83,30 +83,16 @@ export async function selectQuality(ctx: QualityRunInput, source: Source) {
     assuranceReach: new Array<string>(),
     verified: new Array<string>(),
   };
-  const fullRun = new Set([...inputs, ...deleted]);
-  const reachability = await source.reach(requests, fullRun.size > 0);
-  const reachQueried = reachability !== undefined;
   const {
     unrecorded = [],
     alwaysSelected = unrecorded,
     reached,
     reachingOnlyAssurance,
-  } = reachability ?? {};
+  } = reach ?? {};
   const selected = new Set([...alwaysSelected, ...(source.failing ?? [])]);
-  const runnerTargets = (path: string) => reached?.get(path) ?? [];
-  const record = source.fullRunReason;
-  const reasons = {
-    inputs,
-    deleted,
-    unreached: new Array<string>(),
-    untracked: new Array<string>(),
-    ...(record === undefined ? {} : { record }),
-    reachConfirmed: record === undefined && reachQueried && unrecorded.length === 0,
-  };
-
+  const ignoredButUsed: string[] = [];
   const untracked = new Set(affected.untracked);
-  const reasonOf = (path: string) => {
-    const mapped = mappedTests(path, config).length > 0;
+  const reasonOf = (path: string, mapped: boolean) => {
     if (!mapped && isAssurance(path, config)) {
       return exemptWhenUnreached.assurance;
     }
@@ -123,28 +109,21 @@ export async function selectQuality(ctx: QualityRunInput, source: Source) {
     }
     return untracked.has(path) ? reasons.untracked : reasons.unreached;
   };
-  for (const { path, targets } of requests) {
-    const files = [...targets, ...runnerTargets(path)];
-    const alreadyFullRunReason = fullRun.has(path);
-    if (files.length === 0 && reachQueried && !alreadyFullRunReason) {
-      reasonOf(path).push(path);
+  for (const { path, targets, mapped, ignored } of requests) {
+    const files = [...targets, ...(reached?.get(path) ?? [])];
+    if (files.length === 0 && reach !== undefined && !fullRun.has(path)) {
+      reasonOf(path, mapped).push(path);
+    }
+    if (ignored && files.length > 0) {
+      ignoredButUsed.push(path);
     }
     files.forEach((file) => selected.add(file));
   }
-  const details = {
-    assuranceReach: exemptWhenUnreached.assuranceReach,
-    verified: exemptWhenUnreached.verified,
-    ignoredButUsed: requests
-      .filter(
-        ({ path, targets }) =>
-          matchesAny(path, config.ignoredChanges) &&
-          (targets.length > 0 || runnerTargets(path).length > 0),
-      )
-      .map(({ path }) => path),
-  };
+  const { assuranceReach, verified: unchanged } = exemptWhenUnreached;
+  const details = { assuranceReach, verified: unchanged, ignoredButUsed };
   if (
     fullRun.size + reasons.unreached.length + reasons.untracked.length > 0 ||
-    record !== undefined
+    reasons.record !== undefined
   ) {
     return { kind: 'all' as const, reasons, files: quality, ...details };
   }

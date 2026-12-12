@@ -65,6 +65,21 @@ test('unread-inputsは、Bunの依存記録が無いと、候補を並べずに�
   });
 });
 
+test('Bunが読んだ__proto__も依存記録から復元して未読の一覧から外す', async () => {
+  await seededFixture(
+    {
+      ...files,
+      ['__proto__']: 'input',
+      'test/b.test.ts':
+        files['test/b.test.ts'] +
+        "import { readFileSync } from 'node:fs'; readFileSync('__proto__');",
+    },
+    async (f) => {
+      expect(listed(expectSuccess(unreadInputs(f)).stdout)).toEqual([]);
+    },
+  );
+});
+
 const vitestFiles = {
   '.gitignore': 'node_modules\n',
   'package.json': JSON.stringify({

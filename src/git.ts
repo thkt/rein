@@ -25,7 +25,7 @@ export function gitText(cwd: string, args: string[]) {
 
 export function gitOutput(root: string, args: string[], env?: NodeJS.ProcessEnv) {
   const result = gitSync(root, args, env);
-  return result.status === 0 && result.error === undefined ? result.stdout.trim() : undefined;
+  return result.status === 0 && result.error === undefined ? result.stdout.trimEnd() : undefined;
 }
 
 export function resolveCommit(root: string, ref: string, diagnosticSubject: string): string {
@@ -113,7 +113,7 @@ function nulSeparated(text: string): string[] {
 }
 
 function prefixOf(root: string) {
-  return git(root, ['rev-parse', '--show-prefix']).then((prefix) => prefix.trim());
+  return git(root, ['rev-parse', '--show-prefix']).then((prefix) => prefix.trimEnd());
 }
 
 const wholeTree = ['--full-name', '-z', '--', ':/'];

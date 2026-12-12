@@ -73,12 +73,12 @@ export function optionalObject(path: string | number) {
 
 export function stringRecord(value: unknown): Record<string, string> {
   assertObject(value);
-  const result: Record<string, string> = {};
-  for (const [key, item] of Object.entries(value)) {
-    assert(typeof item === 'string', `${key}は文字列で指定してください`);
-    result[key] = item;
-  }
-  return result;
+  return Object.fromEntries(
+    Object.entries(value).map(([key, item]) => {
+      assert(typeof item === 'string', `${key}は文字列で指定してください`);
+      return [key, item];
+    }),
+  );
 }
 
 export function* optionValues(args: string[], ...names: string[]) {

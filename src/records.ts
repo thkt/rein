@@ -313,16 +313,9 @@ export function openRecords(root: string, current: RecordChanges, testFiles: str
       stale++;
     }
   }
-  let fullRunReason: string | undefined;
-  if (loaded.kind === 'rejected') {
-    fullRunReason = loaded.reason;
-  } else if (previous.size > 0) {
-    fullRunReason = undefined;
-  } else if (stale > 0) {
-    fullRunReason = staleRecords;
-  } else {
-    fullRunReason = noRecords;
-  }
+  const missingReason = stale > 0 ? staleRecords : noRecords;
+  const fallback = previous.size === 0 ? missingReason : undefined;
+  const fullRunReason = loaded.kind === 'rejected' ? loaded.reason : fallback;
   return {
     previous,
     failing,

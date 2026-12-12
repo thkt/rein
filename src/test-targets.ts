@@ -76,15 +76,13 @@ function referencedProjects(tsc: string, project: string, repo: string) {
 }
 
 function tscProjects(tsc: string, repo: string, tsconfigs: string[]) {
-  const visited = new Set<string>();
-  const pending = tsconfigs.map((path) => projectFile(repo, path));
-  for (let project = pending.shift(); project !== undefined; project = pending.shift()) {
-    if (!visited.has(project)) {
-      visited.add(project);
-      pending.push(...referencedProjects(tsc, project, repo));
+  const projects = new Set(tsconfigs.map((path) => projectFile(repo, path)));
+  for (const project of projects) {
+    for (const reference of referencedProjects(tsc, project, repo)) {
+      projects.add(reference);
     }
   }
-  return [...visited];
+  return [...projects];
 }
 
 function typecheck(

@@ -135,3 +135,119 @@ theorem marking_ancestors_preserves_closure (seen : Dir → Bool) (h : Closed se
   · exact Or.inr (suffix p q r added hr)
 
 end DirectoryIndex
+
+namespace SelectionSoundness
+
+variable {Test File Value : Type}
+
+structure Entry (File Value : Type) where
+  inputs : File → Prop
+  snapshot : File → Value
+  failed : Bool
+
+abbrev Cache (Test File Value : Type) := Test → Option (Entry File Value)
+
+def certified (passes : Test → (File → Value) → Prop) (cache : Cache Test File Value) :=
+  ∀ t r, cache t = some r → r.failed = false →
+    ∀ work, (∀ f, r.inputs f → r.snapshot f = work f) → passes t work
+
+def reusable (diff : File → Prop) (work : File → Value) (r : Entry File Value) :=
+  (∀ f, r.inputs f → diff f ∨ r.snapshot f = work f) ∧
+  ¬ (∃ f, r.inputs f ∧ diff f) ∧ r.failed = false
+
+def selected (diff : File → Prop) (work : File → Value) (cache : Cache Test File Value) (t : Test) :=
+  ¬ ∃ r, cache t = some r ∧ reusable diff work r
+
+theorem reusable_iff (diff : File → Prop) (work : File → Value) (r : Entry File Value) :
+    reusable diff work r ↔
+      r.failed = false ∧ ∀ f, r.inputs f → ¬diff f ∧ r.snapshot f = work f := by
+  constructor
+  · rintro ⟨adopt, outside, passed⟩
+    refine ⟨passed, fun f hf => ?_⟩
+    have absent : ¬diff f := fun hd => outside ⟨f, hf, hd⟩
+    exact ⟨absent, (adopt f hf).resolve_left absent⟩
+  · rintro ⟨passed, intact⟩
+    exact ⟨fun f hf => Or.inr (intact f hf).2,
+      fun ⟨f, hf, hd⟩ => (intact f hf).1 hd, passed⟩
+
+theorem sound (passes : Test → (File → Value) → Prop) (cache : Cache Test File Value)
+    (diff : File → Prop) (work : File → Value) (valid : certified passes cache)
+    (success : ∀ t, selected diff work cache t → passes t work) : ∀ t, passes t work := by
+  intro t
+  by_cases skip : ∃ r, cache t = some r ∧ reusable diff work r
+  · obtain ⟨r, found, reuse⟩ := skip
+    obtain ⟨passed, intact⟩ := (reusable_iff _ _ _).mp reuse
+    exact valid t r found passed work fun f hf => (intact f hf).2
+  · exact success t skip
+
+def replace (cache : Cache Test File Value) (t : Test) (entry : Option (Entry File Value))
+    [DecidableEq Test] : Cache Test File Value := fun other => if other = t then entry else cache other
+
+theorem preserve [DecidableEq Test] (passes : Test → (File → Value) → Prop)
+    (cache : Cache Test File Value) (valid : certified passes cache) (t : Test)
+    (entry : Option (Entry File Value))
+    (observed : ∀ r, entry = some r → r.failed = false →
+      ∀ work, (∀ f, r.inputs f → r.snapshot f = work f) → passes t work) :
+    certified passes (replace cache t entry) := by
+  intro other r found
+  by_cases same : other = t
+  · subst other
+    exact observed r (by simpa [replace] using found)
+  · exact valid other r (by simpa [replace, same] using found)
+
+theorem failure_requires_no_certificate [DecidableEq Test]
+    (passes : Test → (File → Value) → Prop) (cache : Cache Test File Value)
+    (valid : certified passes cache) (t : Test) (inputs : File → Prop) (work : File → Value) :
+    certified passes (replace cache t (some ⟨inputs, work, true⟩)) := by
+  apply preserve _ _ valid
+  rintro r h
+  cases h
+  simp
+
+theorem missing_input_counterexample :
+    ∃ (cache : Cache Unit Unit Bool) (work : Unit → Bool),
+      (∀ t, selected (fun _ => True) work cache t → work t = true) ∧
+      ¬ (∀ t, work t = true) := by
+  refine ⟨fun _ => some ⟨fun _ => False, fun _ => true, false⟩, fun _ => false, ?_⟩
+  simp [selected, reusable]
+
+end SelectionSoundness
+
+namespace SelectionSoundness
+
+variable {Test File Value : Type}
+
+def complete (cache : Cache Test File Value) (work : File → Value) :=
+  ∀ t, ∃ r, cache t = some r ∧ r.failed = false ∧
+    ∀ f, r.inputs f → r.snapshot f = work f
+
+theorem no_waste (cache : Cache Test File Value) (work : File → Value)
+    (ok : complete cache work) (t : Test) : ¬ selected (fun _ => False) work cache t := by
+  obtain ⟨r, found, passed, same⟩ := ok t
+  exact fun chosen => chosen ⟨r, found, (reusable_iff _ _ _).mpr
+    ⟨passed, fun f h => ⟨by simp, same f h⟩⟩⟩
+
+theorem success_refreshes_all (cache next : Cache Test File Value)
+    (diff : File → Prop) (work : File → Value)
+    (save : ∀ t, selected diff work cache t → ∃ inputs, next t = some ⟨inputs, work, false⟩)
+    (keep : ∀ t, ¬selected diff work cache t → next t = cache t) :
+    complete next work := by
+  intro t
+  by_cases run : selected diff work cache t
+  · obtain ⟨inputs, saved⟩ := save t run
+    exact ⟨_, saved, rfl, fun _ _ => rfl⟩
+  · rw [keep t run]
+    unfold selected at run
+    obtain ⟨r, found, reuse⟩ := Classical.byContradiction run
+    obtain ⟨passed, same⟩ := (reusable_iff _ _ _).mp reuse
+    exact ⟨r, found, passed, fun f hf => (same f hf).2⟩
+
+theorem no_loss (cache next : Cache Test File Value) (chosen : Test → Prop)
+    (save : ∀ t, chosen t → (next t).isSome)
+    (keep : ∀ t, ¬chosen t → next t = cache t) (t : Test) (prior : (cache t).isSome) :
+    (next t).isSome := by
+  by_cases run : chosen t
+  · exact save t run
+  · rwa [keep t run]
+
+end SelectionSoundness

@@ -111,3 +111,57 @@ theorem fresh_reference_chain_never_empties (steps first : Nat) :
   | succ n ih => simpa [freshChain, Nat.add_assoc, Nat.add_comm, Nat.add_left_comm] using ih (first + 1)
 
 end ProjectTraversal
+
+namespace ProjectTraversal
+
+variable {Path : Type} [DecidableEq Path]
+
+def pendingSet (remaining : List Path) : List Path → List Path
+  | [] => []
+  | x :: xs =>
+    if x ∈ remaining then x :: pendingSet (remaining.erase x) xs
+    else pendingSet remaining xs
+
+theorem appending_to_pending_set (remaining pending added : List Path) :
+    pendingSet remaining (pendingSet remaining pending ++ added) =
+      pendingSet remaining (pending ++ added) := by
+  induction pending generalizing remaining with
+  | nil => simp [pendingSet]
+  | cons x xs ih =>
+    by_cases h : x ∈ remaining <;> simp [pendingSet, h, ih]
+
+def iterate (refs : Path → List Path) (remaining pending : List Path) : Nat → List Path
+  | 0 => []
+  | steps + 1 =>
+    match pendingSet remaining pending with
+    | [] => []
+    | x :: xs => x :: iterate refs (remaining.erase x) (xs ++ refs x) steps
+
+theorem iterate_eq_of_same_pending (refs : Path → List Path) (remaining as bs : List Path)
+    (same : pendingSet remaining as = pendingSet remaining bs) (steps : Nat) :
+    iterate refs remaining as steps = iterate refs remaining bs steps := by
+  cases steps with
+  | zero => rfl
+  | succ n => rw [iterate, same, iterate]
+
+theorem set_iteration_eq_queue (refs : Path → List Path) (remaining pending : List Path)
+    (steps : Nat) (enough : remaining.length ≤ steps) :
+    iterate refs remaining pending steps = queries refs remaining pending := by
+  fun_induction queries refs remaining pending generalizing steps with
+  | case1 => cases steps <;> simp [iterate, pendingSet]
+  | case2 remaining x tail hx ih =>
+    have len := List.length_erase_of_mem hx
+    have pos : 0 < remaining.length := List.length_pos_of_mem hx
+    cases steps with
+    | zero => omega
+    | succ n =>
+      rw [iterate, pendingSet, ite_eq_left hx]
+      apply congrArg (List.cons x)
+      rw [iterate_eq_of_same_pending refs _ _ _ (appending_to_pending_set _ tail (refs x))]
+      exact ih n (by omega)
+  | case3 remaining x tail hx ih =>
+    have same : pendingSet remaining (x :: tail) = pendingSet remaining tail := by
+      simp [pendingSet, hx]
+    rw [iterate_eq_of_same_pending refs _ _ _ same, ih steps enough]
+
+end ProjectTraversal

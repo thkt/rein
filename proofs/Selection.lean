@@ -92,3 +92,52 @@ theorem smaller_set_bounds_membership_checks (changes : Nat) (recordSizes : List
     omega
 
 end TransposeReads
+
+namespace Quality
+
+inductive Choice where
+  | all | some | exempt | none
+  deriving DecidableEq
+
+def fallback (full selected exempt : Bool) : Choice :=
+  if full then .all else if selected then .some else if exempt then .exempt else .none
+
+def original (forced record inputs unknown selected exempt : Bool) :=
+  if forced then Choice.all else fallback (inputs || unknown || record) selected exempt
+
+def unified (forced record inputs unknown selected exempt : Bool) :=
+  let known := !forced && inputs
+  let unreached := !forced && unknown
+  fallback (known || unreached || (forced || record)) selected exempt
+
+theorem selection_eq (forced record inputs unknown selected exempt : Bool) :
+    unified forced record inputs unknown selected exempt =
+      original forced record inputs unknown selected exempt := by
+  cases forced <;> simp [unified, original, fallback]
+
+theorem all_iff (forced record inputs unknown selected exempt : Bool) :
+    unified forced record inputs unknown selected exempt = .all ↔
+    forced ∨ record ∨ inputs ∨ unknown := by
+  rw [selection_eq]
+  cases forced <;> cases record <;> cases inputs <;> cases unknown <;>
+    cases selected <;> cases exempt <;> decide
+
+theorem selected_iff {T : Type} (quality : List T) (chosen : T → Bool) (file : T) :
+    file ∈ quality.filter chosen ↔ file ∈ quality ∧ chosen file = true := List.mem_filter
+
+theorem ignored_but_used (direct reached : List Nat) (ignored : Bool) :
+    (ignored = true ∧ (direct.length > 0 ∨ reached.length > 0)) ↔
+    (ignored = true ∧ (direct ++ reached).length > 0) := by
+  rw [List.length_append]
+  cases ignored <;> simp <;> omega
+
+theorem full_success_only (choice : Choice) (success : Bool) :
+    (match choice with
+     | .all => success
+     | _ => false) = true ↔ choice = .all ∧ success = true := by
+  cases choice <;> simp
+
+theorem selected_may_equal_all :
+    fallback false true false = .some ∧ [1, 2].filter (fun _ => true) = [1, 2] := by decide
+
+end Quality
