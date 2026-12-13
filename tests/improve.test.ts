@@ -626,6 +626,7 @@ import {createInterface} from 'node:readline';
 import {spawn} from 'node:child_process';
 test('chat',async()=>{
   const p=spawn(process.execPath,['scripts/chat.ts']);
+  const closed=new Promise(resolve=>p.once('close',resolve));
   try {
     const prompt=await new Promise(resolve=>{
       const timer=setTimeout(()=>resolve('timeout'),1500);
@@ -639,7 +640,10 @@ test('chat',async()=>{
       expect(typeof data.n).toBe('number');
       if(i===1) expect(data.n).toBe(123);
     }
-  } finally {p.stdin.end();}
+  } finally {
+    p.stdin.end();
+    await closed;
+  }
 });
 `;
   await installedFixture({ ...files, [child]: chat, [file]: source }, async (f) => {

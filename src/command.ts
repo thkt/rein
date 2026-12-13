@@ -211,9 +211,20 @@ export function signalProcessGroup(
   return undefined;
 }
 
+const maxExitChecks = 5;
+
 function deniedGroupFailure(pgid: number, error: unknown, readProcessList: () => string): Failure {
   try {
-    return countLiveMembers(readProcessList(), pgid) === 0 ? undefined : { error };
+    for (let check = 0; check < maxExitChecks; check++) {
+      const states = liveMemberStates(readProcessList(), pgid);
+      if (states.length === 0) {
+        return undefined;
+      }
+      if (states.some((stat) => !stat.includes('E', 1))) {
+        break;
+      }
+    }
+    return { error };
   } catch (listError) {
     if (hasErrorCode(listError, 'EPERM')) {
       console.error(
@@ -242,11 +253,11 @@ function listProcesses() {
   return result.stdout;
 }
 
-export function countLiveMembers(processList: string, pgid: number) {
-  return processList.split('\n').filter((line) => {
+export function liveMemberStates(processList: string, pgid: number) {
+  return processList.split('\n').flatMap((line) => {
     const [, group, stat] = line.trim().split(/\s+/);
-    return Number(group) === pgid && stat !== undefined && !stat.startsWith('Z');
-  }).length;
+    return Number(group) === pgid && stat !== undefined && !stat.startsWith('Z') ? [stat] : [];
+  });
 }
 
 function relay(output: Readable) {

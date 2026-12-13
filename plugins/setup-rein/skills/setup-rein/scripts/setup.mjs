@@ -646,9 +646,17 @@ function signalProcessGroup(pgid, signal, kill = (pid, sent) => process.kill(pid
   }
   return;
 }
+var maxExitChecks = 5;
 function deniedGroupFailure(pgid, error, readProcessList) {
   try {
-    return countLiveMembers(readProcessList(), pgid) === 0 ? void 0 : { error };
+    for (let check = 0;check < maxExitChecks; check++) {
+      const states = liveMemberStates(readProcessList(), pgid);
+      if (states.length === 0)
+        return;
+      if (states.some((stat) => !stat.includes("E", 1)))
+        break;
+    }
+    return { error };
   } catch (listError) {
     if (hasErrorCode(listError, "EPERM")) {
       console.error(`\u30D7\u30ED\u30BB\u30B9\u30B0\u30EB\u30FC\u30D7${pgid}\u306E\u7D42\u4E86\u3092\u78BA\u304B\u3081\u3089\u308C\u307E\u305B\u3093\u3002ps\u306E\u8D77\u52D5\u304C\u62D2\u5426\u3055\u308C\u307E\u3057\u305F: ${errorMessage(listError)}`);
@@ -666,12 +674,12 @@ function listProcesses() {
   assert7(result.status === 0, `ps\u304C${result.signal ?? result.status}\u3067\u7D42\u308F\u308A\u307E\u3057\u305F: ${result.stderr.trim()}`);
   return result.stdout;
 }
-function countLiveMembers(processList, pgid) {
+function liveMemberStates(processList, pgid) {
   return processList.split(`
-`).filter((line) => {
+`).flatMap((line) => {
     const [, group, stat] = line.trim().split(/\s+/);
-    return Number(group) === pgid && stat !== void 0 && !stat.startsWith("Z");
-  }).length;
+    return Number(group) === pgid && stat !== void 0 && !stat.startsWith("Z") ? [stat] : [];
+  });
 }
 function relay(output) {
   process.stdout.on("error", () => {

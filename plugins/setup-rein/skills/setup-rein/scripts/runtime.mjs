@@ -2153,9 +2153,19 @@ function signalProcessGroup(pgid, signal, kill = (pid, sent) => process.kill(pid
   }
   return;
 }
+var maxExitChecks = 5;
 function deniedGroupFailure(pgid, error, readProcessList) {
   try {
-    return countLiveMembers(readProcessList(), pgid) === 0 ? undefined : { error };
+    for (let check = 0;check < maxExitChecks; check++) {
+      const states = liveMemberStates(readProcessList(), pgid);
+      if (states.length === 0) {
+        return;
+      }
+      if (states.some((stat) => !stat.includes("E", 1))) {
+        break;
+      }
+    }
+    return { error };
   } catch (listError) {
     if (hasErrorCode(listError, "EPERM")) {
       console.error(`プロセスグループ${pgid}の終了を確かめられません。psの起動が拒否されました: ${errorMessage(listError)}`);
@@ -2174,12 +2184,12 @@ function listProcesses() {
   assert11(result.status === 0, `psが${result.signal ?? result.status}で終わりました: ${result.stderr.trim()}`);
   return result.stdout;
 }
-function countLiveMembers(processList, pgid) {
+function liveMemberStates(processList, pgid) {
   return processList.split(`
-`).filter((line) => {
+`).flatMap((line) => {
     const [, group, stat] = line.trim().split(/\s+/);
-    return Number(group) === pgid && stat !== undefined && !stat.startsWith("Z");
-  }).length;
+    return Number(group) === pgid && stat !== undefined && !stat.startsWith("Z") ? [stat] : [];
+  });
 }
 function relay(output) {
   process.stdout.on("error", () => {
