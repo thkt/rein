@@ -5,7 +5,7 @@ import { join, resolve } from 'node:path';
 import {
   FailureAlreadyReported,
   commandRunner,
-  countLiveMembers,
+  liveMemberStates,
   pipeCloseWaitMs,
   signalProcessGroup,
 } from '../src/command.ts';
@@ -196,6 +196,36 @@ test('グループへのシグナルがEPERMで拒まれても、グループに
   expect(signalProcessGroup(group, 'SIGKILL', denyWithEperm, zombieOnlyGroup)).toBeUndefined();
 });
 
+const exitingGroup = '  101   100 ?E  \n  102   100 Z   \n  200   200 S   \n';
+
+test('EPERMの後に終了処理中のプロセスが続けて見えても、再確認で消えれば成功する', () => {
+  const snapshots = [exitingGroup, exitingGroup.replace('?E', '?NE')];
+  expect(
+    signalProcessGroup(
+      group,
+      'SIGKILL',
+      denyWithEperm,
+      () => snapshots.shift() ?? zombieOnlyGroup(),
+    ),
+  ).toBeUndefined();
+});
+
+test('終了処理中のプロセスが消えなければEPERMを失敗として残す', () => {
+  const failure = signalProcessGroup(group, 'SIGKILL', denyWithEperm, () => exitingGroup);
+  expect(String(failure?.error)).toBe('Error: kill EPERM');
+});
+
+test('終了処理中のプロセスと通常のプロセスが混在すればその時点でEPERMを失敗として残す', () => {
+  const snapshots = [exitingGroup + '  103   100 S   \n'];
+  const failure = signalProcessGroup(
+    group,
+    'SIGKILL',
+    denyWithEperm,
+    () => snapshots.shift() ?? '',
+  );
+  expect(String(failure?.error)).toBe('Error: kill EPERM');
+});
+
 test('グループへのシグナルがEPERMで拒まれ、グループに生きているプロセスがあれば、そのEPERMを失敗として残す', () => {
   const failure = signalProcessGroup(
     group,
@@ -265,7 +295,7 @@ test('グループへのシグナルがEPERMとESRCHのほかのエラーで拒�
   expect(String(failure?.error)).toBe('Error: kill EINVAL');
 });
 
-test('psの出力から、そのグループのzombieでないプロセスだけを数える', () => {
+test('psの出力から、そのグループのzombieでないプロセスの状態だけを取り出す', () => {
   const processList = [
     '  100   100 Ss  ',
     '  101   100 R+  ',
@@ -274,8 +304,8 @@ test('psの出力から、そのグループのzombieでないプロセスだけ
     '  200   200 S   ',
     '',
   ].join('\n');
-  expect(countLiveMembers(processList, 100)).toBe(2);
-  expect(countLiveMembers(processList, 200)).toBe(1);
-  expect(countLiveMembers('  102   100 Z   \n  103   100 Z+  \n', 100)).toBe(0);
-  expect(countLiveMembers(processList, 300)).toBe(0);
+  expect(liveMemberStates(processList, 100)).toEqual(['Ss', 'R+']);
+  expect(liveMemberStates(processList, 200)).toEqual(['S']);
+  expect(liveMemberStates('  102   100 Z   \n  103   100 Z+  \n', 100)).toEqual([]);
+  expect(liveMemberStates(processList, 300)).toEqual([]);
 });
