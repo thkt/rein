@@ -18,6 +18,7 @@ import { isDeepStrictEqual } from 'node:util';
 import { failedBunFiles } from './bun-report.ts';
 import type { Run } from './command.ts';
 import type { FeedbackConfig } from './config.ts';
+import { gitOutput } from './git.ts';
 import { recordsDirectory } from './records.ts';
 import { errorMessage, optionalObject, optionValues, tryRead } from './values.ts';
 import { failedVitestFiles } from './vitest-report.ts';
@@ -138,7 +139,7 @@ function copyEntry(from: string, to: string) {
 }
 
 function readHead(root: string, env: NodeJS.ProcessEnv): Head {
-  const top = tryRead(() => git(root, env, ['rev-parse', '--show-toplevel']).trim());
+  const top = gitOutput(root, ['rev-parse', '--show-toplevel'], env);
   if (top === undefined || top === '') {
     throw new Unobserved('導入先のGitのrepoを読めないため、写しを作れません');
   }

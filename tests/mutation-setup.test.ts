@@ -73,6 +73,7 @@ test('mutationを省略したBunテストのrepoでは、applyが@mizchi/mutator
   await fixture(npmRepo(cliConfig), async (f) => {
     const { result, log } = await applyWithFakeNpm(f);
     expect(result.code, result.output).toBe(0);
+    expect(completionLines(result.output)).toEqual(withMutation);
     expect(JSON.parse(await readFile(log, 'utf8'))).toEqual(npmInstall);
     const pkg = await packageJson(f);
     expect(pkg.devDependencies).toEqual({ '@mizchi/mutator': mutatorVersion });
@@ -87,6 +88,7 @@ test('mutationを省略したVitestのrepoでは、applyが@mizchi/mutatorを同
   await fixture(npmRepo(vitestConfig(cliConfig)), async (f) => {
     const { result, log } = await applyWithFakeNpm(f);
     expect(result.code, result.output).toBe(0);
+    expect(completionLines(result.output)).toEqual(withMutation);
     expect(JSON.parse(await readFile(log, 'utf8'))).toEqual(npmInstall);
     const pkg = await packageJson(f);
     expect(pkg.devDependencies).toEqual({ '@mizchi/mutator': mutatorVersion });
@@ -159,25 +161,10 @@ const mutationLine =
   'mutationを接続しました。qualityが読むソースを1つ選び、mutation <そのパス>を実行して、一覧のJSONを読めることを確かめてください';
 const handoverLine = '静的検査・通常check・CIの接続は導入担当が完了してください';
 
-const completionLineSet = new Set([placedLine, checkLine, mutationLine, handoverLine]);
+const withMutation = [placedLine, checkLine, mutationLine, handoverLine];
 
 function completionLines(output: string) {
-  return output.split('\n').filter((line) => completionLineSet.has(line));
-}
-
-for (const [runner, runnerConfig] of runnerConfigs) {
-  for (const [label, mutation, expected] of [
-    ['省略した', undefined, [placedLine, checkLine, mutationLine, handoverLine]],
-    ['falseにした', false, [placedLine, checkLine, handoverLine]],
-  ] as const) {
-    test(`${runner}のrepoでmutationを${label}とき、成功したapplyは${expected.length}つの完了の文をこの順で表示する`, async () => {
-      await fixture(npmRepo({ ...runnerConfig, mutation }), async (f) => {
-        const { result } = await applyWithFakeNpm(f);
-        expect(result.code, result.output).toBe(0);
-        expect(completionLines(result.output)).toEqual([...expected]);
-      });
-    });
-  }
+  return output.split('\n').filter((line) => withMutation.includes(line));
 }
 
 for (const [runner, runnerConfig] of runnerConfigs) {
@@ -187,6 +174,7 @@ for (const [runner, runnerConfig] of runnerConfigs) {
       expect(result.code, result.output).toBe(0);
       expect(existsSync(log)).toBe(false);
       const pkg = await packageJson(f);
+      expect(completionLines(result.output)).toEqual([placedLine, checkLine, handoverLine]);
       expect(pkg.devDependencies).toBeUndefined();
       expect(pkg.scripts).not.toHaveProperty('mutation');
       expect(pkg.scripts).toHaveProperty('check:affected');

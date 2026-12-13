@@ -1,3 +1,6 @@
+import { rejects } from 'node:assert/strict';
+import { classification } from '../src/classification.ts';
+import { readConfig } from '../src/config.ts';
 import { expectOutputToContain, expectOutputNotToContain } from './support/command-output.ts';
 import {
   vitestConfig as createVitestConfig,
@@ -18,7 +21,7 @@ import { spawnSync } from 'node:child_process';
 import { readFile, rename, rm, symlink, unlink, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { baseEnv, commitFixture, fixture, git, header } from './support/runner-affected.ts';
-import { verifiedPath } from '../src/records.ts';
+import { recordsDirectoryName, verifiedPath } from '../src/records.ts';
 import { expectFailure, expectSuccess } from './support/command-exit.ts';
 import { useDefaultTimeout } from './support/default-timeout.ts';
 
@@ -181,107 +184,85 @@ test('生成入口は、最初の全件実行で依存記録を作った後に�
   });
 });
 
-for (const { scenario, command, source, wholeDiagnosticLine, because } of [
-  {
-    scenario: '失敗',
-    command: 'check:classification',
-    source: "console.error('COLLECTION_FAILURE'); process.exit(7);\n",
-    wholeDiagnosticLine: /^COLLECTION_FAILURE$[\s\S]*^rein未完了: 検査失敗または取消: 7$/m,
-  },
-  {
-    scenario: '失敗',
-    command: 'check:affected',
-    source: "console.error('COLLECTION_FAILURE'); process.exit(7);\n",
-    wholeDiagnosticLine: /^COLLECTION_FAILURE$[\s\S]*^rein未完了: 検査失敗または取消: 7$/m,
-  },
-  {
-    scenario: 'JSONでない出力',
-    command: 'check:classification',
-    source: "console.log('not JSON');\n",
-    wholeDiagnosticLine:
-      /^rein未完了: 収集用コマンドの標準出力をJSONとして読めません。標準出力にはJSONの文字列配列だけを出し、診断は標準エラーへ出してください。理由: .+。標準出力の先頭: "not JSON\\n"$/m,
-  },
-  {
-    scenario: '空の出力',
-    command: 'check:classification',
-    source: '\n',
-    wholeDiagnosticLine:
-      /^rein未完了: 収集用コマンドの標準出力をJSONとして読めません。.+。標準出力の先頭: ""$/m,
-  },
-  {
-    scenario: '長い出力',
-    because: '標準出力は、先頭と末尾の200文字だけを表示する。理由も200文字までにする',
-    command: 'check:classification',
-    source: "console.log('x'.repeat(200) + 'MIDDLE'.repeat(100) + 'y'.repeat(199));\n",
-    wholeDiagnosticLine:
-      /^rein未完了: 収集用コマンドの標準出力をJSONとして読めません。標準出力にはJSONの文字列配列だけを出し、診断は標準エラーへ出してください。理由: [^\n]{1,200}。標準出力の先頭: "x{200}"。標準出力の末尾: "y{199}\\n"$/m,
-  },
-  {
-    scenario: 'ちょうど200文字の出力',
-    because: '改行を含めてちょうど200文字の出力は、先頭だけで全体が見えるので、末尾を示さない',
-    command: 'check:classification',
-    source: "console.log('x'.repeat(199));\n",
-    wholeDiagnosticLine:
-      /^rein未完了: 収集用コマンドの標準出力をJSONとして読めません。.+。標準出力の先頭: "x{199}\\n"$/m,
-  },
-  {
-    scenario: '201文字の出力',
-    command: 'check:classification',
-    source: "console.log('x'.repeat(200));\n",
-    wholeDiagnosticLine:
-      /^rein未完了: 収集用コマンドの標準出力をJSONとして読めません。.+。標準出力の先頭: "x{200}"。標準出力の末尾: "x{199}\\n"$/m,
-  },
-  {
-    scenario: '制御文字で始まる出力',
-    because:
-      'Bunの理由の文は、読めなかった文字を含む。色付きの警告のエスケープ文字も、診断の行を崩さない',
-    command: 'check:classification',
-    source: "console.log('\\u001b[33mwarn\\u001b[0m');\n",
-    wholeDiagnosticLine:
-      /^rein未完了: 収集用コマンドの標準出力をJSONとして読めません。[^\p{Cc}]+$/mu,
-  },
-  {
-    scenario: 'repoの外を指すパス',
-    command: 'check:classification',
-    source: `console.log('["test/a.test.ts","test/b.test.ts","test/assurance.test.ts","../outside.test.ts"]');\n`,
-    wholeDiagnosticLine: /^rein未完了: repo相対パスが必要です: \.\.\/outside\.test\.ts$/m,
-  },
-  {
-    scenario: '配列でないJSON',
-    because:
-      'JSONとして読めても、空でない文字列だけの配列でなければ、混ざった出力とは別の診断にする',
-    command: 'check:classification',
-    source: "console.log('{}');\n",
-    wholeDiagnosticLine:
-      /^rein未完了: 収集用コマンドの標準出力はJSONですが、空でない文字列だけの配列ではありません。標準出力の先頭: "\{\}\\n"$/m,
-  },
-  {
-    scenario: '空の文字列を含む配列',
-    command: 'check:classification',
-    source: `console.log('[""]');\n`,
-    wholeDiagnosticLine:
-      /^rein未完了: 収集用コマンドの標準出力はJSONですが、空でない文字列だけの配列ではありません。標準出力の先頭: "\[\\"\\"\]\\n"$/m,
-  },
-  {
-    scenario: '重複したパス',
-    command: 'check:classification',
-    source: `console.log('["test/a.test.ts","test/b.test.ts","test/assurance.test.ts","test/a.test.ts"]');\n`,
-    wholeDiagnosticLine: /^rein未完了: 収集結果が重複しています$/m,
-  },
-]) {
-  const reason = because === undefined ? '' : `（${because}）`;
-  test(`導入後の収集が${scenario}なら、${command}を成功扱いしない${reason}`, async () => {
-    await fixture(files, async (f) => {
-      apply(f);
-      await writeFile(join(f.repo, 'scripts/collect.ts'), source);
-      const before = await snapshot(f.repo);
+test('収集が失敗すると分類検査も関連実行もテスト前に止まり、終了コードを示す', async () => {
+  await fixture(files, async (f) => {
+    apply(f);
+    await writeFile(
+      join(f.repo, 'scripts/collect.ts'),
+      "console.error('COLLECTION_FAILURE'); process.exit(7);\n",
+    );
+    const before = await snapshot(f.repo);
+    for (const command of ['check:classification', 'check:affected']) {
       const result = expectFailure(run(f, ['run', command]));
-      expect(result.output).toMatch(wholeDiagnosticLine);
+      expect(result.output).toMatch(
+        /^COLLECTION_FAILURE$[\s\S]*^rein未完了: 検査失敗または取消: 7$/m,
+      );
       expectOutputNotToContain(result, 'QUALITY_A', 'ASSURANCE_RAN');
       expect(await snapshot(f.repo)).toEqual(before);
-    });
+    }
+    await writeFile(join(f.repo, 'scripts/collect.ts'), "console.log('not JSON');\n");
+    const invalid = await snapshot(f.repo);
+    const result = expectFailure(run(f, ['run', 'check:classification']));
+    expect(result.output).toMatch(
+      /^rein未完了: 収集用コマンドの標準出力をJSONとして読めません。標準出力にはJSONの文字列配列だけを出し、診断は標準エラーへ出してください。理由: .+。標準出力の先頭: "not JSON\\n"$/m,
+    );
+    expectOutputNotToContain(result, 'QUALITY_A', 'ASSURANCE_RAN');
+    expect(await snapshot(f.repo)).toEqual(invalid);
   });
-}
+});
+
+test('収集結果の型・相対パス・重複を検査し、出力の先頭と200文字を超えた場合の末尾を1行に収める', async () => {
+  await fixture(files, async (f) => {
+    const settings = readConfig(f.repo);
+    for (const [stdout, diagnostic] of [
+      ['', /^収集用コマンドの標準出力をJSONとして読めません。.+。標準出力の先頭: ""$/m],
+      [
+        'x'.repeat(200) + 'MIDDLE'.repeat(100) + 'y'.repeat(199) + '\n',
+        /^収集用コマンドの標準出力をJSONとして読めません。標準出力にはJSONの文字列配列だけを出し、診断は標準エラーへ出してください。理由: [^\n]{1,200}。標準出力の先頭: "x{200}"。標準出力の末尾: "y{199}\\n"$/m,
+      ],
+      [
+        'x'.repeat(199) + '\n',
+        /^収集用コマンドの標準出力をJSONとして読めません。.+。標準出力の先頭: "x{199}\\n"$/m,
+      ],
+      [
+        'x'.repeat(200) + '\n',
+        /^収集用コマンドの標準出力をJSONとして読めません。.+。標準出力の先頭: "x{200}"。標準出力の末尾: "x{199}\\n"$/m,
+      ],
+      [
+        '\u001b[33mwarn\u001b[0m\n',
+        /^収集用コマンドの標準出力をJSONとして読めません。[^\p{Cc}]+$/mu,
+      ],
+      [
+        '["test/a.test.ts","test/b.test.ts","test/assurance.test.ts","../outside.test.ts"]\n',
+        /^repo相対パスが必要です: \.\.\/outside\.test\.ts$/m,
+      ],
+      [
+        '{}\n',
+        /^収集用コマンドの標準出力はJSONですが、空でない文字列だけの配列ではありません。標準出力の先頭: "\{\}\\n"$/m,
+      ],
+      [
+        '[""]\n',
+        /^収集用コマンドの標準出力はJSONですが、空でない文字列だけの配列ではありません。標準出力の先頭: "\[\\"\\"\]\\n"$/m,
+      ],
+      [
+        '["test/a.test.ts","test/b.test.ts","test/assurance.test.ts","test/a.test.ts"]\n',
+        /^収集結果が重複しています$/m,
+      ],
+    ] as const) {
+      await rejects(
+        classification(f.repo, settings, async () => ({
+          stdout,
+          stderr: '',
+          code: 0,
+          signal: null,
+          timedOut: false,
+        })),
+        { message: diagnostic },
+        stdout,
+      );
+    }
+  });
+});
 
 for (const { allowSkipped, setting } of [
   { allowSkipped: undefined, setting: '既定のtrue' },
@@ -292,16 +273,13 @@ for (const { allowSkipped, setting } of [
   const mixedDiagnostic = allowSkipped === false ? forbidden : '選択したqualityが成功しました';
   const noneDiagnostic =
     allowSkipped === false ? forbidden : '未実行: 選択したテストがすべてskipされています';
-  for (const kind of ['skip', 'todo']) {
-    const unexecuted = header + `test.${kind}('unexecuted', () => expect(1).toBe(2));\n`;
-    test(`Bun生成入口はallowSkipped=${setting}で、${kind}を含む実行と全件の未実行を区別し、全件の未実行は許可していても成功にしない`, async () => {
-      await fixture(
-        {
-          ...files,
-          '.rein.json': JSON.stringify({ ...config, allowSkipped }),
-        },
-        async (f) => {
-          apply(f);
+  test(`Bun生成入口はallowSkipped=${setting}でskipとtodoの混在と全件未実行を区別する`, async () => {
+    await fixture(
+      { ...files, '.rein.json': JSON.stringify({ ...config, allowSkipped }) },
+      async (f) => {
+        apply(f);
+        for (const kind of ['skip', 'todo']) {
+          const unexecuted = header + `test.${kind}('unexecuted', () => expect(1).toBe(2));\n`;
           await writeFile(join(f.repo, 'test/b.test.ts'), unexecuted);
           const mixed = run(f, ['run', 'check:feedback']);
           expect(mixed.output).toContain('QUALITY_A');
@@ -312,10 +290,12 @@ for (const { allowSkipped, setting } of [
           const none = expectFailure(run(f, ['run', 'check:feedback']));
           expect(none.output).toContain(noneDiagnostic);
           expectOutputNotToContain(none, 'QUALITY_A', 'ASSURANCE_RAN');
-        },
-      );
-    });
-  }
+          await writeFile(join(f.repo, 'test/a.test.ts'), files['test/a.test.ts']);
+          await rm(join(f.repo, recordsDirectoryName), { recursive: true, force: true });
+        }
+      },
+    );
+  });
 }
 
 test('明示依存の入力とquality自身を同時に変更しても、変更したテストを実行する', async () => {

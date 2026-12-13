@@ -3,7 +3,7 @@ import { applyFeedback, installedFixtureWithModules } from './support/rein-batch
 import { expect, test } from 'bun:test';
 import { spawnSync } from 'node:child_process';
 import { existsSync } from 'node:fs';
-import { readFile, writeFile } from 'node:fs/promises';
+import { writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { baseEnv, config, files, header, installedFixture, run } from './support/rein-batch.ts';
 import type { Fixture } from './support/rein-batch.ts';
@@ -165,7 +165,7 @@ for (const { cancelStderr, prepare } of [
         }),
         'scripts/prepare.mjs': `import { writeFileSync } from 'node:fs';
 if (process.env.CANCEL_TRACE) {
-  process.on('SIGTERM', () => writeFileSync(process.env.CANCEL_TRACE + '.term', String(Date.now())));
+  process.on('SIGTERM', () => writeFileSync(process.env.CANCEL_TRACE + '.term', 'SIGTERM'));
   process.stderr.on('error', () => {});
   writeFileSync(process.env.CANCEL_TRACE, JSON.stringify({ child: process.pid, parent: process.ppid }));
   setInterval(() => {
@@ -192,12 +192,10 @@ test('a', () => expect(value).toBeGreaterThan(0));
           },
         );
         expect(cancelled.aliveBefore).toEqual([true, true]);
-        const sigtermReceivedAt = Number(
-          await readFile(join(f.signalsOutsideRepo, 'cancel-trace.json.term'), 'utf8'),
-        );
+        expect(existsSync(join(f.signalsOutsideRepo, 'cancel-trace.json.term'))).toBe(true);
         expect(
-          cancelled.confirmedGoneAt - sigtermReceivedAt,
-          '猶予の1秒が過ぎてから強制終了される',
+          cancelled.cancellationMs,
+          'ホストの取消要求から終了確認までの猶予',
         ).toBeGreaterThanOrEqual(950);
         expect(existsSync(join(f.signalsOutsideRepo, 'test-started'))).toBe(false);
         const repaired = generated(f, 'node', 'affected');

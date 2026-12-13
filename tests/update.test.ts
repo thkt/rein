@@ -146,6 +146,9 @@ for (const { name, runner, eol } of [
         .replaceAll('\n', eol);
       await writeFile(join(f.repo, runtimePath), newer);
       commitFixture(f.repo, 'installed from a newer version');
+      if (eol === '\r\n') {
+        await writeFile(join(f.repo, recorderPath), 'local edit');
+      }
       const before = await contents(f);
 
       const updated = expectFailure(run(f, ['apply', '--update']));
@@ -157,33 +160,22 @@ for (const { name, runner, eol } of [
       expect(updated.output).toContain(
         `配置済みの生成物が、このプラグインのバージョン（${pluginVersion}）より新しいため、どのファイルも更新しません。プラグインを更新してから再実行してください: ${runtimePath}（${installed}）`,
       );
-      expect(await contents(f), '内容だけが古い記録器も、書き換えない').toEqual(before);
+      expect(await contents(f), 'ほかの生成物も書き換えない').toEqual(before);
     });
   });
 }
 
-for (const { when, rewrite } of [
-  {
-    when: '配置済みのバージョンが古ければ',
-    rewrite: (body: string) =>
-      body.replace(installedVersionLinePattern, "export const reinVersion = '0.0.1';"),
-  },
-  {
-    when: 'リリース済みの0.4.2までの生成物のようにバージョンの行がなければ',
-    rewrite: (body: string) => body.replace(installedVersionLinePattern, ''),
-  },
-  {
-    when: 'バージョンの行が先頭になければ、2行目以降の同じ形の行を配置済みのバージョンにせず',
-    rewrite: (body: string) =>
-      body.replace(installedVersionLinePattern, "\nexport const reinVersion = '99.0.0';"),
-  },
-]) {
-  test(`apply --updateは、${when}、生成物を置き換える`, async () => {
-    await fixture(files, async (f) => {
-      expectSuccess(run(f, ['apply', '--feedback-command', 'bun run check:affected']));
-      const current = await contents(f);
+test('apply --updateは旧版・版なし・先頭以外に版を書いた生成物を配置し直す', async () => {
+  await fixture(files, async (f) => {
+    expectSuccess(run(f, ['apply', '--feedback-command', 'bun run check:affected']));
+    const current = await contents(f);
+    for (const version of [
+      "export const reinVersion = '0.0.1';",
+      '',
+      "\nexport const reinVersion = '99.0.0';",
+    ]) {
       for (const path of [runtimePath, recorderPath]) {
-        const rewritten = rewrite(current[path] ?? '');
+        const rewritten = (current[path] ?? '').replace(installedVersionLinePattern, version);
         expect(rewritten, path).not.toBe(current[path]);
         await writeFile(join(f.repo, path), rewritten);
       }
@@ -192,9 +184,9 @@ for (const { when, rewrite } of [
       const updated = expectSuccess(run(f, ['apply', '--update']));
       expect(updated.output).toContain('生成物を更新しました');
       expect(await contents(f)).toEqual(current);
-    });
+    }
   });
-}
+});
 
 test('applyは内容が食い違う生成物を拒否し、不足する生成物もpackage.jsonも変更しない', async () => {
   await olderInstallFixture(async (f) => {
@@ -217,6 +209,20 @@ test('apply --updateは未コミットの変更がある生成物があれば、
     const result = expectFailure(run(f, ['apply', '--update']));
     expect(result.output).toContain(runtimePath);
     expect(result.output).not.toContain(recorderPath);
+    expect(await contents(f)).toEqual(before);
+  });
+});
+
+test('apply --updateはGitが無視する未追跡の生成物も上書きしない', async () => {
+  await olderInstallFixture(async (f) => {
+    git(f.repo, 'rm', '--cached', recorderPath);
+    await writeFile(join(f.repo, '.gitignore'), recorderPath + '\n');
+    commitFixture(f.repo, 'ignore recorder');
+    await writeFile(join(f.repo, recorderPath), 'local changes\n');
+    const before = await contents(f);
+    const result = expectFailure(run(f, ['apply', '--update']));
+    expect(result.output).toContain('Gitが無視するファイルは退避');
+    expect(result.output).toContain(recorderPath);
     expect(await contents(f)).toEqual(before);
   });
 });

@@ -112,6 +112,7 @@ export async function cancelWithoutLeftovers(
     traced.push(observed.child, observed.parent);
     const aliveBefore = traced.map(alive);
     assert(child.pid !== undefined);
+    const started = performance.now();
     if (how === 'group SIGKILL') {
       process.kill(-child.pid, 'SIGKILL');
     } else {
@@ -122,7 +123,7 @@ export async function cancelWithoutLeftovers(
       closed: true,
       remaining: [],
     });
-    return { code, output, aliveBefore, confirmedGoneAt: Date.now() };
+    return { code, output, aliveBefore, cancellationMs: performance.now() - started };
   } finally {
     if (!pipeClosed || traced.some(alive)) {
       for (const pid of [...traced, ...(child.pid === undefined ? [] : [child.pid])]) {

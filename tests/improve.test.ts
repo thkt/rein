@@ -151,25 +151,23 @@ test('improve startは、ghが認証されていないと、開いているPRを
   });
 });
 
-for (const kind of ['tests', 'lint']) {
-  for (const open of ['rein/improve-tests-20260101000000', 'rein/improve-lint-20260101000000']) {
-    test(`improve start ${kind}は、${open}のPRが開いていると、proceedをfalseにして終了0で終わる`, async () => {
-      await installedFixture(files, async (f) => {
-        const gh = await fakeGh(f, {
-          ...authenticated,
-          'pr list --state open': JSON.stringify([
-            { headRefName: 'feat/other' },
-            { headRefName: open },
-          ]),
-        });
-
-        const result = expectSuccess(improve(f, ['start', kind], gh.env));
-
-        expect(parsed(result.stdout)).toEqual({ proceed: false, openPullRequests: [open] });
+test('improve startはtestsとlintのどちらの改善PRが開いていても両方の開始を止める', async () => {
+  await installedFixture(files, async (f) => {
+    for (const open of ['rein/improve-tests-20260101000000', 'rein/improve-lint-20260101000000']) {
+      const gh = await fakeGh(f, {
+        ...authenticated,
+        'pr list --state open': JSON.stringify([
+          { headRefName: 'feat/other' },
+          { headRefName: open },
+        ]),
       });
-    });
-  }
-}
+      for (const kind of ['tests', 'lint']) {
+        const result = expectSuccess(improve(f, ['start', kind], gh.env));
+        expect(parsed(result.stdout), kind).toEqual({ proceed: false, openPullRequests: [open] });
+      }
+    }
+  });
+});
 
 const managers = [
   ['bun', 'bun run check:feedback', 'bun x ast-grep', ['add', '--dev', '--exact', '--trust']],
@@ -182,25 +180,23 @@ const managers = [
   ],
 ] as const;
 
-for (const [manager, checkFeedback, astGrep] of managers) {
-  test(`improve start lintは、${manager}のrepoで改善のPRが開いていなければ、接頭辞の違うPRを数えず、proceedをtrueにして、check:feedbackとast-grepの呼び方を返す`, async () => {
-    await installedFixture(files, async (f) => {
+test('improve start lintは別の接頭辞のPRを除き、管理ツールごとの検査コマンドを返す', async () => {
+  await installedFixture(files, async (f) => {
+    const gh = await fakeGh(f, {
+      ...authenticated,
+      'pr list --state open': JSON.stringify([{ headRefName: 'feat/rein/improve-tests-1' }]),
+    });
+    for (const [manager, checkFeedback, astGrep] of managers) {
       await installRuntimeFor(f, manager);
-      const gh = await fakeGh(f, {
-        ...authenticated,
-        'pr list --state open': JSON.stringify([{ headRefName: 'feat/rein/improve-tests-1' }]),
-      });
-
       const result = expectSuccess(improve(f, ['start', 'lint'], gh.env));
-
-      expect(parsed(result.stdout)).toEqual({
+      expect(parsed(result.stdout), manager).toEqual({
         proceed: true,
         steps: expect.arrayContaining(['findings', expect.stringContaining('finish lint')]),
         commands: { checkFeedback, astGrep },
       });
-    });
+    }
   });
-}
+});
 
 test('improve measureは空白でつなぐと同名になる別のdescribeを区別する', async () => {
   const file = 'test/a.test.ts';
@@ -1166,32 +1162,26 @@ test('improve pr lintは、ast-grep-initが変えるpackage.jsonの3か所とloc
   });
 });
 
-for (const [name, edit] of [
-  [
-    'ほかの依存を足す',
-    (pkg) => ({ ...pkg, devDependencies: { ...pkg.devDependencies, 'left-pad': '1.3.0' } }),
-  ],
-  [
-    'check:feedbackを別のコマンドに置き換える',
-    (pkg) => ({ ...pkg, scripts: { ...pkg.scripts, 'check:feedback': 'ast-grep scan && true' } }),
-  ],
-  ['ほかのscriptを変える', (pkg) => ({ ...pkg, scripts: { ...pkg.scripts, check: 'true' } })],
-  ['scriptsのほかの欄を変える', (pkg) => ({ ...pkg, private: false })],
-] as const satisfies [string, Parameters<typeof astGrepSetUp>[1]][]) {
-  test(`improve pr lintは、package.jsonで${name}変更があると、--pathにpackage.jsonを書いても、branchもPRも作らずに終了1で終わる`, async () => {
-    await installedFixture(files, async (f) => {
-      const { origin, gh, args, env } = await astGrepSetUp(f, edit);
-
+test('improve pr lintは--pathで許可してもast-grep導入以外の依存・script・属性の変更を公開しない', async () => {
+  await installedFixture(files, async (f) => {
+    const { origin, gh, args, env } = await astGrepSetUp(f, (pkg) => pkg);
+    const pkg = await readPackage(f);
+    for (const changed of [
+      { ...pkg, devDependencies: { ...pkg.devDependencies, 'left-pad': '1.3.0' } },
+      { ...pkg, scripts: { ...pkg.scripts, 'check:feedback': 'ast-grep scan && true' } },
+      { ...pkg, scripts: { ...pkg.scripts, check: 'true' } },
+      { ...pkg, private: false },
+    ]) {
+      await writeFile(join(f.repo, 'package.json'), JSON.stringify(changed));
       const result = expectFailure(improve(f, [...args, '--path', 'package.json'], env));
-
-      expect(result.stderr).toContain(
+      expect(result.stderr, JSON.stringify(changed)).toContain(
         'package.jsonに、@ast-grep/cliの追加とcheck:feedbackの先頭の「ast-grep scan &&」のほかの変更があります',
       );
       expect(branchesOf(origin)).toEqual(['main']);
       expect(await gh.calls()).toEqual([]);
-    });
+    }
   });
-}
+});
 
 const scanFirst: Parameters<typeof astGrepSetUp>[1] = (pkg) => ({
   ...pkg,
@@ -1234,71 +1224,57 @@ test('improve prは、作業ツリーに変更が無いと、branchを作らず�
   });
 });
 
-for (const kind of ['tests', 'lint', 'review', 'report'] as const) {
-  test(`improve body ${kind}は、本文の節の見出しを決まった順に並べた雛形を、JSONにせずに出す`, async () => {
-    await installedFixture(files, async (f) => {
-      const gh = await fakeGh(f, {});
-
+test('improve bodyは4種類の雛形を指定順の見出しで出し、ghに接続しない', async () => {
+  await installedFixture(files, async (f) => {
+    const gh = await fakeGh(f, {});
+    for (const [kind, headings] of Object.entries(bodyHeadings)) {
       const result = expectSuccess(improve(f, ['body', kind], gh.env));
-
+      expect(result.stdout.startsWith('## '), kind).toBe(true);
       expect(
         result.stdout
           .split('\n')
           .filter((line) => line.startsWith('## '))
           .map((line) => line.slice(3)),
-      ).toEqual(bodyHeadings[kind]);
-      expect(result.stdout.startsWith('## ')).toBe(true);
-      expect(await gh.calls()).toEqual([]);
-    });
+        kind,
+      ).toEqual(headings);
+    }
+    expect(await gh.calls()).toEqual([]);
   });
-}
+});
 
-async function expectRefusedBody(kind: 'tests' | 'lint', body: string, messages: string[]) {
+test('improve prは不足・別種・未記入の節を示し、検査やブランチ作成の前に止まる', async () => {
   await installedFixture(files, async (f) => {
     const origin = addOrigin(f);
     await setScript(f, 'check:feedback', 'touch feedback-ran');
     await writeFile(join(f.repo, 'test/b.test.ts'), passingTest);
     const gh = await fakeGh(f, { ...defaultBranchIsMain, 'pr create': `${pullRequestUrl}\n` });
-
-    const result = expectFailure(
-      improve(f, ['pr', kind, '--title', 't', '--body-file', await writeBody(f, body)], gh.env),
+    const reject = async (kind: string, body: string, ...messages: string[]) => {
+      const result = expectFailure(
+        improve(f, ['pr', kind, '--title', 't', '--body-file', await writeBody(f, body)], gh.env),
+      );
+      for (const message of messages) {
+        expect(result.stderr).toContain(message);
+      }
+      expect(existsSync(join(f.repo, 'feedback-ran'))).toBe(false);
+      expect(branchesOf(origin)).toEqual(['main']);
+      expect(await gh.calls()).toEqual([]);
+    };
+    await reject(
+      'tests',
+      filledBody(bodyHeadings.tests.slice(0, 3)),
+      'improve body tests: 「## 飛ばしたモジュール」の節がありません',
     );
-
-    for (const message of messages) {
-      expect(result.stderr).toContain(message);
-    }
-    expect(existsSync(join(f.repo, 'feedback-ran'))).toBe(false);
-    expect(branchesOf(origin)).toEqual(['main']);
-    expect(await gh.calls()).toEqual([]);
-  });
-}
-
-test('improve pr testsは、本文に雛形の節が1つ欠けていると、欠けた見出しを示し、check:feedbackを走らせずに終了1で終わる', async () => {
-  await expectRefusedBody('tests', filledBody(bodyHeadings.tests.slice(0, 3)), [
-    'improve body tests: 「## 飛ばしたモジュール」の節がありません',
-  ]);
-});
-
-test('improve pr testsは、lintの節を持つ本文を拒否する', async () => {
-  await expectRefusedBody('tests', filledBody(bodyHeadings.lint), [
-    'improve body tests: 「## 埋めた壊し方」の節がありません',
-  ]);
-});
-
-test('improve pr lintは、足した規則の節も見直しの節も揃わない本文に、両方の雛形で足りない見出しを示す', async () => {
-  await expectRefusedBody(
-    'lint',
-    filledBody([...bodyHeadings.lint.slice(1), ...bodyHeadings.review.slice(0, 3)]),
-    [
+    await reject(
+      'tests',
+      filledBody(bodyHeadings.lint),
+      'improve body tests: 「## 埋めた壊し方」の節がありません',
+    );
+    await reject(
+      'lint',
+      filledBody([...bodyHeadings.lint.slice(1), ...bodyHeadings.review.slice(0, 3)]),
       'improve body lint: 「## 足した規則」の節がありません',
       'improve body review: 「## 利用者に尋ねたいこと」の節がありません',
-    ],
-  );
-});
-
-test('improve prは、improve bodyの雛形の節を1つ埋めないままの本文を拒否する', async () => {
-  await installedFixture(files, async (f) => {
-    const gh = await fakeGh(f, {});
+    );
     const template = expectSuccess(improve(f, ['body', 'tests'], gh.env)).stdout;
     const [first, ...others] = template.split('\n\n## ');
     assert(first !== undefined && others.length === 3);
@@ -1306,10 +1282,7 @@ test('improve prは、improve bodyの雛形の節を1つ埋めないままの本
       first,
       ...others.map((section) => `${String(section.split('\n')[0])}\n\nなし`),
     ].join('\n\n## ');
-
-    await expectRefusedBody('tests', body, [
-      'improve body tests: 「## 埋めた壊し方」の節を埋めていません',
-    ]);
+    await reject('tests', body, 'improve body tests: 「## 埋めた壊し方」の節を埋めていません');
   });
 });
 
@@ -1491,16 +1464,41 @@ test('improve run lintは、モジュールを付けずに手順だけを渡す'
   });
 });
 
-for (const exit of [0, 1] as const) {
-  test(`improve finish tests --exit ${exit}は、結果のファイルへ種類と終了コードを書き、何も表示せずに終了0で終わる`, async () => {
-    await installedFixture(files, async (f) => {
+test('improve finish testsは結果を最後の終了コードで上書きし、何も表示しない', async () => {
+  await installedFixture(files, async (f) => {
+    for (const exit of [0, 1]) {
       const result = expectSuccess(improve(f, ['finish', 'tests', '--exit', String(exit)], {}));
-
       expect(result.stdout).toBe('');
       expect(JSON.parse(await readFile(resultFile(f), 'utf8'))).toEqual({ kind: 'tests', exit });
-    });
+    }
   });
-}
+});
+
+test('末尾に空白がある作業ツリー内の報告をimprove finishが拒否する', async () => {
+  await installedFixture(files, async (f) => {
+    const repo = f.repo + ' ';
+    git(f.repo, 'worktree', 'add', '--detach', repo);
+    await writeFile(join(repo, 'report.md'), filledBody(bodyHeadings.report));
+    const result = expectFailure(
+      improve({ ...f, repo }, ['finish', 'lint', '--exit', '0', '--body-file', 'report.md'], {}),
+    );
+    expect(result.stderr).toContain('--body-fileはcheckoutの外に置いてください: report.md');
+  });
+});
+
+test('末尾に空白があるGit管理ディレクトリに結果を保存し未完了のPRを検出する', async () => {
+  await installedFixture(files, async (f) => {
+    const dir = join(f.signalsOutsideRepo, 'admin ');
+    git(f.repo, 'init', '--separate-git-dir', dir);
+    expectSuccess(improve(f, ['finish', 'tests', '--exit', '0'], {}));
+    const result = await readFile(join(dir, 'rein/improve-result.json'), 'utf8');
+    expect(JSON.parse(result)).toEqual({ kind: 'tests', exit: 0 });
+    const pending = join(dir, 'rein/pending-pr.json');
+    await writeFile(pending, '{}');
+    const gh = await fakeGh(f, {});
+    expect(expectFailure(improve(f, ['start', 'tests'], gh.env)).stderr).toContain(pending);
+  });
+});
 
 test('improve finish lintは、報告を結果のファイルへ書き、報告を表示して終了0で終わる', async () => {
   await installedFixture(files, async (f) => {
@@ -1519,161 +1517,87 @@ test('improve finish lintは、報告を結果のファイルへ書き、報告�
   });
 });
 
-for (const [name, body, message] of [
-  [
-    '欄が欠けている',
-    filledBody(bodyHeadings.report.slice(0, 2)),
-    '「## 採らなかった指摘」の節がありません',
-  ],
-  ['雛形のままの欄がある', undefined, '「## 候補」の節を埋めていません'],
-] as const) {
-  test(`improve finish lintは、報告に${name}と、理由を示して終了1で終わり、結果のファイルを変えない`, async () => {
-    await installedFixture(files, async (f) => {
-      const template = expectSuccess(improve(f, ['body', 'report'], {})).stdout;
-      const unfilled = template
-        .replace(/(## 見直した規則\n\n)<[^\n]*>/, '$1なし')
-        .replace(/(## 採らなかった指摘\n\n)<[^\n]*>/, '$1なし');
-      await writeStaleResult(f, 'tests', 0);
-      const before = await readFile(resultFile(f), 'utf8');
-
-      const result = expectFailure(
-        improve(
-          f,
-          ['finish', 'lint', '--exit', '0', '--body-file', await reportFile(f, body ?? unfilled)],
-          {},
-        ),
-      );
-
-      expect(result.stderr).toContain(message);
-      expect(await readFile(resultFile(f), 'utf8')).toBe(before);
-    });
-  });
-}
-
-test('improve finish lintは、報告のファイルがcheckoutの中にあると、終了1で終わり、結果のファイルを変えない', async () => {
+test('improve finish lintは報告の場所・必須欄・未記入欄の不備を示し、前の結果を保持する', async () => {
   await installedFixture(files, async (f) => {
+    const template = expectSuccess(improve(f, ['body', 'report'], {})).stdout;
+    const unfilled = template
+      .replace(/(## 見直した規則\n\n)<[^\n]*>/, '$1なし')
+      .replace(/(## 採らなかった指摘\n\n)<[^\n]*>/, '$1なし');
     await writeFile(join(f.repo, 'report.md'), filledBody(bodyHeadings.report));
     await writeStaleResult(f, 'tests', 0);
     const before = await readFile(resultFile(f), 'utf8');
-
-    const result = expectFailure(
-      improve(f, ['finish', 'lint', '--exit', '0', '--body-file', 'report.md'], {}),
+    const reject = async (args: string[], message: string) => {
+      const result = expectFailure(improve(f, ['finish', 'lint', '--exit', '0', ...args], {}));
+      expect(result.stderr).toContain(message);
+      expect(await readFile(resultFile(f), 'utf8')).toBe(before);
+    };
+    await reject([], 'improve finish lint --exit <0|1> --body-file <報告のファイル>');
+    await reject(
+      ['--body-file', 'report.md'],
+      '--body-fileはcheckoutの外に置いてください: report.md',
     );
-
-    expect(result.stderr).toContain('--body-fileはcheckoutの外に置いてください: report.md');
-    expect(await readFile(resultFile(f), 'utf8')).toBe(before);
+    await reject(
+      ['--body-file', await reportFile(f, filledBody(bodyHeadings.report.slice(0, 2)))],
+      '「## 採らなかった指摘」の節がありません',
+    );
+    await reject(['--body-file', await reportFile(f, unfilled)], '「## 候補」の節を埋めていません');
   });
 });
 
-test('improve finish lintは、--body-fileが無いと、使い方を示して終了1で終わり、結果のファイルを変えない', async () => {
+test('improve runはエージェントの終了値より最後のfinishを優先し、報告を出して結果を消す', async () => {
   await installedFixture(files, async (f) => {
-    await writeStaleResult(f, 'tests', 0);
-    const before = await readFile(resultFile(f), 'utf8');
-
-    const result = expectFailure(improve(f, ['finish', 'lint', '--exit', '0'], {}));
-
-    expect(result.stderr).toContain(
-      'improve finish lint --exit <0|1> --body-file <報告のファイル>',
-    );
-    expect(await readFile(resultFile(f), 'utf8')).toBe(before);
-  });
-});
-
-for (const [agentExit, finished, code] of [
-  ['3', '0', 0],
-  ['0', '1', 1],
-] as const) {
-  test(`improve run lintは、エージェントが終了${agentExit}でも、improve finishで渡した終了${code}で終わり、報告を表示して結果のファイルを消す`, async () => {
-    await installedFixture(files, async (f) => {
-      addOrigin(f);
-      const gh = await fakeGh(f, readyToRun);
-      await fakeAgent(f);
-
-      const result = improve(f, ['run', 'lint', '--', 'agent'], {
+    addOrigin(f);
+    const gh = await fakeGh(f, readyToRun);
+    await fakeAgent(f);
+    const report = await reportFile(f);
+    for (const exit of ['0', '1']) {
+      const other = exit === '0' ? '1' : '0';
+      const lint = improve(f, ['run', 'lint', '--', 'agent'], {
         ...gh.env,
         AGENT_OUTPUT: '作業の記録\n',
-        AGENT_EXIT: agentExit,
-        AGENT_FINISH: finishing(['lint', '--exit', finished, '--body-file', await reportFile(f)]),
+        AGENT_EXIT: exit === '0' ? '3' : '0',
+        AGENT_FINISH: finishing(['lint', '--exit', exit, '--body-file', report]),
       });
-
-      expect(result.code, result.output).toBe(code);
-      expect(result.stdout).toBe(`作業の記録\n${filledBody(bodyHeadings.report)}\n`);
+      expect(lint.code, lint.output).toBe(Number(exit));
+      expect(lint.stdout).toBe(`作業の記録\n${filledBody(bodyHeadings.report)}\n`);
       expect(existsSync(resultFile(f))).toBe(false);
-    });
-  });
-}
-
-for (const [first, second] of [
-  ['0', '1'],
-  ['1', '0'],
-] as const) {
-  test(`improve runは、improve finishが--exit ${first}、--exit ${second}の順に呼ばれると、2回目の終了${second}で終わる`, async () => {
-    await installedFixture(files, async (f) => {
-      addOrigin(f);
-      const gh = await fakeGh(f, readyToRun);
-      await fakeAgent(f);
-
-      const result = improve(f, ['run', 'tests', ...moduleOptions, '--', 'agent'], {
+      const tests = improve(f, ['run', 'tests', ...moduleOptions, '--', 'agent'], {
         ...gh.env,
-        AGENT_FINISH: finishing(['tests', '--exit', first], ['tests', '--exit', second]),
+        AGENT_FINISH: finishing(['tests', '--exit', other], ['tests', '--exit', exit]),
       });
-
-      expect(result.code, result.output).toBe(Number(second));
-    });
-  });
-}
-
-for (const [name, env] of [
-  ['improve finishを呼ばない', {}],
-  ['別の種類でimprove finishを呼ぶ', { AGENT_FINISH: finishing(['tests', '--exit', '0']) }],
-  ['標準出力に最後の行だけを書く', { AGENT_OUTPUT: 'improve-lint: exit 0\n' }],
-] as const) {
-  test(`improve run lintは、エージェントが${name}と、理由を示して終了1で終わり、結果のファイルを残さない`, async () => {
-    await installedFixture(files, async (f) => {
-      addOrigin(f);
-      const gh = await fakeGh(f, readyToRun);
-      await fakeAgent(f);
-
-      const result = expectFailure(
-        improve(f, ['run', 'lint', '--', 'agent'], { ...gh.env, ...env }),
-      );
-
-      expect(result.stderr).toContain('improve finish');
+      expect(tests.code, tests.output).toBe(Number(exit));
+      expect(tests.stderr).not.toContain('improve finish');
       expect(existsSync(resultFile(f))).toBe(false);
-    });
-  });
-}
-
-test('improve run testsは、エージェントがimprove finish lintを終了0で呼ぶと、終了1で終わり、結果のファイルを残さない', async () => {
-  await installedFixture(files, async (f) => {
-    addOrigin(f);
-    const gh = await fakeGh(f, readyToRun);
-    await fakeAgent(f);
-
-    const result = expectFailure(
-      improve(f, ['run', 'tests', ...moduleOptions, '--', 'agent'], {
-        ...gh.env,
-        AGENT_FINISH: finishing(['lint', '--exit', '0', '--body-file', await reportFile(f)]),
-      }),
-    );
-
-    expect(result.stderr).toContain('improve finish lint');
-    expect(result.stdout).toBe('');
-    expect(existsSync(resultFile(f))).toBe(false);
+    }
   });
 });
 
-test('improve runは、始まる前からあった結果のファイルを読まず、エージェントがimprove finishを呼ばなければ終了1で終わる', async () => {
+test('improve runはfinishなし・別種のfinish・標準出力だけ・前回の結果を受け付けず結果を残さない', async () => {
   await installedFixture(files, async (f) => {
     addOrigin(f);
     const gh = await fakeGh(f, readyToRun);
     await fakeAgent(f);
+    const reject = (kind: 'tests' | 'lint', env: NodeJS.ProcessEnv, diagnostic: string) => {
+      const result = expectFailure(
+        improve(f, ['run', kind, ...(kind === 'tests' ? moduleOptions : []), '--', 'agent'], {
+          ...gh.env,
+          ...env,
+        }),
+      );
+      expect(result.stderr).toContain(diagnostic);
+      expect(result.stdout).toBe(env.AGENT_OUTPUT ?? '');
+      expect(existsSync(resultFile(f))).toBe(false);
+    };
+    reject('lint', {}, 'improve finish lint');
+    reject('lint', { AGENT_FINISH: finishing(['tests', '--exit', '0']) }, 'improve finish tests');
+    reject(
+      'tests',
+      { AGENT_FINISH: finishing(['lint', '--exit', '0', '--body-file', await reportFile(f)]) },
+      'improve finish lint',
+    );
+    reject('lint', { AGENT_OUTPUT: 'improve-lint: exit 0\n' }, 'improve finish lint');
     await writeStaleResult(f, 'lint', 0);
-
-    const result = expectFailure(improve(f, ['run', 'lint', '--', 'agent'], gh.env));
-
-    expect(result.stdout).toBe('');
-    expect(existsSync(resultFile(f))).toBe(false);
+    reject('lint', {}, 'improve finish lint');
   });
 });
 

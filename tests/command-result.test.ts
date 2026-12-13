@@ -192,48 +192,29 @@ function zombieOnlyGroup() {
   return '  101   100 Z   \n  200   200 S   \n';
 }
 
-test('グループへのシグナルがEPERMで拒まれても、グループに生きているプロセスが無ければ、グループはもう無いとして失敗にしない', () => {
-  expect(signalProcessGroup(group, 'SIGKILL', denyWithEperm, zombieOnlyGroup)).toBeUndefined();
-});
-
-const exitingGroup = '  101   100 ?E  \n  102   100 Z   \n  200   200 S   \n';
-
-test('EPERMの後に終了処理中のプロセスが続けて見えても、再確認で消えれば成功する', () => {
-  const snapshots = [exitingGroup, exitingGroup.replace('?E', '?NE')];
-  expect(
-    signalProcessGroup(
-      group,
-      'SIGKILL',
-      denyWithEperm,
-      () => snapshots.shift() ?? zombieOnlyGroup(),
-    ),
-  ).toBeUndefined();
-});
-
-test('終了処理中のプロセスが消えなければEPERMを失敗として残す', () => {
-  const failure = signalProcessGroup(group, 'SIGKILL', denyWithEperm, () => exitingGroup);
-  expect(String(failure?.error)).toBe('Error: kill EPERM');
-});
-
-test('終了処理中のプロセスと通常のプロセスが混在すればその時点でEPERMを失敗として残す', () => {
-  const snapshots = [exitingGroup + '  103   100 S   \n'];
-  const failure = signalProcessGroup(
-    group,
-    'SIGKILL',
-    denyWithEperm,
-    () => snapshots.shift() ?? '',
-  );
-  expect(String(failure?.error)).toBe('Error: kill EPERM');
-});
-
-test('グループへのシグナルがEPERMで拒まれ、グループに生きているプロセスがあれば、そのEPERMを失敗として残す', () => {
-  const failure = signalProcessGroup(
-    group,
-    'SIGTERM',
-    denyWithEperm,
-    () => '  101   100 Z   \n  102   100 S   \n',
-  );
-  expect(String(failure?.error)).toBe('Error: kill EPERM');
+test('EPERMでは終了処理中だけ再確認し、生存・混在・終了しないグループは失敗、zombieだけなら成功とする', () => {
+  const exiting = '  101   100 ?E  \n  102   100 Z   \n  200   200 S   \n';
+  const alive = '  103   100 S   \n';
+  for (const prefix of [[], [exiting], [exiting, exiting.replace('?E', '?NE')]]) {
+    for (const state of [zombieOnlyGroup(), alive, exiting + alive]) {
+      const snapshots = [...prefix, state];
+      const failure = signalProcessGroup(
+        group,
+        'SIGKILL',
+        denyWithEperm,
+        () => snapshots.shift() ?? '',
+      );
+      if (state === zombieOnlyGroup()) {
+        expect(failure).toBeUndefined();
+      } else {
+        expect(String(failure?.error), state).toBe('Error: kill EPERM');
+      }
+    }
+  }
+  const stuck = signalProcessGroup(group, 'SIGKILL', denyWithEperm, () => exiting);
+  expect(String(stuck?.error)).toBe('Error: kill EPERM');
+  const live = signalProcessGroup(group, 'SIGTERM', denyWithEperm, () => zombieOnlyGroup() + alive);
+  expect(String(live?.error)).toBe('Error: kill EPERM');
 });
 
 test('グループへのシグナルがEPERMで拒まれ、psを起動できないか非ゼロで終われば、psを読めないことを添えて失敗として残す', async () => {

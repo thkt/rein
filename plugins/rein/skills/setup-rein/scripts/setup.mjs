@@ -116,7 +116,7 @@ function gitText(cwd, args) {
 }
 function gitOutput(root, args, env) {
   const result = gitSync(root, args, env);
-  return result.status === 0 && result.error === void 0 ? result.stdout.trimEnd() : void 0;
+  return result.status === 0 && result.error === void 0 ? result.stdout.replace(/\n$/, "") : void 0;
 }
 function defaultBase(root) {
   const remoteHead = gitOutput(root, ["symbolic-ref", "--quiet", "refs/remotes/origin/HEAD"]);
@@ -1128,17 +1128,27 @@ function writeFiles(root, updates) {
   }
 }
 function planGeneratedFiles(root, config, manager, mode) {
-  const generated = installedFiles((path) => readFileSync3(join13(import.meta.dir, "..", path), "utf8"), manager, config.runner, config.mutation), version = mode === "update" ? generatedVersion(generated.get(runtimePath) ?? "") : void 0, newer = Array.from(mode === "update" ? changedPlacements(root, generated) : [], ({ path, previous, body }) => {
-    const placed = generatedVersion(previous ?? ""), bundled = generatedVersion(body);
-    return placed !== void 0 && placed !== "" && bundled !== void 0 && bundled !== "" && !versionAtLeast(bundled, placed) ? `${path}\uFF08${placed}\uFF09` : void 0;
-  }).filter((path) => path !== void 0), updates = new Map, conflicts = [];
-  for (const { path, previous, body } of changedPlacements(root, generated))
-    if (previous !== void 0 && (mode === "apply" || gitOutput(root, ["status", "--porcelain", "--untracked-files=all", "--", path]) !== ""))
+  const generated = installedFiles((path) => readFileSync3(join13(import.meta.dir, "..", path), "utf8"), manager, config.runner, config.mutation), version = mode === "update" ? generatedVersion(generated.get(runtimePath) ?? "") : void 0, newer = [], updates = new Map, conflicts = [];
+  for (const { path, previous, body } of changedPlacements(root, generated)) {
+    const placed = mode === "update" ? generatedVersion(previous ?? "") : void 0, bundled = generatedVersion(body);
+    if (placed !== void 0 && bundled !== void 0 && !versionAtLeast(bundled, placed)) {
+      newer.push(`${path}\uFF08${placed}\uFF09`);
+      continue;
+    }
+    if (previous !== void 0 && (mode === "apply" || gitOutput(root, [
+      "status",
+      "--porcelain",
+      "--untracked-files=all",
+      "--ignored",
+      "--",
+      path
+    ]) !== ""))
       conflicts.push(path);
     else
       updates.set(path, body);
+  }
   assert11(newer.length === 0, `\u914D\u7F6E\u6E08\u307F\u306E\u751F\u6210\u7269\u304C\u3001\u3053\u306E\u30D7\u30E9\u30B0\u30A4\u30F3\u306E\u30D0\u30FC\u30B8\u30E7\u30F3\uFF08${version}\uFF09\u3088\u308A\u65B0\u3057\u3044\u305F\u3081\u3001\u3069\u306E\u30D5\u30A1\u30A4\u30EB\u3082\u66F4\u65B0\u3057\u307E\u305B\u3093\u3002\u30D7\u30E9\u30B0\u30A4\u30F3\u3092\u66F4\u65B0\u3057\u3066\u304B\u3089\u518D\u5B9F\u884C\u3057\u3066\u304F\u3060\u3055\u3044: ${newer.join(", ")}`);
-  assert11(conflicts.length === 0, mode === "apply" ? `\u914D\u7F6E\u6E08\u307F\u30D5\u30A1\u30A4\u30EB\u3068\u885D\u7A81\u3057\u3066\u3044\u307E\u3059: ${conflicts.join(", ")}` : `\u672A\u30B3\u30DF\u30C3\u30C8\u306E\u5909\u66F4\u307E\u305F\u306F\u672A\u8FFD\u8DE1\u306E\u30D5\u30A1\u30A4\u30EB\u304C\u3042\u308B\u305F\u3081\u3001\u3069\u306E\u30D5\u30A1\u30A4\u30EB\u3082\u66F4\u65B0\u3057\u307E\u305B\u3093\u3002\u30B3\u30DF\u30C3\u30C8\u3059\u308B\u304B\u5909\u66F4\u3092\u623B\u3057\u3066\u304B\u3089\u518D\u5B9F\u884C\u3057\u3066\u304F\u3060\u3055\u3044: ${conflicts.join(", ")}`);
+  assert11(conflicts.length === 0, mode === "apply" ? `\u914D\u7F6E\u6E08\u307F\u30D5\u30A1\u30A4\u30EB\u3068\u885D\u7A81\u3057\u3066\u3044\u307E\u3059: ${conflicts.join(", ")}` : `\u672A\u30B3\u30DF\u30C3\u30C8\u306E\u5909\u66F4\u307E\u305F\u306F\u672A\u8FFD\u8DE1\u306E\u30D5\u30A1\u30A4\u30EB\u304C\u3042\u308B\u305F\u3081\u3001\u3069\u306E\u30D5\u30A1\u30A4\u30EB\u3082\u66F4\u65B0\u3057\u307E\u305B\u3093\u3002Git\u304C\u7121\u8996\u3059\u308B\u30D5\u30A1\u30A4\u30EB\u306F\u9000\u907F\u3057\u3001\u307B\u304B\u306E\u5909\u66F4\u306F\u30B3\u30DF\u30C3\u30C8\u307E\u305F\u306F\u9000\u907F\u3057\u3066\u304B\u3089\u518D\u5B9F\u884C\u3057\u3066\u304F\u3060\u3055\u3044: ${conflicts.join(", ")}`);
   return { updates, version };
 }
 var renameDiff = (name, from, to) => console.log(`\u6539\u540D\u524D\u306Escript\u306F\u5909\u66F4\u3057\u307E\u305B\u3093\u3002\u5DEE\u5206: ${name}: ${from} \u2192 ${to}`);

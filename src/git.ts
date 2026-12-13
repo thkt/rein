@@ -23,9 +23,15 @@ export function gitText(cwd: string, args: string[]) {
   return result.stdout;
 }
 
+export function gitDirectory(root: string) {
+  return resolve(root, gitText(root, ['rev-parse', '--git-dir']).replace(/\n$/, ''));
+}
+
 export function gitOutput(root: string, args: string[], env?: NodeJS.ProcessEnv) {
   const result = gitSync(root, args, env);
-  return result.status === 0 && result.error === undefined ? result.stdout.trimEnd() : undefined;
+  return result.status === 0 && result.error === undefined
+    ? result.stdout.replace(/\n$/, '')
+    : undefined;
 }
 
 export function resolveCommit(root: string, ref: string, diagnosticSubject: string): string {

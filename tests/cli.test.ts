@@ -15,7 +15,7 @@ import { expect, test } from 'bun:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { existsSync } from 'node:fs';
-import { readFile, rename, rm, symlink, writeFile } from 'node:fs/promises';
+import { cp, readFile, rename, rm, symlink, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { mutatorVersion, useGeneratedSkill } from './support/rein-skill.ts';
 import { isRecord } from './support/json.ts';
@@ -38,116 +38,92 @@ function installedRuntimeBypassingScripts(operation: string) {
   return ['--no-env-file', 'scripts/rein/runtime.mjs', operation];
 }
 
-for (const [operation, args, option, value, trailing] of [
-  ['inspect', ['inspect'], '--feedback-command', 'x', []],
-  ['inspect', ['inspect'], '--package', 'oxlint@1.89.0', []],
-  ['install', ['install', '--package', 'oxlint@1.89.0'], '--feedback-command', 'x', []],
-  [
-    'apply',
-    ['apply', '--feedback-command', 'bun run check:affected'],
-    '--package',
-    'oxlint@1.89.0',
-    [],
-  ],
-  [
-    'apply',
-    ['apply', '--feedback-command', 'bun run check:affected'],
-    '--check-command',
-    'bun run check',
-    [],
-  ],
-  ['apply --update', ['apply', '--update'], '--package', 'oxlint@1.89.0', []],
-  ['compare-tests', ['compare-tests'], '--feedback-command', 'x', ['--', 'bun', 'test', './test']],
-  [
-    'compare-tests',
-    ['compare-tests'],
-    '--package',
-    'oxlint@1.89.0',
-    ['--', 'bun', 'test', './test'],
-  ],
-] as const) {
-  test(`setupの${operation}は無関係な${option}を変更前に拒否する`, async () => {
-    await fixture(
-      {
-        ...files,
-        'package.json': JSON.stringify({
-          packageManager: 'bun@1.4.4',
-          scripts: { check: 'bun test test' },
-          devDependencies: { oxlint: '1.89.0' },
-        }),
-      },
-      async (f) => {
-        const before = await snapshot(f.repo);
-        const result = expectFailure(
-          run(f, [setup, ...args, '--repo', f.repo, option, value, ...trailing]),
-        );
-        expect(result.stderr).toContain(`${operation}では${option}を指定できません`);
-        expect(await snapshot(f.repo)).toEqual(before);
-      },
-    );
-  });
-}
-
-for (const { args, diagnostic } of [
-  { args: ['install'], diagnostic: '--package NAME@固定バージョンを指定してください' },
-  { args: ['apply'], diagnostic: '--feedback-commandに診断用コマンドを指定してください' },
-  { args: ['inspect', '--'], diagnostic: 'inspectでは--を指定できません' },
-  {
-    args: ['install', '--package', 'oxlint@1.89.0', '--'],
-    diagnostic: 'installでは--を指定できません',
-  },
-  {
-    args: ['apply', '--feedback-command', 'x', '--'],
-    diagnostic: 'applyでは--を指定できません',
-  },
-  { args: ['apply', '--update', '--'], diagnostic: 'apply --updateでは--を指定できません' },
-  { args: ['compare-tests'], diagnostic: '--の後にbun testのargvが必要です' },
-  { args: ['compare-tests', '--', 'node', 'test'], diagnostic: '--の後にbun testのargvが必要です' },
-  { args: ['inspect', '--repo', '/duplicate'], diagnostic: '--repoが重複しています' },
-  {
-    args: ['apply', '--feedback-command', 'x', '--feedback-command', 'y'],
-    diagnostic: '--feedback-commandが重複しています',
-  },
-  { args: ['inspect', '--update'], diagnostic: 'inspectでは--updateを指定できません' },
-  { args: ['inspect', '--unknown'], diagnostic: 'inspectでは--unknownを指定できません' },
-  {
-    args: ['unknown'],
-    diagnostic:
-      '操作はinspect・install・apply・compare-tests・test-targets・unread-inputs・verify・toolsです',
-  },
-  {
-    args: ['update'],
-    diagnostic:
-      '操作はinspect・install・apply・compare-tests・test-targets・unread-inputs・verify・toolsです',
-  },
-  { args: ['inspect', ''], diagnostic: '空の引数は指定できません' },
-  { args: ['inspect', '--', '-h'], diagnostic: 'inspectでは--を指定できません' },
-  {
-    args: ['apply', '--feedback-command', '--update'],
-    diagnostic: 'apply --updateでは--feedback-commandを指定できません',
-  },
-]) {
-  test(`setupは${args.join(' ')}を診断付きで変更前に拒否する`, async () => {
-    await fixture(files, async (f) => {
+test('setupは操作に使えないオプションをファイル変更前に拒否する', async () => {
+  await fixture(
+    {
+      ...files,
+      'package.json': JSON.stringify({
+        packageManager: 'bun@1.4.4',
+        scripts: { check: 'bun test test' },
+        devDependencies: { oxlint: '1.89.0' },
+      }),
+    },
+    async (f) => {
       const before = await snapshot(f.repo);
-      const [operation = '', ...options] = args;
-      const result = expectFailure(run(f, [setup, operation, '--repo', f.repo, ...options]));
-      expect(result.stderr).toContain(diagnostic);
-      expect(await snapshot(f.repo)).toEqual(before);
-    });
-  });
-}
+      const pkg = ['--package', 'oxlint@1.89.0'];
+      const feedback = ['--feedback-command', 'x'];
+      for (const [operation, args, options] of [
+        ['inspect', [], [feedback, pkg]],
+        ['install', pkg, [feedback]],
+        [
+          'apply',
+          ['--feedback-command', 'bun run check:affected'],
+          [pkg, ['--check-command', 'bun run check']],
+        ],
+        ['apply --update', ['--update'], [pkg]],
+        ['compare-tests', [], [feedback, pkg]],
+      ] as const) {
+        const trailing = operation === 'compare-tests' ? ['--', 'bun', 'test', './test'] : [];
+        for (const option of options) {
+          const argv = [
+            setup,
+            operation.split(' ')[0] ?? '',
+            ...args,
+            '--repo',
+            f.repo,
+            ...option,
+            ...trailing,
+          ];
+          const result = expectFailure(run(f, argv));
+          expect(result.stderr).toContain(`${operation}では${option[0]}を指定できません`);
+          expect(await snapshot(f.repo), result.stderr).toEqual(before);
+        }
+      }
+    },
+  );
+});
 
-for (const args of [[], ['--repo', 'relative']]) {
-  test(`setupは絶対パスのrepoがない${args.join(' ')}を拒否する`, async () => {
-    await fixture(files, async (f) => {
-      const before = await snapshot(f.repo);
-      const result = expectFailure(run(f, [setup, 'inspect', ...args]));
-      expect(result.stderr).toContain('--repoにpackage.jsonがあるディレクトリの絶対パスが必要です');
-      expect(await snapshot(f.repo)).toEqual(before);
-    });
+test('setupは不正な引数に応じた診断を出し、導入先を変更しない', async () => {
+  await fixture(files, async (f) => {
+    const before = await snapshot(f.repo);
+    const repo = ['--repo', f.repo];
+    const unknown =
+      '操作はinspect・install・apply・compare-tests・test-targets・unread-inputs・verify・toolsです';
+    const required = '--repoにpackage.jsonがあるディレクトリの絶対パスが必要です';
+    const compare = '--の後にbun testのargvが必要です';
+    for (const [args, diagnostic] of [
+      [['install', ...repo], '--package NAME@固定バージョンを指定してください'],
+      [['apply', ...repo], '--feedback-commandに診断用コマンドを指定してください'],
+      [['inspect', ...repo, '--'], 'inspectでは--を指定できません'],
+      [['install', ...repo, '--package', 'oxlint@1.89.0', '--'], 'installでは--を指定できません'],
+      [['apply', ...repo, '--feedback-command', 'x', '--'], 'applyでは--を指定できません'],
+      [['apply', ...repo, '--update', '--'], 'apply --updateでは--を指定できません'],
+      [['compare-tests', ...repo], compare],
+      [['compare-tests', ...repo, '--', 'node', 'test'], compare],
+      [['inspect', ...repo, '--repo', '/duplicate'], '--repoが重複しています'],
+      [
+        ['apply', ...repo, '--feedback-command', 'x', '--feedback-command', 'y'],
+        '--feedback-commandが重複しています',
+      ],
+      [['inspect', ...repo, '--update'], 'inspectでは--updateを指定できません'],
+      [['inspect', ...repo, '--unknown'], 'inspectでは--unknownを指定できません'],
+      [['unknown', ...repo], unknown],
+      [['update', ...repo], unknown],
+      [['inspect', ...repo, ''], '空の引数は指定できません'],
+      [['inspect', ...repo, '--', '-h'], 'inspectでは--を指定できません'],
+      [
+        ['apply', ...repo, '--feedback-command', '--update'],
+        'apply --updateでは--feedback-commandを指定できません',
+      ],
+      [['inspect'], required],
+      [['inspect', '--repo', 'relative'], required],
+    ] as const) {
+      const result = expectFailure(run(f, [setup, ...args]));
+      expect(result.stderr, JSON.stringify(args)).toContain(diagnostic);
+      expect(await snapshot(f.repo), JSON.stringify(args)).toEqual(before);
+    }
   });
-}
+});
 
 for (const { manager, expectedManager } of [
   { manager: 'bun@1.4.4', expectedManager: 'bun' },
@@ -187,32 +163,28 @@ const pinnedOxlint = {
   }),
 };
 
-test('installは導入済みと同じ固定バージョンなら、package.jsonを変更しない', async () => {
+test('installは同じ固定版だけを受け入れ、既存版の置換とlatestを変更前に拒否する', async () => {
   await fixture(pinnedOxlint, async (f) => {
     const before = await snapshot(f.repo);
     expectSuccess(run(f, [setup, 'install', '--repo', f.repo, '--package', 'oxlint@1.89.0']));
     expect(await snapshot(f.repo)).toEqual(before);
-  });
-});
 
-for (const { requested, diagnostic } of [
-  { requested: 'oxlint@1.90.0', diagnostic: '既存のバージョンを置換しません: oxlint=1.89.0' },
-  {
-    requested: 'fallow@latest',
-    diagnostic: '自動導入はoxlint・oxfmt・fallowの固定バージョンだけに対応します: fallow@latest',
-  },
-]) {
-  test(`installは${requested}を変更前に拒否する`, async () => {
-    await fixture(pinnedOxlint, async (f) => {
-      const before = await snapshot(f.repo);
+    for (const { requested, diagnostic } of [
+      { requested: 'oxlint@1.90.0', diagnostic: '既存のバージョンを置換しません: oxlint=1.89.0' },
+      {
+        requested: 'fallow@latest',
+        diagnostic:
+          '自動導入はoxlint・oxfmt・fallowの固定バージョンだけに対応します: fallow@latest',
+      },
+    ]) {
       const result = expectFailure(
         run(f, [setup, 'install', '--repo', f.repo, '--package', requested]),
       );
       expect(result.output).toContain(`setup-rein未完了: ${diagnostic}`);
       expect(await snapshot(f.repo)).toEqual(before);
-    });
+    }
   });
-}
+});
 
 test('applyは既存のscript・設定・ローカル差分を保ち、接続したcheck:feedbackが関連するqualityを実行する', async () => {
   await fixture(files, async (f) => {
@@ -236,7 +208,7 @@ test('applyは既存のscript・設定・ローカル差分を保ち、接続し
   });
 });
 
-test('分類検査は成功すると件数だけを表示し、パスの一覧を出す呼び方を案内する', async () => {
+test('分類検査は既定で件数、--jsonで一覧を表示し、不正な引数は収集前に拒否する', async () => {
   await fixture(files, async (f) => {
     apply(f);
     const counted = expectSuccess(run(f, ['run', 'check:classification']));
@@ -244,38 +216,24 @@ test('分類検査は成功すると件数だけを表示し、パスの一覧�
       '分類: all 3件、quality 2件、assurance 1件（パスの一覧: bun run check:classification --json）',
     );
     expect(counted.stdout).not.toContain('test/a.test.ts');
-  });
-});
 
-for (const { args, when } of [
-  { args: ['--json'], when: '--jsonだけを渡す' },
-  { args: ['--', '--json'], when: 'pnpmがscript名の後に書いた--をそのまま渡す' },
-  { args: ['--json', '--json'], when: 'scriptに書いた--jsonへ実行時の--jsonが重なる' },
-]) {
-  test(`分類検査は引数「${args.join(' ')}」（${when}）で、件数の代わりにパスの一覧をJSONで出し、再実行の案内にも--jsonを含める`, async () => {
-    await fixture(files, async (f) => {
-      apply(f);
+    for (const args of [['--json'], ['--', '--json'], ['--json', '--json']]) {
       const listed = expectSuccess(run(f, ['scripts/rein/runtime.mjs', 'classification', ...args]));
-      expect(JSON.parse(listed.stdout)).toEqual(cliClassification);
+      expect(JSON.parse(listed.stdout), args.join(' ')).toEqual(cliClassification);
       expect(listed.stderr).toContain('再実行: bun run check:classification --json\n');
-    });
-  });
-}
+    }
 
-for (const args of [['--', 'value'], ['--json', 'value'], ['--json=true']]) {
-  test(`分類検査は--json以外の引数「${args.join(' ')}」を診断付きで拒否し、収集とテストへ進まない`, async () => {
-    await fixture(files, async (f) => {
-      apply(f);
-      await writeFile(join(f.repo, 'scripts/collect.ts'), "throw new Error('COLLECT_RAN');\n");
-      const before = await snapshot(f.repo);
+    await writeFile(join(f.repo, 'scripts/collect.ts'), "throw new Error('COLLECT_RAN');\n");
+    const before = await snapshot(f.repo);
+    for (const args of [['--', 'value'], ['--json', 'value'], ['--json=true']]) {
       const result = expectFailure(run(f, ['scripts/rein/runtime.mjs', 'classification', ...args]));
       expect(result.stderr).toContain(`classificationの指定は--jsonだけです: ${args.join(' ')}`);
       expect(result.stdout).toBe('');
       expectOutputNotToContain(result, 'COLLECT_RAN', 'QUALITY_A');
       expect(await snapshot(f.repo)).toEqual(before);
-    });
+    }
   });
-}
+});
 
 const duplicateAssurance = {
   ...config,
@@ -286,56 +244,37 @@ const legacyAssurance = {
   assurance: [{ path: 'test/assurance.test.ts', reason: '中断時の復旧' }],
 };
 
-for (const { scenario, command, changed, diagnostic, because } of [
-  {
-    scenario: 'duplicate',
-    command: 'check:classification',
-    changed: duplicateAssurance,
-    diagnostic: 'assurance指定が重複しています',
-  },
-  {
-    scenario: 'duplicate',
-    command: 'check:affected',
-    changed: duplicateAssurance,
-    diagnostic: 'assurance指定が重複しています',
-    because: '設定の検査は分類検査と同じ処理を通り、関連実行でもテストへ進まない',
-  },
-  {
-    scenario: 'outside',
-    command: 'check:classification',
-    changed: { ...config, assurance: ['src/input.ts'] },
-    diagnostic: 'assuranceに存在しないテストか集合外の指定があります',
-  },
-  {
-    scenario: 'legacy-assurance',
-    command: 'check:classification',
-    changed: legacyAssurance,
-    diagnostic: 'assuranceは空でない文字列の配列で指定してください',
-  },
-  {
-    scenario: 'dependency-outside',
-    command: 'check:classification',
-    changed: {
-      ...config,
-      dependencies: [{ inputs: ['data/*.json'], tests: ['test/a.test.ts', 'test/gone.test.ts'] }],
-    },
-    diagnostic: '依存対応に集合外のテストがあります',
-    because: '集合内のテストと並べても、集合外のテストが1つあれば拒否する',
-  },
-]) {
-  const reason = because === undefined ? '' : `（${because}）`;
-  test(`導入後の${scenario}は${command}で拒否する${reason}`, async () => {
-    await fixture(files, async (f) => {
-      apply(f);
+test('導入後の分類検査は集合外の指定と旧形式を拒否し、assuranceの重複は関連実行でも拒否する', async () => {
+  await fixture(files, async (f) => {
+    apply(f);
+    const reject = async (
+      changed: Record<string, unknown>,
+      diagnostic: string,
+      command = 'check:classification',
+    ) => {
       await writeConfig(f, changed);
       const before = await snapshot(f.repo);
       const result = expectFailure(run(f, ['run', command]));
       expect(result.output).toContain(`rein未完了: ${diagnostic}`);
       expectOutputNotToContain(result, 'QUALITY_A', 'ASSURANCE_RAN');
       expect(await snapshot(f.repo)).toEqual(before);
-    });
+    };
+    await reject(duplicateAssurance, 'assurance指定が重複しています');
+    await reject(duplicateAssurance, 'assurance指定が重複しています', 'check:affected');
+    await reject(
+      { ...config, assurance: ['src/input.ts'] },
+      'assuranceに存在しないテストか集合外の指定があります',
+    );
+    await reject(legacyAssurance, 'assuranceは空でない文字列の配列で指定してください');
+    await reject(
+      {
+        ...config,
+        dependencies: [{ inputs: ['data/*.json'], tests: ['test/a.test.ts', 'test/gone.test.ts'] }],
+      },
+      '依存対応に集合外のテストがあります',
+    );
   });
-}
+});
 
 const collectExitCodeUntilReady = 23;
 const collectFailingUntilReady =
@@ -427,46 +366,35 @@ test('空白と引用符を含むパスでも、初回applyの収集失敗後に
   });
 });
 
-for (const { scenario, changed, packageJson, diagnostic } of [
-  {
-    scenario: 'duplicate',
-    changed: duplicateAssurance,
-    packageJson: files['package.json'],
-    diagnostic: 'assurance指定が重複しています',
-  },
-  {
-    scenario: 'legacy-assurance',
-    changed: legacyAssurance,
-    packageJson: files['package.json'],
-    diagnostic: 'assuranceは空でない文字列の配列で指定してください',
-  },
-  {
-    scenario: 'command-conflict',
-    changed: config,
-    packageJson: JSON.stringify({
-      private: true,
-      type: 'module',
-      packageManager: 'bun@1.4.4',
-      scripts: {
-        check: 'bun test test',
-        'lint:fix': 'echo explicit-fix',
-        'check:affected': 'echo local-command',
-      },
-    }),
-    diagnostic: '既存コマンドと衝突しています',
-  },
-]) {
-  test(`applyは${scenario}を配置前に拒否する`, async () => {
-    await fixture(files, async (f) => {
+test('applyは不正なassuranceとallowSkippedや既存コマンドとの衝突を配置前に拒否する', async () => {
+  await fixture(files, async (f) => {
+    const reject = async (changed: Record<string, unknown>, diagnostic: string) => {
       await writeConfig(f, changed);
-      await writeFile(join(f.repo, 'package.json'), packageJson);
       const before = await snapshot(f.repo);
       const result = expectFailure(applyFeedback(f, 'bun scripts/probe.ts', run));
       expect(result.output).toContain(diagnostic);
       expect(await snapshot(f.repo)).toEqual(before);
-    });
+    };
+    await reject(duplicateAssurance, 'assurance指定が重複しています');
+    await reject(legacyAssurance, 'assuranceは空でない文字列の配列で指定してください');
+    for (const allowSkipped of ['false', null]) {
+      await reject({ ...config, allowSkipped }, 'setup-rein未完了: allowSkippedはbooleanです');
+    }
+    const pkg = object(files['package.json']);
+    await writeFile(
+      join(f.repo, 'package.json'),
+      JSON.stringify({
+        ...pkg,
+        scripts: {
+          check: 'bun test test',
+          'lint:fix': 'echo explicit-fix',
+          'check:affected': 'echo local-command',
+        },
+      }),
+    );
+    await reject(config, '既存コマンドと衝突しています');
   });
-}
+});
 
 test('applyは生成するコマンドを包んだ既存scriptを保持し、包んだ環境でテストを実行する', async () => {
   const wrapped = {
@@ -504,22 +432,6 @@ test('applyは生成するコマンドを包んだ既存scriptを保持し、包
     },
   );
 });
-
-for (const { invalid, because } of [
-  { invalid: 'false', because: '文字列はbooleanでない' },
-  { invalid: null, because: 'nullは既定値のtrueへ置き換わらず、booleanでない値として扱う' },
-]) {
-  test(`allowSkippedが${JSON.stringify(invalid)}なら配置前に拒否する（${because}）`, async () => {
-    await fixture(files, async (f) => {
-      const changed = { ...config, allowSkipped: invalid };
-      await writeConfig(f, changed);
-      const before = await snapshot(f.repo);
-      const result = expectFailure(applyFeedback(f, 'bun scripts/probe.ts', run));
-      expect(result.output).toContain('setup-rein未完了: allowSkippedはbooleanです');
-      expect(await snapshot(f.repo)).toEqual(before);
-    });
-  });
-}
 
 test('--repoはシンボリックリンクでも受け付ける', async () => {
   await fixture(
@@ -676,60 +588,26 @@ const yarnManaged = JSON.stringify({
   scripts: { check: 'bun test test' },
 });
 
-for (const { situation, repo, diagnostic } of [
-  {
-    situation: 'bunの指定とpackage-lock.jsonが競合する',
-    repo: { ...files, 'package-lock.json': '{}' },
-    diagnostic: 'package managerの指定が競合しています: bun, npm',
-  },
-  {
-    situation: 'bunの指定とyarn.lockが競合する',
-    repo: { ...files, 'yarn.lock': '{}' },
-    diagnostic: 'package managerの指定が競合しています: bun, yarn',
-  },
-  {
-    situation: 'bunの指定とpnpm-lock.yamlが競合する',
-    repo: { ...files, 'pnpm-lock.yaml': '{}' },
-    diagnostic: 'package managerの指定が競合しています: bun, pnpm',
-  },
-  {
-    situation: '対応していないyarnを指定している',
-    repo: { ...files, 'package.json': yarnManaged },
-    diagnostic: 'yarnには対応していません。対応するのはbun・npm・pnpmです',
-  },
-  {
-    situation: 'packageManagerの値に名前がない',
-    repo: { ...files, 'package.json': namelessManaged },
-    diagnostic: 'package.jsonのpackageManagerの値「@4.0.0」からpackage managerを読み取れません',
-  },
-  {
-    situation: 'packageManagerもlockfileもない',
-    repo: { ...files, 'package.json': unmanaged },
-    diagnostic: 'package managerを判定できません。package.jsonのpackageManagerかlockfileが必要です',
-  },
-]) {
-  test(`${situation}と、調査で理由を示す`, async () => {
-    await fixture(repo, async (f) => {
+test('package managerを判定できない理由を示し、installもapplyも変更前に止まる', async () => {
+  await fixture({ ...files, 'package.json': unmanaged }, async (f) => {
+    const inspect = async (diagnostic: string) => {
       const before = await snapshot(f.repo);
-      const inspected = expectSuccess(run(f, [setup, 'inspect', '--repo', f.repo]));
-      expect(object(inspected.stdout)).toMatchObject({
+      const result = expectSuccess(run(f, [setup, 'inspect', '--repo', f.repo]));
+      expect(object(result.stdout)).toMatchObject({
         packageManager: null,
         diagnostics: [diagnostic],
       });
       expect(await snapshot(f.repo)).toEqual(before);
-    });
-  });
-}
-
-test('package managerを判定できなければ、installとapplyは調査と同じ理由で変更前に止まる', async () => {
-  await fixture({ ...files, 'package.json': unmanaged }, async (f) => {
+    };
+    const missing =
+      'package managerを判定できません。package.jsonのpackageManagerかlockfileが必要です';
+    await inspect(missing);
     const before = await snapshot(f.repo);
-    const oneReasonOfThoseCheckedByInspectTable =
-      'package managerを選択できません: package managerを判定できません。package.jsonのpackageManagerかlockfileが必要です';
+    const reason = `package managerを選択できません: ${missing}`;
     const installed = expectFailure(
       run(f, [setup, 'install', '--package', 'oxlint@1.89.0', '--repo', f.repo]),
     );
-    expect(installed.output).toContain(oneReasonOfThoseCheckedByInspectTable);
+    expect(installed.output).toContain(reason);
     const applied = run(f, [
       setup,
       'apply',
@@ -739,8 +617,23 @@ test('package managerを判定できなければ、installとapplyは調査と�
       f.repo,
     ]);
     expect(applied.code, applied.output).not.toBe(0);
-    expect(applied.output).toContain(oneReasonOfThoseCheckedByInspectTable);
+    expect(applied.output).toContain(reason);
     expect(await snapshot(f.repo)).toEqual(before);
+    const path = join(f.repo, 'package.json');
+    await writeFile(path, namelessManaged);
+    await inspect('package.jsonのpackageManagerの値「@4.0.0」からpackage managerを読み取れません');
+    await writeFile(path, yarnManaged);
+    await inspect('yarnには対応していません。対応するのはbun・npm・pnpmです');
+    await writeFile(path, files['package.json']);
+    for (const [file, manager] of [
+      ['package-lock.json', 'npm'],
+      ['yarn.lock', 'yarn'],
+      ['pnpm-lock.yaml', 'pnpm'],
+    ] as const) {
+      await writeFile(join(f.repo, file), '{}');
+      await inspect(`package managerの指定が競合しています: bun, ${manager}`);
+      await rm(join(f.repo, file));
+    }
   });
 });
 
@@ -831,19 +724,22 @@ test('verifyは全qualityとfeedbackが通ったときだけ未観測の入力�
   });
 });
 
-for (const [script, command] of [
-  ['check:classification', 'true'],
-  ['check:affected', 'true'],
-  ['check:feedback', 'touch untracked.txt && REIN_FULL= bun run check:affected'],
-  ['check:feedback', 'git diff --check'],
-  ['check:feedback', 'bun run check:classification'],
-  ['check:feedback', 'REIN_FULL= bun run check:affected'],
-] as const) {
-  test(`verifyは${script}が「${command}」で成功しても必要な検査が完了しなければ拒否する`, async () => {
-    await fixture(files, async (f) => {
-      apply(f);
+test('verifyは必要な検査を省いた終了0を、分類・関連実行・feedbackの各段で拒否する', async () => {
+  await fixture(files, async (original) => {
+    apply(original);
+    const installed = await readFile(join(original.repo, 'package.json'), 'utf8');
+    for (const [script, command] of [
+      ['check:classification', 'true'],
+      ['check:affected', 'true'],
+      ['check:feedback', 'touch untracked.txt && REIN_FULL= bun run check:affected'],
+      ['check:feedback', 'git diff --check'],
+      ['check:feedback', 'bun run check:classification'],
+      ['check:feedback', 'REIN_FULL= bun run check:affected'],
+    ] as const) {
+      const f = { ...original, repo: join(original.repo, '..', 'verify') };
+      await cp(original.repo, f.repo, { recursive: true });
       const path = join(f.repo, 'package.json');
-      const pkg = object(await readFile(path, 'utf8'));
+      const pkg = object(installed);
       assert(isRecord(pkg.scripts));
       pkg.scripts[script] = command;
       await writeFile(path, JSON.stringify(pkg));
@@ -851,10 +747,11 @@ for (const [script, command] of [
       await writeFile(join(f.repo, 'src/input.ts'), 'export const value = 2;\n');
       const result = expectFailure(run(f, [setup, 'verify', '--repo', f.repo]));
       expect(result.stdout).toBe('');
-      expect(result.stderr).toContain(`${script}は終了0`);
-    });
+      expect(result.stderr, command).toContain(`${script}は終了0`);
+      await rm(f.repo, { recursive: true });
+    }
   });
-}
+});
 
 test('verifyは出力を捨てる別のscriptを経由しても全qualityの成功を確認できる', async () => {
   await fixture(files, async (f) => {

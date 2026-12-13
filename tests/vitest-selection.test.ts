@@ -1,4 +1,4 @@
-import { fullReason, fullReasonLine, fullRunCases } from './support/quality-records.ts';
+import { fullReason, fullReasonLine } from './support/quality-records.ts';
 import { expect, test } from 'bun:test';
 import { spawnSync } from 'node:child_process';
 import { appendFile, mkdir, readdir, rename, rm, symlink, writeFile } from 'node:fs/promises';
@@ -207,21 +207,17 @@ test('repoとassuranceのパスにglobの記号があっても、--excludeのglo
   });
 }, 120000);
 
-test('Vitestの到達先が0件でも、対応付けのある入力は全qualityへ広げない', async () => {
+test('Vitestの到達先が0件なら対応付けのある入力は指定先だけ、ない入力は全qualityを選ぶ', async () => {
   await configuredFixture(files, async (f) => {
     await writeFile(join(f.repo, 'data/mapped.json'), '{"value":2}\n');
     const { output, ran } = await affected(f);
     expect(ran, output).toEqual(['data']);
     expect(output).not.toContain('quality全件の理由:');
-  });
-}, 120000);
-
-test('Vitestの到達先が0件で対応付けのない入力は全qualityへ広げる', async () => {
-  await configuredFixture(files, async (f) => {
-    await writeFile(join(f.repo, 'src/orphan.ts'), 'export const orphan = 2;\n');
-    const { output, ran } = await affected(f);
-    expect(ran, output).toEqual(['data', 'explicit', 'imported', 'unrelated']);
-    expect(output).toContain('quality全件の理由:');
+    await writeFile(join(f.repo, 'data/mapped.json'), files['data/mapped.json']);
+    await changeOrphan(f)();
+    const full = await affected(f);
+    expect(full.ran, full.output).toEqual(allQuality);
+    expect(fullReasonLine(full.output)).toBe('quality全件の理由: 依存先不明: src/orphan.ts');
   });
 }, 120000);
 
@@ -301,7 +297,7 @@ function reviewIgnoredLine(...paths: string[]) {
   return `ignoredChangesに当たりますが、テストに届くため選択に使いました。ignoredChangesの指定を見直してください: ${paths.join(', ')}`;
 }
 
-test('VitestはignoredChangesに当たる届かない変更だけなら、テストを実行せず終了0で終える', async () => {
+test('VitestはignoredChangesだけなら実行せず、届くソースを足すと届くテストだけを選ぶ', async () => {
   await configuredFixture(withConfig({ ignoredChanges: ['docs/**', '*.md'] }), async (f) => {
     await mkdir(join(f.repo, 'docs'));
     await writeFile(join(f.repo, 'docs/note.md'), 'memo\n');
@@ -312,6 +308,10 @@ test('VitestはignoredChangesに当たる届かない変更だけなら、テス
     expect(output).not.toContain('選択したqualityが成功しました');
     expect(output).not.toContain(reviewIgnored);
     expect(ran).toEqual([]);
+    await writeFile(join(f.repo, 'src/shared.ts'), 'export const value = 2;\n');
+    const reached = await affected(f);
+    expect(reached.ran, reached.output).toEqual(['explicit', 'imported']);
+    expect(reached.output).not.toContain('quality全件の理由:');
   });
 }, 120000);
 
@@ -349,17 +349,6 @@ test('Vitestは壊し方の記録ファイルだけの変更なら、ignoredChan
     );
     expect(output).not.toContain('quality全件の理由:');
     expect(ran).toEqual([]);
-  });
-}, 120000);
-
-test('VitestはignoredChangesに当たる変更と届くソースを同時に変えたら、届くテストだけを実行する', async () => {
-  await configuredFixture(withConfig({ ignoredChanges: ['docs/**'] }), async (f) => {
-    await mkdir(join(f.repo, 'docs'));
-    await writeFile(join(f.repo, 'docs/note.md'), 'memo\n');
-    await writeFile(join(f.repo, 'src/shared.ts'), 'export const value = 2;\n');
-    const { output, ran } = await affected(f);
-    expect(ran, output).toEqual(['explicit', 'imported']);
-    expect(output).not.toContain('quality全件の理由:');
   });
 }, 120000);
 
@@ -679,13 +668,23 @@ async function pullNewQualityNeverRunLocally(f: Fixture) {
 const reachOnlyByAssurance =
   '変更なし: assuranceのテストにしか届かない変更だけのため、テストを実行していません';
 
-test('Vitestの依存記録が古く、記録ではassuranceにしか届かない変更でも、importで届くqualityを実行する', async () => {
+test('Vitestはassuranceだけに届く変更を除外し、依存記録を更新せずにimportを足すと新たに届くqualityを選ぶ', async () => {
   await afterFullRunRecordsDependencies(async (f) => {
+    const path = join(f.repo, 'src/guard-helper.ts');
+    const records = await vitestRecords(f);
+    const edit = 'export const helper = 2;\n';
+    await writeFile(path, edit);
+    const before = await affected(f);
+    expect(before.ran, before.output).toEqual([]);
+    expect(before.output).toContain(reachOnlyByAssurance);
+    expect(await vitestRecords(f)).toBe(records);
+    expect(await Bun.file(verifiedFile(f)).exists()).toBe(false);
+    await writeFile(path, filesEnablingRecordDependencies['src/guard-helper.ts']);
     await pullMidImportingWithoutRunningTests(f, 'guard-helper');
-    await writeFile(join(f.repo, 'src/guard-helper.ts'), 'export const helper = 2;\n');
-    const result = await affected(f);
-    expect(result.ran, result.output).toEqual(['mid']);
-    expect(result.output).not.toContain(reachOnlyByAssurance);
+    await writeFile(path, edit);
+    const after = await affected(f);
+    expect(after.ran, after.output).toEqual(['mid']);
+    expect(after.output).not.toContain(reachOnlyByAssurance);
   });
 });
 
@@ -720,15 +719,6 @@ test('Vitestの依存記録だけが知る、実行時に組み立てたパス�
     const result = await affected(f);
     expect(result.ran, result.output).toEqual(['dyn', 'static']);
     expect(result.output).not.toContain('quality全件の理由:');
-  });
-});
-
-test('Vitestの依存記録がそろっていれば、assuranceのテストにしか届かない変更を全qualityへ広げない', async () => {
-  await afterFullRunRecordsDependencies(async (f) => {
-    await writeFile(join(f.repo, 'src/guard-helper.ts'), 'export const helper = 2;\n');
-    const result = await affected(f);
-    expect(result.ran, result.output).toEqual([]);
-    expect(result.output).toContain(reachOnlyByAssurance);
   });
 });
 
@@ -810,82 +800,28 @@ async function commitOnBranch(f: Fixture, change: () => Promise<void>) {
 const changeOrphan = (f: Fixture) => () =>
   writeFile(join(f.repo, 'src/orphan.ts'), 'export const orphan = 2;\n');
 
-test('Vitestは全件の実行で確かめた中身のままの届かない変更を、次の実行で全件の理由にせず、ほかに変更がなければテストを実行せず終了0で終える', async () => {
-  await configuredFixture(files, async (f) => {
-    await commitOnBranch(f, changeOrphan(f));
-    const first = await affected(f);
-    expect(first.ran, first.output).toEqual(allQuality);
-    expect(first.output.split('\n')).toContain('quality全件の理由: 依存先不明: src/orphan.ts');
-
-    const second = await affected(f);
-    expect(second.ran, second.output).toEqual([]);
-    expect(second.output).not.toContain('quality全件の理由:');
-    expect(second.output.split('\n')).toContain(
-      `${verifiedNotice}テストが子プロセスやファイル読込みで使うファイルなら、dependenciesで対応を指定してください: src/orphan.ts`,
-    );
-    expect(second.output).toContain(verifiedOnly);
-  });
-}, 120000);
-
-test('Vitestは全件の実行の後に中身を変えた届かない変更を、次の実行でも全件の理由にする', async () => {
-  await configuredFixture(files, async (f) => {
-    await commitOnBranch(f, changeOrphan(f));
-    expect((await affected(f)).ran).toEqual(allQuality);
-
-    await writeFile(join(f.repo, 'src/orphan.ts'), 'export const orphan = 3;\n');
-    const second = await affected(f);
-    expect(second.ran, second.output).toEqual(allQuality);
-    expect(second.output.split('\n')).toContain('quality全件の理由: 依存先不明: src/orphan.ts');
-    expect(second.output).not.toContain(verifiedNotice);
-  });
-}, 120000);
-
-test('Vitestは全件の実行で確かめた追跡済みファイルの削除を、次の実行で全件の理由にしない', async () => {
-  await configuredFixture(files, async (f) => {
-    await commitOnBranch(f, () => rm(join(f.repo, 'src/orphan.ts')));
-    const first = await affected(f);
-    expect(first.ran, first.output).toEqual(allQuality);
-    expect(first.output.split('\n')).toContain('quality全件の理由: 削除: src/orphan.ts');
-
-    const second = await affected(f);
-    expect(second.ran, second.output).toEqual([]);
-    expect(second.output).not.toContain('quality全件の理由:');
-    expect(second.output).toContain(verifiedOnly);
-  });
-}, 120000);
-
-test('Vitestは削除と届かない変更を同時に全件の実行で確かめたら、同じ中身のままの次の実行で全件の理由にしない', async () => {
+test('Vitestは削除と届かない変更が同時でも削除だけでも、全件成功後に同じ変更を再利用する', async () => {
   await configuredFixture(
     { ...files, 'src/retired.ts': 'export const retired = 1;\n' },
     async (f) => {
-      await commitOnBranch(f, async () => {
-        await rm(join(f.repo, 'src/retired.ts'));
-        await changeOrphan(f)();
-      });
-      const first = await affected(f);
-      expect(first.ran, first.output).toEqual(allQuality);
-      expect(first.output.split('\n')).toContain('quality全件の理由: 削除: src/retired.ts');
-
-      const second = await affected(f);
-      expect(second.ran, second.output).toEqual([]);
-      expect(second.output).not.toContain('quality全件の理由:');
-      expect(second.output).toContain('src/orphan.ts, src/retired.ts');
-      expect(second.output).toContain(verifiedOnly);
+      await commitOnBranch(f, () => rm(join(f.repo, 'src/retired.ts')));
+      const verifyDeletion = async () => {
+        const first = await affected(f);
+        expect(first.ran, first.output).toEqual(allQuality);
+        expect(first.output.split('\n')).toContain('quality全件の理由: 削除: src/retired.ts');
+        const second = await affected(f);
+        expect(second.ran, second.output).toEqual([]);
+        expect(second.output).not.toContain('quality全件の理由:');
+        expect(second.output).toContain(verifiedOnly);
+        return second.output;
+      };
+      await verifyDeletion();
+      await rm(verifiedFile(f));
+      await changeOrphan(f)();
+      commitFixture(f.repo, '届かない変更を追加');
+      expect(await verifyDeletion()).toContain('src/orphan.ts, src/retired.ts');
     },
   );
-}, 120000);
-
-test('Vitestは確かめた中身のままの変更と届くソースを同時に変えたら、届くテストだけを実行する', async () => {
-  await configuredFixture(files, async (f) => {
-    await commitOnBranch(f, changeOrphan(f));
-    expect((await affected(f)).ran).toEqual(allQuality);
-
-    await writeFile(join(f.repo, 'src/shared.ts'), 'export const value = 2;\n');
-    const second = await affected(f);
-    expect(second.ran, second.output).toEqual(['explicit', 'imported']);
-    expect(second.output).not.toContain('quality全件の理由:');
-    expect(second.output).toContain(verifiedNotice);
-  });
 }, 120000);
 
 const failingQuality = `import { expect, test } from 'vitest';
@@ -893,17 +829,6 @@ test('switchable', () => {
   expect(process.env.FAIL_QUALITY).toBeUndefined();
 });
 `;
-
-test('Vitestは全件の実行が失敗したら、同じ中身のままの次の実行でも届かない変更を全件の理由にする', async () => {
-  await configuredFixture({ ...files, 'test/switchable.test.ts': failingQuality }, async (f) => {
-    await commitOnBranch(f, changeOrphan(f));
-    expectFailure(await runAffected(f, { ...baseEnv(f), FAIL_QUALITY: '1' }));
-
-    const second = await affected(f);
-    expect(second.ran, second.output).toEqual(allQuality);
-    expect(second.output.split('\n')).toContain('quality全件の理由: 依存先不明: src/orphan.ts');
-  });
-}, 120000);
 
 test('Vitestは全件の実行の後に比較元との分岐点が変わったら、同じ中身の届かない変更を全件の理由にする', async () => {
   await configuredFixture(files, async (f) => {
@@ -962,34 +887,30 @@ test('Vitestは一部のqualityを選んだ実行の後には中身を覚えず�
   );
 }, 120000);
 
-test('Vitestは確かめた中身の記録の基点が今と違えば、同じ中身の届かない変更を全件の理由にする', async () => {
-  await configuredFixture(files, async (f) => {
-    await commitOnBranch(f, changeOrphan(f));
-    expect((await affected(f)).ran).toEqual(allQuality);
-    const saved: unknown = JSON.parse(await Bun.file(verifiedFile(f)).text());
-    assert(isRecord(saved));
-    await writeFile(verifiedFile(f), JSON.stringify({ ...saved, basis: 'other' }));
-
-    const second = await affected(f);
-    expect(second.ran, second.output).toEqual(allQuality);
-    expect(second.output.split('\n')).toContain('quality全件の理由: 依存先不明: src/orphan.ts');
-    expect(second.output).not.toContain(verifiedNotice);
-  });
-}, 120000);
-
-test('Vitestは確かめた中身の記録の形が不正なら記録なしとして全件を実行し、終了コードは全件の実行の結果に従う', async () => {
+test('Vitestは基点の違う記録・不正な形・壊れたJSONを採用せず、全件実行の成否を返す', async () => {
   await configuredFixture({ ...files, 'test/switchable.test.ts': failingQuality }, async (f) => {
     await commitOnBranch(f, changeOrphan(f));
     expect((await affected(f)).ran).toEqual(allQuality);
-    await writeFile(join(f.repo, '.rein-records/verified.json'), '{"version":1,"files":[]}');
-
-    const failed = expectFailure(await runAffected(f, { ...baseEnv(f), FAIL_QUALITY: '1' }));
-    expect(failed.output.split('\n')).toContain('quality全件の理由: 依存先不明: src/orphan.ts');
-
-    await writeFile(join(f.repo, '.rein-records/verified.json'), 'not json');
-    const passed = await affected(f);
-    expect(passed.ran, passed.output).toEqual(allQuality);
-    expect(passed.output.split('\n')).toContain('quality全件の理由: 依存先不明: src/orphan.ts');
+    const path = verifiedFile(f);
+    const saved: unknown = JSON.parse(await Bun.file(path).text());
+    assert(isRecord(saved));
+    for (const [body, fail] of [
+      [JSON.stringify({ ...saved, basis: 'other' }), false],
+      ['{"version":1,"files":[]}', true],
+      ['not json', false],
+    ] as const) {
+      await writeFile(path, body);
+      const result = fail
+        ? expectFailure(await runAffected(f, { ...baseEnv(f), FAIL_QUALITY: '1' }))
+        : await affected(f);
+      if (!fail) {
+        expect(result.ran, result.output).toEqual(allQuality);
+      }
+      expect(fullReasonLine(result.output), body).toBe(
+        'quality全件の理由: 依存先不明: src/orphan.ts',
+      );
+      expect(result.output).not.toContain(verifiedNotice);
+    }
   });
 }, 120000);
 
@@ -1000,85 +921,58 @@ async function describePackage(f: Fixture, description: string) {
   await writeFile(path, JSON.stringify({ ...manifest, description }, null, 2));
 }
 
-const packageReason = 'quality全件の理由: 全件の入力: package.json';
-
-test('Vitestは全件の実行で確かめた中身のままのpackage.jsonの変更を、次の実行で全件の理由にせず、テストを実行せず終了0で終える', async () => {
-  await configuredFixture(files, async (f) => {
-    await commitOnBranch(f, () => describePackage(f, 'first'));
-    const first = await affected(f);
-    expect(first.ran, first.output).toEqual(allQuality);
-    expect(first.output.split('\n')).toContain(packageReason);
-
-    const second = await affected(f);
-    expect(second.ran, second.output).toEqual([]);
-    expect(second.output).not.toContain('quality全件の理由:');
-    expect(second.output.split('\n')).toContain(
-      `${verifiedNotice}テストが子プロセスやファイル読込みで使うファイルなら、dependenciesで対応を指定してください: package.json`,
-    );
-    expect(second.output).toContain(verifiedOnly);
-  });
-}, 120000);
-
-test('Vitestは確かめた中身のままのpackage.jsonの変更と届くソースを同時に変えたら、届く先を照会して届くテストだけを実行する', async () => {
-  await configuredFixture(files, async (f) => {
-    await commitOnBranch(f, () => describePackage(f, 'first'));
-    expect((await affected(f)).ran).toEqual(allQuality);
-
-    await writeFile(join(f.repo, 'src/shared.ts'), 'export const value = 2;\n');
-    const second = await affected(f);
-    expect(second.ran, second.output).toEqual(['explicit', 'imported']);
-    expect(second.output).not.toContain('quality全件の理由:');
-    expect(second.output).toContain(verifiedNotice);
-  });
-}, 120000);
-
-test('Vitestは全件の実行の後にpackage.jsonの中身を変えたら、次の実行で全件の理由にする', async () => {
-  await configuredFixture(files, async (f) => {
-    await commitOnBranch(f, () => describePackage(f, 'first'));
-    expect((await affected(f)).ran).toEqual(allQuality);
-
-    await describePackage(f, 'second');
-    const second = await affected(f);
-    expect(second.ran, second.output).toEqual(allQuality);
-    expect(second.output.split('\n')).toContain(packageReason);
-    expect(second.output).not.toContain(verifiedNotice);
-  });
-}, 120000);
-
-test('Vitestはtsconfig.jsonの変更を、全件で確かめた中身のままなら全件の理由にせず、中身を変えたら全件の理由にする', async () => {
-  await configuredFixture(files, async (f) => {
-    const tsconfig = join(f.repo, 'tsconfig.json');
-    const tsconfigReason = 'quality全件の理由: 全件の入力: tsconfig.json';
-    await commitOnBranch(f, () => writeFile(tsconfig, '{"compilerOptions":{"strict":true}}\n'));
-    const first = await affected(f);
-    expect(first.ran, first.output).toEqual(allQuality);
-    expect(first.output.split('\n')).toContain(tsconfigReason);
-
-    const second = await affected(f);
-    expect(second.ran, second.output).toEqual([]);
-    expect(second.output).not.toContain('quality全件の理由:');
-    expect(second.output).toContain(
-      `${verifiedNotice}テストが子プロセスやファイル読込みで使うファイルなら、dependenciesで対応を指定してください: tsconfig.json`,
-    );
-    expect(second.output).toContain(verifiedOnly);
-
-    await writeFile(tsconfig, '{"compilerOptions":{"strict":false}}\n');
-    const third = await affected(f);
-    expect(third.ran, third.output).toEqual(allQuality);
-    expect(third.output.split('\n')).toContain(tsconfigReason);
-  });
-}, 120000);
-
-test('Vitestはpackage.jsonを変えた全件の実行が失敗したら、同じ中身のままの次の実行でも全件の理由にする', async () => {
-  await configuredFixture({ ...files, 'test/switchable.test.ts': failingQuality }, async (f) => {
-    await commitOnBranch(f, () => describePackage(f, 'first'));
-    expectFailure(await runAffected(f, { ...baseEnv(f), FAIL_QUALITY: '1' }));
-
-    const second = await affected(f);
-    expect(second.ran, second.output).toEqual(allQuality);
-    expect(second.output.split('\n')).toContain(packageReason);
-  });
-}, 120000);
+for (const [path, reason, change] of [
+  [
+    'src/orphan.ts',
+    '依存先不明',
+    (f: Fixture, n: number) =>
+      writeFile(join(f.repo, 'src/orphan.ts'), `export const orphan = ${n};\n`),
+  ],
+  ['package.json', '全件の入力', (f: Fixture, n: number) => describePackage(f, String(n))],
+  [
+    'tsconfig.json',
+    '全件の入力',
+    (f: Fixture, n: number) =>
+      writeFile(
+        join(f.repo, 'tsconfig.json'),
+        JSON.stringify({ compilerOptions: { strict: n === 2 } }),
+      ),
+  ],
+] as const) {
+  test(`Vitestは${path}で全件成功時だけ同じ内容を再利用し、再編集で全件に戻る`, async () => {
+    await configuredFixture({ ...files, 'test/switchable.test.ts': failingQuality }, async (f) => {
+      await commitOnBranch(f, () => change(f, 2));
+      const failed = expectFailure(await runAffected(f, { ...baseEnv(f), FAIL_QUALITY: '1' }));
+      expect(failed.output).toContain('switchable');
+      expect(failed.ran, failed.output).toEqual(allQuality);
+      const full = async () => {
+        const result = await affected(f);
+        expect(result.ran, result.output).toEqual(allQuality);
+        expect(fullReasonLine(result.output)).toBe(`quality全件の理由: ${reason}: ${path}`);
+        expect(result.output).not.toContain(verifiedNotice);
+      };
+      await full();
+      const same = await affected(f);
+      expect(same.ran, same.output).toEqual([]);
+      expect(same.output).not.toContain('quality全件の理由:');
+      expect(same.output.split('\n')).toContain(
+        `${verifiedNotice}テストが子プロセスやファイル読込みで使うファイルなら、dependenciesで対応を指定してください: ${path}`,
+      );
+      expect(same.output).toContain(verifiedOnly);
+      if (path !== 'tsconfig.json') {
+        const shared = join(f.repo, 'src/shared.ts');
+        await writeFile(shared, 'export const value = 2;\n');
+        const partial = await affected(f);
+        expect(partial.ran, partial.output).toEqual(['explicit', 'imported']);
+        expect(partial.output).not.toContain('quality全件の理由:');
+        expect(partial.output).toContain(verifiedNotice);
+        await writeFile(shared, files['src/shared.ts']);
+      }
+      await change(f, 3);
+      await full();
+    });
+  }, 120000);
+}
 
 function fullEnv(f: Fixture) {
   return { ...baseEnv(f), REIN_FULL: '1' };
@@ -1105,13 +999,15 @@ test('env', () => {
   );
 }, 120000);
 
-for (const { name, change } of fullRunCases) {
-  test(`Vitestは${name}ときも、REIN_FULL=1なら全qualityを実行して終了0になる`, async () => {
-    await configuredFixture(withConfig({ ignoredChanges: ['docs/**'] }), async (f) => {
-      await change(f.repo);
+test('Vitestは変更なしでもassuranceだけの変更でも、REIN_FULL=1ならqualityだけを全件実行する', async () => {
+  await configuredFixture(files, async (f) => {
+    const checkFull = async () => {
       const result = expectSuccess(await runAffected(f, fullEnv(f)));
       expect(fullReasonLine(result.output)).toBe(fullReason);
       expect(result.ran, result.output).toEqual(allQuality);
-    });
-  }, 120000);
-}
+    };
+    await checkFull();
+    await appendFile(join(f.repo, 'test/assurance.test.ts'), '\n');
+    await checkFull();
+  });
+}, 120000);

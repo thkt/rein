@@ -53,16 +53,16 @@ test('applyは既存のAGENTS.mdとCLAUDE.mdを変えず、指示の行の無い
   });
 });
 
-for (const { version, line } of legacyInstructions) {
-  test(`applyは${version}の指示の行を行番号つきで表示し、AGENTS.mdを変えない`, async () => {
-    const agents = legacyAgents(line);
-    await fixture({ ...files, 'AGENTS.md': agents }, async (f) => {
-      const result = expectSuccess(apply(f));
-      expect(result.stdout.split('\n')).toContain(notice('AGENTS.md:5'));
-      expect((await snapshot(f.repo))['AGENTS.md']).toBe(agents);
-    });
+test('applyは旧版の各指示を行番号つきで表示し、AGENTS.mdを変えない', async () => {
+  const agents = legacyAgents(legacyInstructions.map(({ line }) => line).join('\n'));
+  await fixture({ ...files, 'AGENTS.md': agents }, async (f) => {
+    const result = expectSuccess(apply(f));
+    for (const [index, { version }] of legacyInstructions.entries()) {
+      expect(result.stdout.split('\n'), version).toContain(notice(`AGENTS.md:${index + 5}`));
+    }
+    expect((await snapshot(f.repo))['AGENTS.md']).toBe(agents);
   });
-}
+});
 
 test('apply --updateは以前の版の指示の行を行番号つきで表示し、AGENTS.mdを変えない', async () => {
   const agents = legacyAgents(commitAndFinish);

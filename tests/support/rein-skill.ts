@@ -9,7 +9,7 @@ import { dirname, join, resolve } from 'node:path';
 import { generate } from '../../scripts/build.ts';
 import { isRecord } from './json.ts';
 
-export const pluginSkills = join(import.meta.dir, '../../plugins/setup-rein/skills');
+export const pluginSkills = join(import.meta.dir, '../../plugins/rein/skills');
 
 export async function skillDirectories() {
   const entries = await readdir(pluginSkills, { withFileTypes: true });
@@ -18,10 +18,7 @@ export async function skillDirectories() {
 
 export function pluginManifest() {
   const plugin: unknown = JSON.parse(
-    readFileSync(
-      resolve(import.meta.dir, '../../plugins/setup-rein/.claude-plugin/plugin.json'),
-      'utf8',
-    ),
+    readFileSync(resolve(import.meta.dir, '../../plugins/rein/.claude-plugin/plugin.json'), 'utf8'),
   );
   assert(
     isRecord(plugin) && typeof plugin.version === 'string' && typeof plugin.repository === 'string',

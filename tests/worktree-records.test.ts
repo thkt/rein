@@ -42,7 +42,18 @@ function expectOnlyA(result: ReturnType<typeof run>) {
   expect(result.output).toContain('quality選択: 1件');
 }
 
-test('元のworktreeで記録を作った後、同じcommitから作った2つ目のworktreeの最初の実行は、変更が届くqualityだけを選び、自分の記録のファイルへ書く', async () => {
+test('パスに改行がある別のworktreeからも依存記録を補う', async () => {
+  await installedFixture(worktreeFiles, async (f) => {
+    const repo = join(f.repo, '..', 'second\nline');
+    const second = addWorktree(f);
+    await recordEveryQuality(second, 'quality選択: 3件');
+    git(f.repo, 'worktree', 'move', second.repo, repo);
+    await writeFile(join(f.repo, 'src/input.ts'), 'export const value = 2;\n');
+    expectOnlyA(affected(f));
+  });
+}, 60000);
+
+test('元のworktreeで記録を作った後、同じcommitから作った2つ目のworktreeの最初の実行は、変更が届くqualityだけを選び、自分の記録に保存して元の記録を消しても再利用する', async () => {
   await installedFixture(worktreeFiles, async (f) => {
     await recordEveryQuality(f, 'quality選択: 3件');
     const original = await readFile(internalRecordFile(f.repo), 'utf8');
@@ -52,6 +63,12 @@ test('元のworktreeで記録を作った後、同じcommitから作った2つ�
     expectOnlyA(affected(second));
     expect(existsSync(internalRecordFile(second.repo))).toBe(true);
     expect(await readFile(internalRecordFile(f.repo), 'utf8')).toBe(original);
+
+    await rm(internalRecordFile(f.repo));
+    await writeFile(join(second.repo, 'src/input.ts'), 'export const value = 3;\n');
+    const result = affected(second);
+    expectOnlyA(result);
+    expect(result.output).not.toContain('依存記録が古いため');
   });
 }, 60000);
 
@@ -107,21 +124,6 @@ test('手元の実行環境が変わっても、今の環境で確かめた別�
       expectOnlyA(affected(second));
     },
   );
-}, 60000);
-
-test('2つ目のworktreeがほかのworktreeから採った記録は自分の記録のファイルに残り、元のworktreeの記録のファイルを消しても、次の実行はそのテストを記録なしとして選ばない', async () => {
-  await installedFixture(worktreeFiles, async (f) => {
-    await recordEveryQuality(f, 'quality選択: 3件');
-    const second = addWorktree(f);
-    await writeFile(join(second.repo, 'src/input.ts'), 'export const value = 2;\n');
-    expectOnlyA(affected(second));
-
-    await rm(internalRecordFile(f.repo));
-    await writeFile(join(second.repo, 'src/input.ts'), 'export const value = 3;\n');
-    const result = affected(second);
-    expectOnlyA(result);
-    expect(result.output).not.toContain('依存記録が古いため');
-  });
 }, 60000);
 
 test('2つ目のworktreeでほかのworktreeから採った記録が、skipで消えた後は、ほかのworktreeの記録で埋めず、そのテストを選ぶ', async () => {

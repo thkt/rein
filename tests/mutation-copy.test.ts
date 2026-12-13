@@ -1,14 +1,27 @@
 import { expect, test } from 'bun:test';
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { readFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { Run } from '../src/command.ts';
 import { readConfig } from '../src/config.ts';
-import { judgeInCopy } from '../src/mutation-copy.ts';
-import { commitFixture, git } from './support/runner-affected.ts';
+import { bunTestCopies, judgeInCopy } from '../src/mutation-copy.ts';
+import { commitFixture, fixture, git } from './support/runner-affected.ts';
 import { useDefaultTimeout } from './support/default-timeout.ts';
 
 useDefaultTimeout();
+
+test('末尾に空白がある作業ツリーから変更中のファイルを写す', async () => {
+  await fixture({ 'input.txt': 'original' }, async (f) => {
+    const repo = f.repo + ' ';
+    git(f.repo, 'worktree', 'add', '--detach', repo);
+    writeFileSync(join(repo, 'input.txt'), 'edited');
+    const contents = await bunTestCopies(repo)((copy) =>
+      readFile(join(copy.root, 'input.txt'), 'utf8'),
+    );
+    expect(contents).toBe('edited');
+  });
+});
 
 const failedReport = `<?xml version="1.0" encoding="UTF-8"?>
 <testsuites name="bun test" tests="1" assertions="1" failures="1" skipped="0" time="0.1">

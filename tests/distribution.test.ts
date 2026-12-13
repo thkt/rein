@@ -21,7 +21,7 @@ const runtime = 'scripts/rein/runtime.mjs';
 
 test('配布物と導入版のスクリプトの一覧とSHA-256がビルドとは別に記録した値に一致する', async () => {
   const root = resolve(import.meta.dir, '..');
-  const plugin = 'plugins/setup-rein';
+  const plugin = 'plugins/rein';
   const skill = join(plugin, 'skills/setup-rein');
   const paths = [join(plugin, 'hooks/commit-hook.mjs')];
   for (const dir of [join(skill, 'scripts'), 'scripts/rein']) {

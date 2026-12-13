@@ -115,18 +115,18 @@ function report(f: Fixture, args: string[], env: NodeJS.ProcessEnv = {}) {
 
 const bunFirst = { PATH: [dirname(process.execPath), process.env.PATH].join(delimiter) };
 
-test('tsconfigのexcludeが外したテストのファイルを、型検査の対象の外として示す', async () => {
+test('tsconfigとlintの未指定を示し、tsconfigのexcludeとreferencesから型検査の対象を判定する', async () => {
   await fixture(files, async (f) => {
-    await linkTools(f, 'tsc');
+    await linkTools(f, 'tsc', 'oxlint');
+    expect(report(f, [])).toEqual({
+      typecheck: { unchecked: '型検査のtsconfigが指定されていません' },
+      lint: { unchecked: 'lintのコマンドが指定されていません' },
+    });
+
     expect(report(f, ['--tsconfig', 'tsconfig.json'])).toMatchObject({
       typecheck: { checker: 'tsc', tsconfigs: ['tsconfig.json'], outside: ['tests/e2e/b.test.ts'] },
     });
-  });
-});
 
-test('filesを空にしてreferencesだけを持つtsconfigは、参照先のtsconfigとディレクトリの下のtsconfig.jsonをたどって調べる', async () => {
-  await fixture(files, async (f) => {
-    await linkTools(f, 'tsc');
     expect(report(f, ['--tsconfig', 'tsconfig.solution.json'])).toMatchObject({
       typecheck: {
         checker: 'tsc',
@@ -217,16 +217,6 @@ test('tscがなくrunnerがbunでないrepoは、型検査の対象を確かめ�
   );
 });
 
-test('tsconfigとlintを指定しないと、どちらも確かめられない理由を示して終了0になる', async () => {
-  await fixture(files, async (f) => {
-    await linkTools(f, 'tsc', 'oxlint');
-    expect(report(f, [])).toEqual({
-      typecheck: { unchecked: '型検査のtsconfigが指定されていません' },
-      lint: { unchecked: 'lintのコマンドが指定されていません' },
-    });
-  });
-});
-
 test('oxlintのignorePatternsに当たるテストのファイルだけを、lintの対象の外として示す', async () => {
   await fixture(
     { ...files, '.oxlintrc.json': JSON.stringify({ ignorePatterns: ['tests/e2e/**'] }) },
@@ -267,11 +257,11 @@ test('oxlintが終了2でも、無視の案内を標準出力に出したファ�
   });
 });
 
-for (const { linter, body } of [
-  { linter: 'eslint', body: fakeEslint },
-  { linter: 'biome', body: fakeBiome },
+for (const { linter, body, crash } of [
+  { linter: 'eslint', body: fakeEslint, crash: 'Oops! Something went wrong! :(' },
+  { linter: 'biome', body: fakeBiome, crash: 'Biome encountered an unexpected error' },
 ]) {
-  test(`${linter}が無視したと表示したテストのファイルだけを、lintの対象の外として示し、違反の終了1は対象の中とする`, async () => {
+  test(`${linter}が無視したと表示したテストのファイルだけを、lintの対象の外として示し、違反の終了1と異常終了2を区別する`, async () => {
     await fixture(
       {
         ...files,
@@ -284,6 +274,12 @@ for (const { linter, body } of [
         expect(report(f, ['--linter', linter, '--lint-path', '.'])).toMatchObject({
           lint: { linter, outside: ['tests/e2e/b.test.ts'] },
         });
+        await writeFile(join(f.repo, 'tests/unit/a.test.ts'), 'export const a = 1; // CRASH\n');
+        const result = testTargets(f, ['--linter', linter, '--lint-path', 'tests']);
+        expect(result.code, result.output).toBe(1);
+        expect(result.stderr).toContain(crash);
+        expect(result.stderr).toContain('が終了2で終わりました');
+        expect(result.stdout).toBe('');
       },
     );
   });
@@ -305,25 +301,6 @@ test('ESLintが無視しなかったファイルでも、有効な規則が1つ�
     },
   );
 });
-
-for (const { linter, body, crash } of [
-  { linter: 'eslint', body: fakeEslint, crash: 'Oops! Something went wrong! :(' },
-  { linter: 'biome', body: fakeBiome, crash: 'Biome encountered an unexpected error' },
-]) {
-  test(`${linter}が0と1のほかの終了コードで終わると、lintの出力を表示して終了1になる`, async () => {
-    await fixture(
-      { ...files, 'tests/unit/a.test.ts': 'export const a = 1; // CRASH\n' },
-      async (f) => {
-        await fakeTool(f, linter, body);
-        const result = testTargets(f, ['--linter', linter, '--lint-path', 'tests']);
-        expect(result.code, result.output).toBe(1);
-        expect(result.stderr).toContain(crash);
-        expect(result.stderr).toContain('が終了2で終わりました');
-        expect(result.stdout).toBe('');
-      },
-    );
-  });
-}
 
 test('確かめられないlintの名前を渡すと、その名前と確かめられるlintの名前を示す', async () => {
   await fixture(files, async (f) => {

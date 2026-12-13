@@ -239,36 +239,7 @@ for (const warm of [false, true]) {
   });
 }
 
-async function commitBreakingChange(
-  f: Fixture,
-  [nextPath, nextContent] = ['test/b.test.ts', files['test/b.test.ts'] + '\n'],
-) {
-  await writeFile(join(f.repo, 'src/input.ts'), 'export const value = 0;\n');
-  expectFailure(run(f, ['run', 'check:affected']));
-  commitFixture(f.repo, 'break');
-  const unchanged = expectFailure(run(f, ['run', 'check:affected']));
-  expectOutputToContain(unchanged, 'test/a.test.ts:', '検査失敗または取消: 1');
-  await writeFile(join(f.repo, nextPath), nextContent);
-  return run(f, ['run', 'check:affected']);
-}
-
-test('落ちたqualityを壊した変更が比較元に入っても、届かない変更だけの次の実行は落ちたqualityを選んで失敗する', async () => {
-  await seededFixture(files, async (f) => {
-    const result = expectFailure(await commitBreakingChange(f));
-    expectOutputToContain(result, bunFailedLine('a'), bunPassedLine('b'));
-    expect(result.output).not.toContain('選択したqualityが成功しました');
-  });
-});
-
-test('落ちたqualityを壊した変更が比較元に入った後、壊し方の記録ファイルだけの変更でも落ちたqualityを選んで失敗する', async () => {
-  await seededFixture(files, async (f) => {
-    const result = expectFailure(await commitBreakingChange(f, ['mutator.accepted.json', '[]\n']));
-    expect(result.output).toContain(bunFailedLine('a'));
-    expect(result.output).not.toContain('変更なし: 壊し方の記録ファイルの変更だけのため');
-  });
-});
-
-test('落ちたqualityを壊した変更が比較元に入った後、ignoredChangesに当たる変更だけでも落ちたqualityを選んで失敗する', async () => {
+test('失敗したqualityは比較元に取り込まれても変更なし・除外対象・別テストの変更で再実行し、成功後は選択から外す', async () => {
   await seededFixture(
     {
       ...files,
@@ -276,28 +247,42 @@ test('落ちたqualityを壊した変更が比較元に入った後、ignoredCha
       'docs/note.md': '# note\n',
     },
     async (f) => {
-      const result = expectFailure(
-        await commitBreakingChange(f, ['docs/note.md', '# note\n\nchanged\n']),
-      );
-      expect(result.output).toContain(bunFailedLine('a'));
-      expect(result.output).not.toContain(
+      const failed = () => expectFailure(run(f, ['run', 'check:affected']));
+      await writeFile(join(f.repo, 'src/input.ts'), 'export const value = 0;\n');
+      failed();
+      commitFixture(f.repo, 'break');
+      const retryUnchanged = () =>
+        expectOutputToContain(failed(), 'test/a.test.ts:', '検査失敗または取消: 1');
+      retryUnchanged();
+      const record = join(f.repo, 'mutator.accepted.json');
+      await writeFile(record, '[]\n');
+      const recorded = failed();
+      expect(recorded.output).toContain(bunFailedLine('a'));
+      expect(recorded.output).not.toContain('変更なし: 壊し方の記録ファイルの変更だけのため');
+      await rm(record);
+      retryUnchanged();
+      const doc = join(f.repo, 'docs/note.md');
+      await writeFile(doc, '# note\n\nchanged\n');
+      const ignored = failed();
+      expect(ignored.output).toContain(bunFailedLine('a'));
+      expect(ignored.output).not.toContain(
         '変更なし: ignoredChangesに当たる変更だけのため、テストを実行していません',
       );
+      await writeFile(doc, '# note\n');
+      retryUnchanged();
+      await writeFile(join(f.repo, 'test/b.test.ts'), files['test/b.test.ts'] + '\n');
+      const result = failed();
+      expectOutputToContain(result, bunFailedLine('a'), bunPassedLine('b'));
+      expect(result.output).not.toContain('選択したqualityが成功しました');
+      await writeFile(join(f.repo, 'src/input.ts'), files['src/input.ts']);
+      const fixed = expectSuccess(run(f, ['run', 'check:affected']));
+      expect(fixed.output).toContain(bunPassedLine('a'));
+      commitFixture(f.repo, 'fix');
+      await writeFile(join(f.repo, 'test/b.test.ts'), files['test/b.test.ts']);
+      const unrelated = expectSuccess(run(f, ['run', 'check:affected']));
+      expectPartialQuality(unrelated, 1, [bunPassedLine('b')], [bunPassedLine('a')]);
     },
   );
-});
-
-test('落ちたqualityが通ると、次からは届く変更があるときだけ選ぶ', async () => {
-  await seededFixture(files, async (f) => {
-    await commitBreakingChange(f);
-    await writeFile(join(f.repo, 'src/input.ts'), files['src/input.ts']);
-    const fixed = expectSuccess(run(f, ['run', 'check:affected']));
-    expect(fixed.output).toContain(bunPassedLine('a'));
-    commitFixture(f.repo, 'fix');
-    await writeFile(join(f.repo, 'test/b.test.ts'), files['test/b.test.ts']);
-    const unrelated = expectSuccess(run(f, ['run', 'check:affected']));
-    expectPartialQuality(unrelated, 1, [bunPassedLine('b')], [bunPassedLine('a')]);
-  });
 });
 
 test('--changedの実行で読み込み中に落ちたqualityは、壊した変更が比較元に入っても、届かない変更だけの次の実行で選ばれて失敗する', async () => {

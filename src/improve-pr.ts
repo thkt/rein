@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
-import { dirname, join, posix, resolve } from 'node:path';
-import { changesWithStatus, gitOutput, gitText } from './git.ts';
+import { dirname, join, posix } from 'node:path';
+import { changesWithStatus, gitDirectory, gitOutput, gitText } from './git.ts';
 import { replace } from './improve-files.ts';
 import { assertObject, isRecord, nonblank, readObject, sha256 } from './values.ts';
 import { spawnSync } from 'node:child_process';
@@ -192,7 +192,7 @@ export async function checkPullRequest(
 }
 
 export function pendingPath(root: string) {
-  return resolve(root, gitText(root, ['rev-parse', '--git-dir']).trim(), 'rein/pending-pr.json');
+  return join(gitDirectory(root), 'rein/pending-pr.json');
 }
 
 export function requireSettled(root: string) {

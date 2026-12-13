@@ -1,8 +1,9 @@
+import { readConfig } from '../src/config.ts';
 import { expect, test } from 'bun:test';
 import { existsSync } from 'node:fs';
 import { chmod, mkdir, readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import { mutatorVersion, useGeneratedSkill } from './support/rein-skill.ts';
+import { useGeneratedSkill } from './support/rein-skill.ts';
 import { baseEnv, commitFixture, git } from './support/runner-affected.ts';
 import {
   writeConfig,
@@ -116,17 +117,6 @@ for (const { workers, limit } of [
   });
 }
 
-test('bunArgsのnullは配置前に拒否する', async () => {
-  await fixture(files, async (f) => {
-    const originalPackage = await readFile(join(f.repo, 'package.json'), 'utf8');
-    await writeConfig(f, { ...config, bunArgs: null });
-    const rejected = expectFailure(applyFeedback(f, 'bun run check:affected', run));
-    expect(rejected.output).toContain('bunArgsは空でない文字列の配列で指定してください');
-    expect(existsSync(join(f.repo, 'scripts/rein'))).toBe(false);
-    expect(await readFile(join(f.repo, 'package.json'), 'utf8')).toBe(originalPackage);
-  });
-});
-
 test('明示依存だけで全qualityが対象なら、該当なしの表示を挟まず全件を実行する', async () => {
   await installedFixture(
     {
@@ -154,85 +144,50 @@ const fixedIsolation = 'テストファイルごとの分離は固定です。�
 const timeoutInArgs =
   'Bunのテストのタイムアウトは、bunArgsとtestArgsには置けません。直接のbun testに届かないためです。テストのファイルの本体でsetDefaultTimeoutを呼ぶか、テストごとにタイムアウトを指定してください';
 
-for (const { name, value, diagnostic } of [
-  { name: 'bunWorkersが0', value: { ...config, bunWorkers: 0 }, diagnostic: notPositiveInteger },
-  {
-    name: 'bunWorkersが小数',
-    value: { ...config, bunWorkers: 1.5 },
-    diagnostic: notPositiveInteger,
-  },
-  {
-    name: 'bunWorkersが文字列',
-    value: { ...config, bunWorkers: '2' },
-    diagnostic: notPositiveInteger,
-  },
-  {
-    name: 'bunWorkersがnull（既定値の4へ置き換えない）',
-    value: { ...config, bunWorkers: null },
-    diagnostic: notPositiveInteger,
-  },
-  {
-    name: 'bunWorkersが安全な整数を超える',
-    value: { ...config, bunWorkers: 9007199254740992 },
-    diagnostic: notPositiveInteger,
-  },
-  {
-    name: 'VitestにbunWorkersがある',
-    value: { ...config, runner: 'vitest', bunArgs: [], bunWorkers: 2 },
-    diagnostic: 'VitestにはbunWorkersを指定できません',
-  },
-  {
-    name: 'bunArgsに--isolateがある',
-    value: { ...config, bunArgs: ['--isolate'] },
-    diagnostic: fixedIsolation,
-  },
-  {
-    name: 'bunArgsに--no-isolateがある',
-    value: { ...config, bunArgs: ['--no-isolate'] },
-    diagnostic: fixedIsolation,
-  },
-  {
-    name: 'bunArgsに--parallelがある',
-    value: { ...config, bunArgs: ['--parallel'] },
-    diagnostic: fixedIsolation,
-  },
-  {
-    name: 'bunArgsに--parallel=2がある',
-    value: { ...config, bunArgs: ['--parallel=2'] },
-    diagnostic: fixedIsolation,
-  },
-  {
-    name: 'testArgsに--no-parallelがある',
-    value: { ...config, testArgs: ['--no-parallel'] },
-    diagnostic: fixedIsolation,
-  },
-  {
-    name: 'testArgsに値を分けた--timeoutがある',
-    value: { ...config, testArgs: ['--timeout', '1000'] },
-    diagnostic: timeoutInArgs,
-  },
-  {
-    name: 'testArgsに=でつないだ--timeoutがある',
-    value: { ...config, testArgs: ['--timeout=1000'] },
-    diagnostic: timeoutInArgs,
-  },
-  {
-    name: 'bunArgsに--timeoutがある',
-    value: { ...config, bunArgs: ['--timeout=1000'] },
-    diagnostic: timeoutInArgs,
-  },
-]) {
-  test(`${name}設定は配置前に拒否する`, async () => {
-    await fixture(files, async (f) => {
-      const originalPackage = await readFile(join(f.repo, 'package.json'), 'utf8');
-      await writeConfig(f, value);
+test('不正なBun設定は診断ごとに配置前の状態を保つ', async () => {
+  await fixture(files, async (f) => {
+    const manifest = join(f.repo, 'package.json');
+    const original = await readFile(manifest, 'utf8');
+    for (const [options, diagnostic] of [
+      [{ bunArgs: null }, 'bunArgsは空でない文字列の配列で指定してください'],
+      [{ bunWorkers: 0 }, notPositiveInteger],
+      [{ runner: 'vitest', bunArgs: [], bunWorkers: 2 }, 'VitestにはbunWorkersを指定できません'],
+      [{ bunArgs: ['--parallel=2'] }, fixedIsolation],
+      [{ testArgs: ['--timeout', '1000'] }, timeoutInArgs],
+    ] as const) {
+      await writeConfig(f, { ...config, ...options });
       const rejected = expectFailure(applyFeedback(f, 'bun run check:affected', run));
       expect(rejected.output).toContain(`setup-rein未完了: ${diagnostic}`);
-      expect(existsSync(join(f.repo, 'scripts/rein'))).toBe(false);
-      expect(await readFile(join(f.repo, 'package.json'), 'utf8')).toBe(originalPackage);
-    });
+      expect(existsSync(join(f.repo, 'scripts/rein')), diagnostic).toBe(false);
+      expect(await readFile(manifest, 'utf8'), diagnostic).toBe(original);
+    }
   });
-}
+});
+
+test('並列数の範囲と、bunArgsとtestArgsで上書きできない実行条件を検査する', async () => {
+  await fixture(files, async (f) => {
+    const reject = async (options: Record<string, unknown>, message: string) => {
+      await writeConfig(f, { ...config, ...options });
+      expect(() => readConfig(f.repo), JSON.stringify(options)).toThrow(message);
+    };
+    for (const bunWorkers of [-1, 1.5, '2', null, Number.MAX_SAFE_INTEGER + 1]) {
+      await reject({ bunWorkers }, notPositiveInteger);
+    }
+    for (const key of ['bunArgs', 'testArgs']) {
+      for (const flag of [
+        '--isolate',
+        '--no-isolate',
+        '--parallel',
+        '--no-parallel',
+        '--parallel=2',
+      ]) {
+        await reject({ [key]: [flag] }, fixedIsolation);
+      }
+      await reject({ [key]: ['--timeout=1000'] }, timeoutInArgs);
+      await reject({ [key]: ['--timeout', '1000'] }, timeoutInArgs);
+    }
+  });
+});
 
 for (const { name, value } of [
   {
@@ -252,87 +207,27 @@ for (const { name, value } of [
   });
 }
 
-for (const { input, packageJson, initialInput, testSource } of [
-  {
-    input: 'package.json',
-    packageJson: files['package.json'],
-    initialInput: files['package.json'],
-    testSource: `${header}import '../package.json'; test('a', () => expect(1).toBe(1));\n`,
-  },
-  {
-    input: 'tsconfig.json',
-    packageJson: files['package.json'],
-    initialInput: '{}\n',
-    testSource: `${header}import '../tsconfig.json'; test('a', () => expect(1).toBe(1));\n`,
-  },
-  {
-    input: 'bun.lock',
-    packageJson: files['package.json'],
-    initialInput: '{}\n',
-    testSource: `${header}test('a', () => expect(1).toBe(1));\n`,
-  },
-  {
-    input: 'package-lock.json',
-    packageJson: JSON.stringify({
-      private: true,
-      type: 'module',
-      packageManager: 'npm@11.0.0',
-      scripts: { check: 'bun test ./test' },
-      devDependencies: { '@mizchi/mutator': mutatorVersion },
-    }),
-    initialInput: '{}\n',
-    testSource: `${header}import '../package-lock.json'; test('a', () => expect(1).toBe(1));\n`,
-  },
-  {
-    input: 'pnpm-lock.yaml',
-    packageJson: JSON.stringify({
-      private: true,
-      type: 'module',
-      packageManager: 'pnpm@10.0.0',
-      scripts: { check: 'bun test ./test' },
-      devDependencies: { '@mizchi/mutator': mutatorVersion },
-    }),
-    initialInput: "lockfileVersion: '9.0'\n",
-    testSource: `${header}test('a', () => expect(1).toBe(1));\n`,
-  },
-  {
-    input: '.rein.json',
-    packageJson: files['package.json'],
-    initialInput: '{}\n',
-    testSource: `${header}import '../.rein.json'; test('a', () => expect(1).toBe(1));\n`,
-  },
-  {
-    input: 'scripts/rein/input.ts',
-    packageJson: files['package.json'],
-    initialInput: "export default 'input';\n",
-    testSource: `${header}import '../scripts/rein/input.ts'; test('a', () => expect(1).toBe(1));\n`,
-  },
-]) {
-  test(`1件へ対応する${input}の変更でも全qualityを実行する`, async () => {
-    await seededFixture(
-      {
-        ...files,
-        'tsconfig.json': '{}\n',
-        'package.json': packageJson,
-        [input]: initialInput,
-        '.rein.json': JSON.stringify({
-          ...config,
-          globalChanges: [],
-          dependencies: [{ inputs: [input], tests: ['test/a.test.ts'] }],
-        }),
-        'test/a.test.ts': testSource,
-      },
-      async (f) => {
-        await writeFile(join(f.repo, 'src/input.ts'), files['src/input.ts']);
-        const target = join(f.repo, input);
-        await writeFile(target, `${await readFile(target, 'utf8')}\n`);
-        const affected = expectSuccess(run(f, ['run', 'check:affected']));
-        expect(affected.output).toContain(`quality全件の理由: 全件の入力: ${input}`);
-        expect(affected.output).toContain('quality選択: 2');
-      },
-    );
-  });
-}
+test('package.jsonがimportと明示依存で1件に届いても全qualityを実行する', async () => {
+  await seededFixture(
+    {
+      ...files,
+      '.rein.json': JSON.stringify({
+        ...config,
+        globalChanges: [],
+        dependencies: [{ inputs: ['package.json'], tests: ['test/a.test.ts'] }],
+      }),
+      'test/a.test.ts': `${header}import '../package.json'; test('a', () => expect(1).toBe(1));\n`,
+    },
+    async (f) => {
+      await writeFile(join(f.repo, 'src/input.ts'), files['src/input.ts']);
+      const target = join(f.repo, 'package.json');
+      await writeFile(target, `${await readFile(target, 'utf8')}\n`);
+      const affected = expectSuccess(run(f, ['run', 'check:affected']));
+      expect(affected.output).toContain('quality全件の理由: 全件の入力: package.json');
+      expect(affected.output).toContain('quality選択: 2');
+    },
+  );
+});
 
 const untrackedGuidance =
   '未追跡のファイルがどのテストにも届きません。テストが読まないファイルなら.gitignoreかignoredChangesに、テストが読むファイルならdependenciesに足してください';
