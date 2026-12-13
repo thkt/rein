@@ -1,6 +1,6 @@
 import { afterAll, beforeAll, expect, test } from 'bun:test';
 import { randomUUID } from 'node:crypto';
-import { spawnSync } from 'node:child_process';
+import { execFileSync, spawnSync } from 'node:child_process';
 import {
   existsSync,
   mkdirSync,
@@ -163,12 +163,6 @@ function denyWithNotice(stdout: string) {
 
 const undecidedManager = { scripts: { 'check:feedback': 'node check.mjs' } };
 
-function commandPath(name: string) {
-  const found = spawnSync('which', [name], { encoding: 'utf8' }).stdout.trim();
-  expect(found).not.toBe('');
-  return found;
-}
-
 async function change(f: Fixture, path = 'change.txt') {
   await writeFile(join(f.repo, path), 'changed\n');
 }
@@ -321,9 +315,9 @@ test('package managerを決められないディレクトリでは、check:feedb
 test('package managerの実行ファイルがPATHに無いと、check:feedbackを実行せず、理由を出してcommitを止めない', async () => {
   const bin = mkdtempSync(join(tmpdir(), 'commit-hook-bin-'));
   try {
-    for (const name of ['node', 'git']) {
-      symlinkSync(commandPath(name), join(bin, name));
-    }
+    const node = execFileSync('node', ['-p', 'process.execPath'], { encoding: 'utf8' }).trim();
+    symlinkSync(node, join(bin, 'node'));
+    symlinkSync(execFileSync('which', ['git'], { encoding: 'utf8' }).trim(), join(bin, 'git'));
     await fixture(
       {
         ...feedbackPackage(''),

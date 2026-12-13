@@ -1,4 +1,4 @@
-export const reinVersion = '0.7.1';
+export const reinVersion = '0.8.0';
 import assert2 from "node:assert/strict";
 import { execFile, spawnSync } from "node:child_process";
 import { posix, resolve } from "node:path";
@@ -136,24 +136,28 @@ function resolveCommit(root, ref, diagnosticSubject) {
   return objectIdOf(`${objectIdOf(ref)}^{commit}`);
 }
 function defaultBase(root) {
-  const verified = (ref) => gitOutput(root, ["rev-parse", "--verify", "--quiet", ref]);
-  const remoteHead = gitOutput(root, [
-    "symbolic-ref",
-    "--quiet",
-    "--short",
-    "refs/remotes/origin/HEAD"
-  ]);
+  const remoteHead = gitOutput(root, ["symbolic-ref", "--quiet", "refs/remotes/origin/HEAD"]);
   if (remoteHead !== undefined && remoteHead !== "") {
-    const commit = verified(`refs/remotes/${remoteHead}`);
-    return commit !== undefined && commit !== "" ? { base: remoteHead, commit } : { base: null, reason: `origin/HEADの指す先の${remoteHead}がありません` };
+    const base = remoteHead.replace(/^refs\/remotes\//, "");
+    const commit = gitOutput(root, ["rev-parse", "--verify", "--quiet", remoteHead]);
+    return commit !== undefined && commit !== "" ? { base, commit } : { base: null, reason: `origin/HEADの指す先の${base}がありません` };
   }
-  for (const [prefix, label] of [
+  const names = ["main", "master"];
+  const groups = [
     ["refs/remotes/origin/", "origin/"],
     ["refs/heads/", ""]
-  ]) {
-    const found = ["main", "master"].flatMap((name) => {
-      const commit = verified(`${prefix}${name}`);
-      return commit !== undefined && commit !== "" ? [{ base: `${label}${name}`, commit }] : [];
+  ];
+  const refs = gitText(root, [
+    "for-each-ref",
+    "--format=%(refname) %(objectname)",
+    ...groups.flatMap(([prefix]) => names.map((name) => prefix + name))
+  ]).split(`
+`);
+  for (const [prefix, label] of groups) {
+    const found = names.flatMap((name) => {
+      const ref = prefix + name + " ";
+      const commit = refs.find((line) => line.startsWith(ref))?.slice(ref.length);
+      return commit === undefined ? [] : [{ base: label + name, commit }];
     });
     if (found.length === 1 && found[0]) {
       return found[0];
@@ -236,9 +240,11 @@ async function changesSince(root, base, existingOnly = false) {
     gitRootPath: resolve(root, up)
   };
 }
-async function untrackedOutsideRoot(root) {
-  const [prefix, untracked] = await Promise.all([prefixOf(root), untrackedPaths(root, wholeTree)]);
-  return outsideRoot(prefix, untracked);
+async function untrackedOutsideRoot(root, top) {
+  if (root === top) {
+    return [];
+  }
+  return outsideRoot(posix.relative(top, root) + "/", await untrackedPaths(root, wholeTree));
 }
 async function changesWithStatus(root, base) {
   const { fields, untracked, prefix } = await trackedChanges(root, base, "status");
@@ -258,12 +264,17 @@ function legacyConfigDiagnostic(root) {
   }
   return ".feedback-loop.jsonは旧名feedback-loopの設定で、reinは読みません。https://github.com/thkt/rein/blob/main/CHANGELOG.md#060 の「更新のときに確認する点」に従って移してください";
 }
+var configExample = `Bunで **/*.test.ts を実行し、mutationを使わない場合の設定例です。runner（bun または vitest）とtestGlobsは通常のテストに合わせてください。
+{"runner":"bun","testGlobs":["**/*.test.ts"],"mutation":false}`;
 function readConfig(root) {
   const legacy = legacyConfigDiagnostic(root);
   if (legacy !== undefined) {
     assert3.fail(legacy);
   }
-  const value = readObject(join2(root, ".rein.json"));
+  const path = join2(root, ".rein.json");
+  assert3(existsSync2(path), `${path}がありません。次の例を参考に作成してください。
+${configExample}`);
+  const value = readObject(path);
   const {
     runner,
     base,
@@ -357,9 +368,6 @@ var mutantsRecordFile = "mutator.accepted.json";
 function isAssurance(path, config) {
   return config.assurance.includes(path);
 }
-function mappedTests(path, config) {
-  return config.dependencies.filter((entry) => matchesAny(path, entry.inputs)).flatMap((entry) => entry.tests);
-}
 function pathStat(path, use) {
   try {
     return statSync(path, { throwIfNoEntry: false });
@@ -385,10 +393,13 @@ function repoPath(root, path) {
   return relativeInside(root, canonical) ?? absolute;
 }
 import { mkdirSync, writeFileSync } from "node:fs";
-import { dirname as dirname2 } from "node:path";
+import { dirname as dirname2, join as join3 } from "node:path";
 var packageManagers = ["bun", "npm", "pnpm"];
 var installedDirectory = "scripts/rein";
 var runtimePath = `${installedDirectory}/runtime.mjs`;
+function verificationPath(directory, root, operation) {
+  return join3(directory, sha256(root), operation);
+}
 var recorderPath = `${installedDirectory}/record-modules.ts`;
 var mutationPreloadPath = `${installedDirectory}/mutation-preload.ts`;
 function writePlaced(target, body) {
@@ -421,9 +432,10 @@ function packageScripts(root) {
   const pkg = optionalObject(join5(root, "package.json"));
   return isRecord(pkg?.scripts) ? pkg.scripts : {};
 }
-import assert18 from "node:assert/strict";
-import { basename as basename2, join as join19 } from "node:path";
-import { fileURLToPath as fileURLToPath3 } from "node:url";
+import assert20 from "node:assert/strict";
+import { mkdirSync as mkdirSync6 } from "node:fs";
+import { basename as basename2, join as join22 } from "node:path";
+import { fileURLToPath as fileURLToPath6 } from "node:url";
 import { parseArgs as parseArgs2 } from "node:util";
 import assert4 from "node:assert/strict";
 import { existsSync as existsSync4 } from "node:fs";
@@ -482,6 +494,7 @@ async function affectedChanges(root, base, manager) {
   const changedAncestorLockfiles = lockfile !== undefined && (changedOutsideRoot.includes(lockfile) || await isUntracked(root, lockfile)) ? [lockfile] : [];
   const existingAncestorLockfiles = lockfile !== undefined && existsSync4(join6(root, lockfile)) ? [lockfile] : [];
   return {
+    gitRootPath,
     mergeBaseCommit,
     changedInRootAndAncestorLockfiles: [...changedInRoot, ...changedAncestorLockfiles],
     otherChangedOutsideRoot: changedOutsideRoot.filter((path) => !changedAncestorLockfiles.includes(path)),
@@ -503,32 +516,34 @@ import { existsSync as existsSync5 } from "node:fs";
 import { join as join7 } from "node:path";
 async function classifyInputs(ctx, source) {
   const { root, quality, changes, config, verified, fullRunRequested } = ctx;
-  const declared = new Set;
+  const tests = new Set(quality);
+  const globals = [...fullRunGlobs, ...config.globalChanges];
   const inputs = [];
   const deleted = [];
   const paths = fullRunRequested ? [] : changes.changedInRootAndAncestorLockfiles;
   const requests = paths.map((path) => {
-    const mapped = mappedTests(path, config);
+    const rules = config.dependencies.filter((rule) => matchesAny(path, rule.inputs));
+    const mapped = rules.flatMap((rule) => rule.tests);
     const ignored = matchesAny(path, config.ignoredChanges);
-    const targets = quality.includes(path) ? [path, ...mapped] : mapped;
-    if (isFullRunInput(path, changes, config)) {
-      if (!verified.has(path)) {
-        inputs.push(path);
-      }
-    } else if (!targets.length && (ignored || path === mutantsRecordFile)) {
-      declared.add(path);
-    } else if (config.runner === "vitest" && !existsSync5(join7(root, path)) && !verified.has(path)) {
-      deleted.push(path);
+    const test = tests.has(path);
+    const global = changes.changedAncestorLockfiles.includes(path) || matchesAny(path, globals);
+    const declared = !global && !test && !mapped.length && (ignored || path === mutantsRecordFile);
+    const full = !verified.has(path) && (global || !declared && config.runner === "vitest" && !existsSync5(join7(root, path)));
+    if (full) {
+      (global ? inputs : deleted).push(path);
     }
     return {
       path,
       ignored,
-      mapped: mapped.length > 0,
-      targets: targets.filter((test) => quality.includes(test))
+      declared,
+      full,
+      traceImports: !test && !global,
+      rules,
+      targets: (test ? [path, ...mapped] : mapped).filter((file) => tests.has(file))
     };
   });
-  const fullRun = new Set([...inputs, ...deleted]);
-  const reach = fullRunRequested ? undefined : await source.reach(requests, fullRun.size > 0);
+  const fullRun = inputs.length + deleted.length > 0;
+  const reach = fullRunRequested ? undefined : await source.reach(requests, fullRun);
   const record = fullRunRequested ? `${fullVariable}の指定` : source.fullRunReason;
   const reasons = {
     inputs,
@@ -538,11 +553,11 @@ async function classifyInputs(ctx, source) {
     ...record === undefined ? {} : { record },
     reachConfirmed: record === undefined && reach !== undefined && (reach.unrecorded?.length ?? 0) === 0
   };
-  return { requests, reasons, declared, fullRun, reach };
+  return { requests, reasons, fullRun, reach };
 }
 async function selectQuality(ctx, source) {
   const { config, quality, changes: affected, verified } = ctx;
-  const { requests, reasons, declared, fullRun, reach } = await classifyInputs(ctx, source);
+  const { requests, reasons, fullRun, reach } = await classifyInputs(ctx, source);
   const exemptWhenUnreached = {
     ignored: new Array,
     mutantsRecord: new Array,
@@ -559,14 +574,14 @@ async function selectQuality(ctx, source) {
   const selected = new Set([...alwaysSelected, ...source.failing ?? []]);
   const ignoredButUsed = [];
   const untracked = new Set(affected.untracked);
-  const reasonOf = (path, mapped) => {
-    if (!mapped && isAssurance(path, config)) {
+  const reasonOf = ({ path, rules, declared }) => {
+    if (!rules.length && isAssurance(path, config)) {
       return exemptWhenUnreached.assurance;
     }
-    if (declared.has(path)) {
+    if (declared) {
       return path === mutantsRecordFile ? exemptWhenUnreached.mutantsRecord : exemptWhenUnreached.ignored;
     }
-    if (!mapped && reachingOnlyAssurance?.has(path) === true) {
+    if (!rules.length && reachingOnlyAssurance?.has(path) === true) {
       return exemptWhenUnreached.assuranceReach;
     }
     if (verified.has(path)) {
@@ -574,10 +589,11 @@ async function selectQuality(ctx, source) {
     }
     return untracked.has(path) ? reasons.untracked : reasons.unreached;
   };
-  for (const { path, targets, mapped, ignored } of requests) {
+  for (const request of requests) {
+    const { path, targets, ignored, full } = request;
     const files = [...targets, ...reached?.get(path) ?? []];
-    if (files.length === 0 && reach !== undefined && !fullRun.has(path)) {
-      reasonOf(path, mapped).push(path);
+    if (files.length === 0 && reach !== undefined && !full) {
+      reasonOf(request).push(path);
     }
     if (ignored && files.length > 0) {
       ignoredButUsed.push(path);
@@ -586,7 +602,7 @@ async function selectQuality(ctx, source) {
   }
   const { assuranceReach, verified: unchanged } = exemptWhenUnreached;
   const details = { assuranceReach, verified: unchanged, ignoredButUsed };
-  if (fullRun.size + reasons.unreached.length + reasons.untracked.length > 0 || reasons.record !== undefined) {
+  if (fullRun || reasons.unreached.length + reasons.untracked.length > 0 || reasons.record !== undefined) {
     return { kind: "all", reasons, files: quality, ...details };
   }
   const files = quality.filter((file) => selected.has(file));
@@ -602,9 +618,6 @@ var fullRunGlobs = [
   ".rein.json",
   `${installedDirectory}/**`
 ];
-function isFullRunInput(path, { changedAncestorLockfiles }, config) {
-  return changedAncestorLockfiles.includes(path) || matchesAny(path, [...fullRunGlobs, ...config.globalChanges]);
-}
 function shownPath(path) {
   return /[,;"\p{Cc}]|^\s|\s$/u.test(path) ? JSON.stringify(path) : path;
 }
@@ -685,13 +698,13 @@ async function reachByImportGraphAndRecords(context, { root, config, quality, ch
   };
 }
 async function selectVitest(ctx, apiPath) {
-  const { config, quality } = ctx;
+  const { config } = ctx;
   return selectQuality(ctx, {
     async reach(changes, fullRunKnown) {
       if (fullRunKnown) {
         return;
       }
-      const inside = changes.map(({ path }) => path).filter((path) => !quality.includes(path) && !isFullRunInput(path, ctx.changes, config));
+      const inside = changes.filter(({ traceImports }) => traceImports).map(({ path }) => path);
       const pending = [...inside, ...ctx.changes.otherChangedOutsideRoot];
       if (pending.length === 0) {
         return {};
@@ -942,8 +955,12 @@ function verifiedPath(root) {
 }
 function recordsDirectory(root) {
   const directory = join10(root, recordsDirectoryName);
-  writePlaced(join10(directory, ".gitignore"), `*
+  const ignore = join10(directory, ".gitignore");
+  if (tryRead(() => readFileSync2(ignore, "utf8")) !== `*
+`) {
+    writePlaced(ignore, `*
 `);
+  }
   return directory;
 }
 function inputKey(root, path) {
@@ -1024,7 +1041,7 @@ function inputHash(workspace, key) {
   return stats.isFile() ? sha256(readFileSync2(absolute)) : "type:other";
 }
 function worktreeEntries(root, top) {
-  const prefix = gitOutput(root, ["rev-parse", "--show-prefix"]) ?? "";
+  const prefix = posix2.relative(top, root);
   const common = gitOutput(root, ["rev-parse", "--path-format=absolute", "--git-common-dir"]);
   const listed = (gitOutput(root, ["worktree", "list", "--porcelain"]) ?? "").split(`
 `).filter((line) => line.startsWith("worktree ")).map((line) => line.slice("worktree ".length));
@@ -1052,7 +1069,7 @@ function readInputs(workspace, reads, kind) {
   return [...reads].flatMap((path) => {
     const key = inputKey(workspace.root, path);
     const fromTop = relativeInside(workspace.top, resolve3(workspace.root, key));
-    const recordable = fromTop !== undefined && !fromTop.split("/").some((segment) => unrecordedSegments.has(segment)) && !workspace.ignored(fromTop);
+    const recordable = fromTop !== undefined && !fromTop.split("/").some((segment) => unrecordedSegments.has(segment)) && (kind === undefined || !workspace.ignored(fromTop));
     return recordable ? [listingKey(key, kind)] : [];
   });
 }
@@ -1088,11 +1105,9 @@ function changedDuringRun(before, after) {
     return changed.has(path) || kind !== undefined && listings[kind].has(path);
   };
 }
-function snapshot(root, paths, ancestorLockfiles) {
-  const top = realpathSync2(gitText(root, ["rev-parse", "--show-toplevel"]).trim());
-  const workspace = { root, top, ignored: ignoredPaths(top) };
+function cachedHash(workspace) {
   const cache = new Map;
-  const hash = (path) => {
+  return (path) => {
     let value = cache.get(path);
     if (value === undefined) {
       value = inputHash(workspace, path);
@@ -1100,6 +1115,10 @@ function snapshot(root, paths, ancestorLockfiles) {
     }
     return value;
   };
+}
+function snapshot(root, { gitRootPath: top, existingAncestorLockfiles }, paths) {
+  const workspace = { root, top, ignored: ignoredPaths(top) };
+  const hash = cachedHash(workspace);
   const contents = diffHashes(workspace, paths);
   const bundledRuntime = fileURLToPath(import.meta.url);
   const files = [
@@ -1109,13 +1128,14 @@ function snapshot(root, paths, ancestorLockfiles) {
     "bunfig.toml",
     "package.json",
     ...lockfileNames,
-    ...ancestorLockfiles
+    ...existingAncestorLockfiles
   ];
   const basis = sha256(JSON.stringify([process.version, process.versions.bun, ...files.map(hash)]));
   return { workspace, contents, hash, basis };
 }
-function treeState(root, paths, ancestorLockfiles) {
-  const { contents, basis } = snapshot(root, paths, ancestorLockfiles);
+function treeState(root, changes) {
+  const paths = changes.changedInRootAndAncestorLockfiles;
+  const { contents, basis } = snapshot(root, changes, paths);
   return {
     basis,
     hashes: new Map(paths.map((path) => [path, contents.get(inputKey(root, path)) ?? "unreadable"]))
@@ -1123,15 +1143,32 @@ function treeState(root, paths, ancestorLockfiles) {
 }
 function openRecords(root, current, testFiles) {
   const loaded = readDependencyRecords(root);
-  const { workspace, contents, hash, basis } = snapshot(root, [...current.changedInRootAndAncestorLockfiles, ...current.otherChangedOutsideRoot], current.existingAncestorLockfiles);
+  const { workspace, contents, hash, basis } = snapshot(root, current, [
+    ...current.changedInRootAndAncestorLockfiles,
+    ...current.otherChangedOutsideRoot
+  ]);
   const seed = loaded.kind === "valid" ? loaded.entries : new Map;
-  const sources = loaded.kind === "missing" ? worktreeEntries(root, workspace.top) : [seed];
+  let others;
+  const candidates = (file) => {
+    const local = seed.get(file);
+    const found = local ? [local] : [];
+    if (loaded.kind === "missing" || local !== undefined && !local.failed && local.basis !== basis) {
+      others ??= worktreeEntries(root, workspace.top);
+      for (const entries of others) {
+        const entry = entries.get(file);
+        if (entry) {
+          found.push(entry);
+        }
+      }
+    }
+    return found;
+  };
   const previous = new Map;
   const failing = new Set;
   const inDiff = new Set(current.changedInRootAndAncestorLockfiles);
-  let stale = 0;
+  const stale = new Set;
   for (const file of new Set(testFiles)) {
-    const found = sources.flatMap((entries) => entries.get(file) ?? []);
+    const found = candidates(file);
     const first = found.find(({ basis: recorded, inputs }) => recorded === basis && Object.entries(inputs).every(([path, digest]) => inDiff.has(path) || tryRead(() => hash(path)) === digest));
     if (first !== undefined) {
       seed.set(file, first);
@@ -1140,30 +1177,35 @@ function openRecords(root, current, testFiles) {
         failing.add(file);
       }
     } else if (found.length > 0) {
-      stale++;
+      stale.add(file);
     }
   }
-  const missingReason = stale > 0 ? staleRecords : noRecords;
+  const missingReason = stale.size > 0 ? staleRecords : noRecords;
   const fallback = previous.size === 0 ? missingReason : undefined;
   const fullRunReason = loaded.kind === "rejected" ? loaded.reason : fallback;
+  const checks = new Map;
   return {
     previous,
     failing,
     stale,
     fullRunReason,
     top: workspace.top,
-    inputsOf: ({ modules, reads, lists, trees }) => new Set([
-      ...[...modules].map((module) => inputKey(root, module)),
-      ...readInputs(workspace, reads),
-      ...readInputs(workspace, lists, "list"),
-      ...readInputs(workspace, trees, "tree")
-    ]),
+    inputsOf(file, { modules, reads, lists, trees, checks: observed }) {
+      checks.set(file, observed);
+      return new Set([
+        ...[...modules].map((module) => inputKey(root, module)),
+        ...readInputs(workspace, reads),
+        ...readInputs(workspace, lists, "list"),
+        ...readInputs(workspace, trees, "tree")
+      ]);
+    },
     save: (updates, changedAfterRun, settled) => {
       if ("error" in loaded) {
         throw loaded.error;
       }
       const entries = new Map(seed);
       const during = changedAfterRun === undefined ? undefined : changedDuringRun(contents, diffHashes(workspace, changedAfterRun));
+      const savedHash = cachedHash(workspace);
       const savedEntry = ({
         inputs,
         failed
@@ -1172,7 +1214,7 @@ function openRecords(root, current, testFiles) {
         if (!settled || during === undefined || paths.some(during)) {
           return;
         }
-        const hashed = tryRead(() => Object.fromEntries(paths.map((path) => [path, hash(path)])));
+        const hashed = tryRead(() => Object.fromEntries(paths.map((path) => [path, savedHash(path)])));
         return hashed && { basis, inputs: hashed, ...failed ? { failed: true } : {} };
       };
       for (const [file, update] of updates) {
@@ -1180,7 +1222,7 @@ function openRecords(root, current, testFiles) {
           continue;
         }
         const entry = update === "dropRecord" ? undefined : savedEntry(update);
-        if (entry === undefined) {
+        if (entry === undefined || checks.get(file)?.every((check) => check()) === false) {
           entries.delete(file);
         } else {
           entries.set(file, entry);
@@ -1197,6 +1239,9 @@ function saveRecordFile(root, name, data) {
   const path = join10(recordsDirectory(root), name);
   const content = JSON.stringify(data, null, 2) + `
 `;
+  if (tryRead(() => readFileSync2(path, "utf8")) === content) {
+    return;
+  }
   const temp = `${path}.${process.pid}.tmp`;
   try {
     writeFileSync2(temp, content);
@@ -1205,13 +1250,29 @@ function saveRecordFile(root, name, data) {
     rmSync(temp, { force: true });
   }
 }
-import assert9 from "node:assert/strict";
+import assert10 from "node:assert/strict";
 import { existsSync as existsSync6 } from "node:fs";
-import { mkdir, mkdtemp as mkdtemp2, readFile as readFile2, rm as rm2 } from "node:fs/promises";
-import { tmpdir as tmpdir2 } from "node:os";
-import { join as join11 } from "node:path";
+import { mkdir, mkdtemp as mkdtemp2, readFile as readFile2, realpath, rm as rm2 } from "node:fs/promises";
+import { tmpdir as tmpdir3 } from "node:os";
+import { join as join12 } from "node:path";
 import { pathToFileURL as pathToFileURL2 } from "node:url";
 import { stripVTControlCharacters } from "node:util";
+import { spawnSync as spawnSync2 } from "node:child_process";
+import {
+  constants,
+  cpSync,
+  lstatSync as lstatSync2,
+  mkdirSync as mkdirSync2,
+  mkdtempSync,
+  readFileSync as readFileSync3,
+  realpathSync as realpathSync3,
+  renameSync as renameSync2,
+  rmSync as rmSync2,
+  writeFileSync as writeFileSync3
+} from "node:fs";
+import { tmpdir as tmpdir2 } from "node:os";
+import { basename, dirname as dirname6, join as join11, relative as relative4 } from "node:path";
+import { isDeepStrictEqual } from "node:util";
 import assert8 from "node:assert/strict";
 function elements(node, name) {
   return node.children.filter((child) => typeof child !== "string" && ("name" in child) && child.name === name);
@@ -1245,6 +1306,31 @@ function readBunSuites(text, root) {
   }
   return { report, suites };
 }
+function durationMs(time) {
+  if (time === undefined || !/^\d+(?:\.\d+)?$/.test(time)) {
+    return;
+  }
+  const ms = Number(time) * 1000;
+  return Number.isFinite(ms) ? ms : undefined;
+}
+function slowestLine(cases) {
+  const lines = new Map;
+  for (const item of cases) {
+    if (elements(item, "skipped").length) {
+      continue;
+    }
+    const number = Number(item.attributes.line);
+    const ms = durationMs(item.attributes.time);
+    if (!Number.isSafeInteger(number) || number < 1 || ms === undefined) {
+      return;
+    }
+    const line = lines.get(number) ?? { number, count: 0, ms: 0 };
+    line.count++;
+    line.ms += ms;
+    lines.set(number, line);
+  }
+  return [...lines.values()].sort((a, b) => b.ms - a.ms)[0];
+}
 function suiteResult(root, owner, suite) {
   const file = suite.attributes.file;
   const suiteTests = junitCount(suite, "tests");
@@ -1263,6 +1349,9 @@ function suiteResult(root, owner, suite) {
   }
   assert8(skippedCases === suiteSkipped, `JUnitのskip件数が一致しません: ${file}`);
   return {
+    time: suite.attributes.time,
+    suite,
+    slowestLine: () => suiteTests - suiteSkipped > 1 ? slowestLine(cases) : undefined,
     tests: suiteTests,
     passed: suiteTests - suiteSkipped - failedCases,
     skipped: suiteSkipped,
@@ -1303,9 +1392,369 @@ function failedBunFiles(text, root) {
   const { suites } = readBunSuites(text, root);
   return [...suites].filter(([, suite]) => hasReportedFailure(suite) || testcasesInNestedSuites(suite).some((item) => elements(item, "failure").length > 0 || elements(item, "error").length > 0)).map(([owner]) => owner);
 }
+function probeCommand(config, file, report, preload) {
+  return [
+    process.execPath,
+    ...config.bunArgs,
+    ...preload === undefined ? [] : ["--preload=" + preload],
+    "test",
+    "./" + file,
+    ...config.testArgs,
+    "--parallel=1",
+    "--reporter=junit",
+    "--reporter-outfile",
+    report
+  ];
+}
+function probeCases(text, root, file, mode = "probe") {
+  const result = readBunReport(text, root, new Set([file]), mode === "measure" ? false : undefined).get(file);
+  assert8(result, "JUnitに対象ファイルがありません");
+  const tests = [];
+  const failed = [];
+  const label = (name) => mode === "measure" ? name.replaceAll("\\", "\\\\").replaceAll(">", "\\>") : name;
+  const separator = mode === "measure" ? " > " : " ";
+  function visit(node, prefix) {
+    for (const child of elements(node, "testsuite")) {
+      visit(child, prefix + label(child.attributes.name ?? "") + separator);
+    }
+    for (const item of elements(node, "testcase")) {
+      if (elements(item, "skipped").length) {
+        continue;
+      }
+      const name = item.attributes.name;
+      assert8(name !== undefined && name !== "", "JUnitにテスト名がありません");
+      tests.push(prefix + label(name));
+      const problems = [...elements(item, "failure"), ...elements(item, "error")];
+      assert8(!problems.some((problem) => problem.attributes.type === "TimeoutError"), "時間切れで判定できません: " + prefix + name);
+      if (problems.length) {
+        failed.push(prefix + label(name));
+      }
+    }
+  }
+  visit(result.suite, "");
+  assert8(tests.length && new Set(tests).size === tests.length, "実行テストが0件かテスト名が重複しています");
+  assert8(result.failed === failed.length > 0, "ファイルとケースの失敗が一致しません");
+  return { tests: tests.sort(), failed: failed.sort() };
+}
+import assert9 from "node:assert/strict";
+function failedVitestFiles(text, root) {
+  const report = JSON.parse(text);
+  assertObject(report);
+  assert9(Array.isArray(report.testResults), "VitestのtestResultsが配列ではありません");
+  const failed = [];
+  for (const file of report.testResults) {
+    assertObject(file);
+    assert9(typeof file.name === "string", "Vitestの結果のファイル名がありません");
+    const path = relativeInside(root, file.name);
+    assert9(path !== undefined && path !== "", `写しの外のテストファイルです: ${file.name}`);
+    assert9(Array.isArray(file.assertionResults), "VitestのassertionResultsが配列ではありません");
+    const failedAssertion = file.assertionResults.some((result) => isRecord(result) && result.status === "failed");
+    if (failedAssertion || typeof file.message === "string" && file.message !== "") {
+      failed.push(path);
+    }
+  }
+  return failed;
+}
+var gitLocationVariables = new Set([
+  "GIT_DIR",
+  "GIT_WORK_TREE",
+  "GIT_INDEX_FILE",
+  "GIT_COMMON_DIR",
+  "GIT_OBJECT_DIRECTORY",
+  "GIT_ALTERNATE_OBJECT_DIRECTORIES",
+  "GIT_PREFIX"
+]);
+var cancellationSignals = ["SIGINT", "SIGTERM", "SIGHUP"];
+var limitFactor = 3;
+
+class Unobserved extends Error {
+}
+function signalsArrivedDuringSyncWorkDelivered() {
+  return new Promise((resolve) => {
+    setImmediate(resolve);
+  });
+}
+function withTemporaryDirectory(env, directory) {
+  return { ...env, TMPDIR: directory, TMP: directory, TEMP: directory };
+}
+function withoutGitLocation(env) {
+  return Object.fromEntries(Object.entries(env).filter(([name]) => !gitLocationVariables.has(name)));
+}
+function git2(cwd, env, args) {
+  const result = spawnSync2("git", args, {
+    cwd,
+    env,
+    encoding: "utf8",
+    maxBuffer: 256 * 1024 * 1024
+  });
+  if (result.error !== undefined) {
+    throw result.error;
+  }
+  if (result.status !== 0) {
+    throw new Error(`git ${args.join(" ")}が${result.signal ?? result.status}で終わりました: ${result.stderr.trim()}`);
+  }
+  return result.stdout;
+}
+function exists(path) {
+  return tryRead(() => lstatSync2(path)) !== undefined;
+}
+function copyEntry(from, to) {
+  mkdirSync2(dirname6(to), { recursive: true });
+  cpSync(from, to, {
+    recursive: true,
+    verbatimSymlinks: true,
+    force: true,
+    mode: constants.COPYFILE_FICLONE
+  });
+}
+function readHead(root, env) {
+  const top = tryRead(() => git2(root, env, ["rev-parse", "--show-toplevel"]).trim());
+  if (top === undefined || top === "") {
+    throw new Unobserved("導入先のGitのrepoを読めないため、写しを作れません");
+  }
+  const commit = tryRead(() => git2(root, env, ["rev-parse", "--verify", "--quiet", "HEAD^{commit}"]));
+  if (commit === undefined || commit.trim() === "") {
+    throw new Unobserved("導入先のHEADにcommitがないため、写しを作れません");
+  }
+  const branch = tryRead(() => git2(root, env, ["symbolic-ref", "--quiet", "HEAD"]))?.trim();
+  return {
+    top: realpathSync3(top),
+    commit: commit.trim(),
+    branch: branch === "" ? undefined : branch
+  };
+}
+function listed(top, env, args) {
+  return [
+    ...new Set(git2(top, env, ["ls-files", "-z", ...args]).split("\x00").filter(Boolean))
+  ];
+}
+function makeCopy(head, copyTop, env) {
+  const { top, commit, branch } = head;
+  git2(top, env, ["clone", "--shared", "--no-checkout", "--quiet", top, copyTop]);
+  git2(copyTop, env, ["remote", "remove", "origin"]);
+  if (branch === undefined) {
+    git2(copyTop, env, ["update-ref", "--no-deref", "HEAD", commit]);
+  } else {
+    git2(copyTop, env, ["update-ref", branch, commit]);
+    git2(copyTop, env, ["symbolic-ref", "HEAD", branch]);
+  }
+  for (const ref of git2(copyTop, env, ["for-each-ref", "--format=%(refname)", "refs/heads"]).split(`
+`).filter((name) => name !== "" && name !== branch)) {
+    git2(copyTop, env, ["update-ref", "-d", ref]);
+  }
+  for (const path of listed(top, env, ["-co", "--exclude-standard"])) {
+    if (exists(join11(top, path))) {
+      copyEntry(join11(top, path), join11(copyTop, path));
+    }
+  }
+  git2(copyTop, env, ["reset", "--quiet"]);
+  for (const manifest of listed(top, env, ["-c"])) {
+    if (basename(manifest) !== "package.json") {
+      continue;
+    }
+    const modules = join11(dirname6(manifest), "node_modules");
+    if (exists(join11(top, modules)) && !exists(join11(copyTop, modules))) {
+      copyEntry(join11(top, modules), join11(copyTop, modules));
+    }
+  }
+}
+function bunRunner(config, tests) {
+  const testCommand = (files) => [
+    process.versions.bun ? process.execPath : "bun",
+    ...config.bunArgs,
+    "test",
+    ...files.map((file) => `./${file}`),
+    ...config.testArgs,
+    `--parallel=${config.bunWorkers}`,
+    "--bail",
+    "--reporter=junit",
+    "--reporter-outfile"
+  ];
+  return {
+    report: { label: "JUnit", file: "report.xml" },
+    baselineCommand: testCommand(tests),
+    command: (copy, files) => [...testCommand(files), copy.report],
+    failedFiles: failedBunFiles
+  };
+}
+function vitestRunner(config, tests) {
+  const testSet = new Set(tests);
+  const excluded = config.assurance.filter((path) => !testSet.has(path));
+  return {
+    report: { label: "VitestのJSON", file: "report.json" },
+    baselineCommand: ["vitest", "run", ...tests, ...config.testArgs, ...excluded, "--bail=1"],
+    command: (copy, files) => {
+      let cli;
+      try {
+        cli = vitestPackage(copy.root).cli;
+      } catch (error) {
+        throw new Unobserved(`写しからVitestのCLIを解決できません（${errorMessage(error)}）`);
+      }
+      return [
+        process.execPath,
+        cli,
+        "run",
+        ...files,
+        ...config.testArgs,
+        ...excludeArgs(copy.root, excluded),
+        "--bail=1",
+        "--reporter=json",
+        `--outputFile=${copy.report}`
+      ];
+    },
+    failedFiles: failedVitestFiles
+  };
+}
+function listedFiles(files) {
+  return files && files.length > 0 ? `: ${files.join(", ")}` : "";
+}
+function projectCopies(root, env, report, assertNotCancelled) {
+  const head = readHead(root, env);
+  const relativeRoot = relative4(head.top, realpathSync3(root));
+  async function withCopy(body) {
+    const temp = realpathSync3(mkdtempSync(join11(tmpdir2(), "rein-mutation-")));
+    try {
+      const copyTop = join11(temp, "repo");
+      try {
+        makeCopy(head, copyTop, env);
+      } catch (error) {
+        assertNotCancelled?.();
+        throw new Unobserved(`写しを作れません（${errorMessage(error)}）`);
+      }
+      assertNotCancelled?.();
+      const temporary = join11(temp, "tmp");
+      mkdirSync2(temporary);
+      return await body({
+        root: join11(copyTop, relativeRoot),
+        report: join11(temp, report),
+        env: withTemporaryDirectory(env, temporary)
+      });
+    } finally {
+      rmSync2(temp, { recursive: true, force: true });
+    }
+  }
+  return { withCopy, commit: head.commit };
+}
+async function judgeInCopy(request) {
+  const { root, config, run, env } = request;
+  const runner = config.runner === "bun" ? bunRunner(config, request.tests) : vitestRunner(config, request.tests);
+  const failedFiles = (copy) => tryRead(() => runner.failedFiles(readFileSync3(copy.report, "utf8"), copy.root));
+  let cancelled;
+  const onSignal = (signal) => {
+    cancelled ??= signal;
+  };
+  const assertNotCancelled = () => {
+    if (cancelled !== undefined) {
+      throw new Error(`検査失敗または取消: ${cancelled}`);
+    }
+  };
+  for (const signal of cancellationSignals) {
+    process.on(signal, onSignal);
+  }
+  try {
+    const { withCopy, commit } = projectCopies(root, env, runner.report.file, assertNotCancelled);
+    const runTests = async (copy, files, timeoutMs) => {
+      assertNotCancelled();
+      if (config.prepare.length > 0) {
+        const prepared = await run(config.prepare, {
+          cwd: copy.root,
+          env: copy.env,
+          stdout: "ignore",
+          allowFailure: true
+        });
+        if (prepared.code !== 0) {
+          throw new Unobserved(`写しでprepareが${prepared.signal ?? prepared.code}で終わりました`);
+        }
+      }
+      rmSync2(copy.report, { force: true });
+      const started = performance.now();
+      const result = await run(runner.command(copy, files), {
+        cwd: copy.root,
+        env: copy.env,
+        stdout: "ignore",
+        allowFailure: true,
+        timeoutMs
+      });
+      return { ...result, seconds: (performance.now() - started) / 1000 };
+    };
+    const baselineFile = join11(recordsDirectory(root), "mutator", "copy-baseline.json");
+    const expected = {
+      head: commit,
+      prepare: config.prepare,
+      command: runner.baselineCommand
+    };
+    const saved = optionalObject(baselineFile);
+    let seconds = saved !== undefined && isDeepStrictEqual({ head: saved.head, prepare: saved.prepare, command: saved.command }, expected) && typeof saved.seconds === "number" && saved.seconds >= 0 ? saved.seconds : undefined;
+    if (seconds === undefined) {
+      seconds = await withCopy(async (copy) => {
+        const baseline = await runTests(copy, request.tests);
+        if (baseline.code !== 0) {
+          throw new Unobserved(`壊していない写しでテストが${baseline.signal ?? baseline.code}で終わりました${listedFiles(failedFiles(copy))}`);
+        }
+        return baseline.seconds;
+      });
+      mkdirSync2(dirname6(baselineFile), { recursive: true });
+      const temporary = `${baselineFile}.${process.pid}.tmp`;
+      writeFileSync3(temporary, `${JSON.stringify({ ...expected, seconds })}
+`);
+      renameSync2(temporary, baselineFile);
+    }
+    const limitMs = Math.ceil(seconds * 1000 * limitFactor) + request.testTimeoutMs;
+    const overLimit = `時間の上限（${Math.ceil(limitMs / 1000)}秒）を超えたため止めました`;
+    const judgment = await withCopy(async (copy) => {
+      const target = join11(copy.root, request.path);
+      writeFileSync3(target, request.mutated);
+      const mutated = await runTests(copy, request.tests, limitMs);
+      if (mutated.timedOut) {
+        throw new Unobserved(`壊したコードのテストが${overLimit}`);
+      }
+      if (mutated.code === 0) {
+        return "unchanged";
+      }
+      if (mutated.signal !== null) {
+        throw new Unobserved(`壊したコードのテストが${mutated.signal}で終わりました`);
+      }
+      const failed = failedFiles(copy);
+      if (failed === undefined) {
+        throw new Unobserved(`壊したコードのテストの${runner.report.label}の報告を読めません`);
+      }
+      if (failed.length === 0) {
+        throw new Unobserved(`壊したコードのテストが${mutated.code}で終わりましたが、${runner.report.label}の報告に落ちたテストファイルがありません`);
+      }
+      const { source } = request;
+      writeFileSync3(target, `${source}${source.endsWith(`
+`) ? "" : `
+`}// rein
+`);
+      const confirmed = await runTests(copy, failed, limitMs);
+      if (confirmed.timedOut) {
+        throw new Unobserved(`壊す前のコードでの確かめが${overLimit}${listedFiles(failed)}`);
+      }
+      if (confirmed.code !== 0) {
+        throw new Unobserved(`壊す前のコードに1行のコメントを足しただけでも落ちるテストがあります${listedFiles(failedFiles(copy) ?? failed)}`);
+      }
+      return "killed";
+    });
+    await signalsArrivedDuringSyncWorkDelivered();
+    assertNotCancelled();
+    return judgment;
+  } catch (error) {
+    if (error instanceof Unobserved) {
+      await signalsArrivedDuringSyncWorkDelivered();
+      if (cancelled === undefined) {
+        return { unobserved: error.message };
+      }
+    }
+    throw error;
+  } finally {
+    for (const signal of cancellationSignals) {
+      process.off(signal, onSignal);
+    }
+  }
+}
 function recorderModule(value) {
   assertObject(value);
-  assert9(typeof value.recorderEnv === "function" && typeof value.readRecords === "function", "記録器を読み込めません");
+  assert10(typeof value.recorderEnv === "function" && typeof value.readRecords === "function", "記録器を読み込めません");
 }
 function batchRecorder({ root, config }, previous) {
   const states = new Map;
@@ -1318,15 +1767,15 @@ function batchRecorder({ root, config }, previous) {
       return;
     }));
     if (results === undefined) {
-      return false;
+      return;
     }
     const loaded = [...results.keys()].every((file) => recorded.has(file));
     const complete = partial || results.size === candidates.size;
     if (code === 0) {
-      assert9(loaded && recorded.size === results.size, "読み込んだテストとJUnitのファイル集合が一致しません");
-      assert9(complete, "指定したテストの結果が欠落しています");
+      assert10(loaded && recorded.size === results.size, "読み込んだテストとJUnitのファイル集合が一致しません");
+      assert10(complete, "指定したテストの結果が欠落しています");
     } else if (!loaded || !complete || ![...results.values()].some((result) => result.failed)) {
-      return false;
+      return;
     }
     const update = (file) => {
       const modules = recorded.get(file);
@@ -1344,22 +1793,86 @@ function batchRecorder({ root, config }, previous) {
       return result.passed > 0 && (allowSkipped || result.skipped === 0) ? { inputs: modules, failed: false } : "dropRecord";
     };
     candidates.forEach((file) => states.set(file, update(file)));
-    return true;
+    return results;
   }
   return { states, apply };
 }
-async function changedAfterRun(root, mergeBaseCommit) {
+async function changedAfterRun(root, { mergeBaseCommit, gitRootPath }) {
   try {
     const [{ changedInRoot, changedOutsideRoot }, untracked] = await Promise.all([
       changesSince(root, mergeBaseCommit),
-      untrackedOutsideRoot(root)
+      untrackedOutsideRoot(root, gitRootPath)
     ]);
     return [...changedInRoot, ...changedOutsideRoot, ...untracked];
   } catch {
     return;
   }
 }
-function selectBunQuality(ctx, previous, { fullRunReason, failing = new Set } = {}) {
+function elapsed(ms) {
+  if (ms === undefined) {
+    return "時間不明";
+  }
+  return ms < 1 ? "1 ms未満" : `${Math.round(ms)} ms`;
+}
+function configuredReason({ path, rules }, file) {
+  const inputs = rules.filter((rule) => rule.tests.includes(file)).flatMap((rule) => rule.inputs);
+  const matched = [...new Set(inputs.filter((input) => matchesAny(path, [input])))];
+  const patterns = matched.length === 1 && matched[0] === path ? "" : `（${matched.map(shownPath).join(", ")}）`;
+  return `設定 ${shownPath(path)}${patterns}`;
+}
+function selectionReasons(stale, failing) {
+  const rows = [];
+  const reasons = new Map;
+  function add(file, reason) {
+    const entries = reasons.get(file) ?? new Set;
+    entries.add(reason);
+    reasons.set(file, entries);
+  }
+  return {
+    inputs(changes, reached, unrecorded) {
+      for (const change of changes) {
+        const { path, targets } = change;
+        for (const file of targets) {
+          add(file, file === path ? "テスト自身の変更" : configuredReason(change, file));
+        }
+        for (const file of reached.get(path) ?? []) {
+          if (file === path) {
+            continue;
+          }
+          add(file, `依存記録 ${shownPath(path)}`);
+        }
+      }
+      for (const file of unrecorded) {
+        add(file, stale.has(file) ? "依存記録が古い" : "依存記録なし");
+      }
+    },
+    collect(files, results, partial, full) {
+      if (partial && !results) {
+        console.error("Bun --changed の実行結果を確認できません。選択理由の表示を省略します");
+        return;
+      }
+      for (const file of results?.keys() ?? files) {
+        const parts = partial ? ["Bun --changed"] : [];
+        if (failing.has(file)) {
+          parts.push("前回失敗");
+        }
+        parts.push(...reasons.get(file) ?? []);
+        const label = full ? `全件実行: ${shownPath(file)}` : `選択理由: ${shownPath(file)} ← ${parts.join("; ")}`;
+        const result = results?.get(file);
+        const ms = durationMs(result?.time);
+        const line = result?.slowestLine();
+        const detail = line ? ` 最長: ${line.number}行目の${line.count}件で${elapsed(line.ms)}` : "";
+        rows.push({ label: `${label}（${elapsed(ms)}）${detail}`, ms });
+      }
+    },
+    show() {
+      for (const { label } of rows.sort((a, b) => (b.ms ?? -1) - (a.ms ?? -1))) {
+        console.log(label);
+      }
+    }
+  };
+}
+function selectBunQuality(ctx, previous, { fullRunReason, failing = new Set } = {}, reasons) {
   return selectQuality(ctx, {
     fullRunReason,
     failing,
@@ -1372,48 +1885,66 @@ function selectBunQuality(ctx, previous, { fullRunReason, failing = new Set } = 
         }
       }
       const unrecorded = ctx.quality.filter((file) => !previous.has(file) && !directlyMapped.has(file));
+      reasons?.inputs(changes, reached, unrecorded);
       return { reached, unrecorded };
     }
   });
 }
-async function runBunTests(ctx, retry) {
+async function auditOutside(quality, states, runBatch) {
+  const outside = quality.filter((file) => !states.has(file) || states.get(file) === "keepPrevious");
+  console.log(`通常選択: ${quality.length - outside.length}ファイル、選択外: ${outside.length}ファイル`);
+  if (!outside.length) {
+    return;
+  }
+  await runBatch(outside, "audit");
+  for (const file of outside) {
+    const state = states.get(file);
+    if (typeof state === "object" && state.failed) {
+      console.error(`選択外で失敗: ${file}`);
+    }
+  }
+}
+async function runBunTests(ctx, retry, { audit = false, explain = false } = {}) {
   const { root, quality, config, run } = ctx;
   const { mergeBaseCommit } = ctx.changes;
   const records = openRecords(root, {
     ...ctx.changes,
     otherChangedOutsideRoot: [
       ...ctx.changes.otherChangedOutsideRoot,
-      ...await untrackedOutsideRoot(root)
+      ...await untrackedOutsideRoot(root, ctx.changes.gitRootPath)
     ]
   }, quality);
-  const { previous, failing, stale, fullRunReason } = records;
-  const selected = retry ? await selectQuality(ctx, { failing: new Set(retry), reach: async () => {
+  const { previous, stale, fullRunReason } = records;
+  const failing = retry ? new Set(retry) : records.failing;
+  const reasons = explain ? selectionReasons(stale, failing) : undefined;
+  const selected = retry ? await selectQuality(ctx, { failing, reach: async () => {
     return;
-  } }) : await selectBunQuality(ctx, previous, { fullRunReason, failing });
-  return runSelection(selected, async (ready) => {
-    if (!retry && ready.kind === "some" && stale > 0) {
-      console.log(`依存記録が古いため、${stale}件のqualityを記録なしとして選びます`);
+  } }) : await selectBunQuality(ctx, previous, { fullRunReason, failing }, reasons);
+  const plan = audit && selected.kind === "exempt" ? { ...selected, kind: "some", files: [], ignoredButUsed: [] } : selected;
+  return runSelection(plan, async (ready) => {
+    if (!retry && ready.kind === "some" && stale.size > 0) {
+      console.log(`依存記録が古いため、${stale.size}件のqualityを記録なしとして選びます`);
     }
-    const recorderFile = join11(root, recorderPath);
+    const recorderFile = join12(root, recorderPath);
     const recorder = await import(pathToFileURL2(recorderFile).href);
     recorderModule(recorder);
-    const dir = await mkdtemp2(join11(tmpdir2(), "rein-"));
+    const dir = await mkdtemp2(join12(await realpath(tmpdir3()), "rein-"));
     const { states, apply } = batchRecorder({ root, config }, previous);
     let settled = false;
-    const runBatch = async (files, index) => {
-      const partial = index === 0 && ready.kind === "some" && mergeBaseCommit !== undefined;
+    let failed = false;
+    const runBatch = async (files, batch) => {
+      const partial = batch === "changed";
       for (const file of files) {
         states.set(file, "dropRecord");
       }
-      const batchDir = join11(dir, String(index));
-      const report = join11(batchDir, "results.xml");
-      const recordDir = join11(batchDir, "records");
+      const batchDir = join12(dir, batch);
+      const report = join12(batchDir, "results.xml");
+      const recordDir = join12(batchDir, "records");
+      const temporary = join12(batchDir, "tmp");
       await mkdir(recordDir, { recursive: true });
-      const argv = [
-        process.versions.bun ? process.execPath : "bun",
-        ...config.bunArgs,
-        "test",
-        ...files.map((file) => `./${file}`),
+      await mkdir(temporary);
+      const command = [process.versions.bun ? process.execPath : "bun", ...config.bunArgs, "test"];
+      const options = [
         ...config.testArgs,
         `--parallel=${config.bunWorkers}`,
         "--reporter=junit",
@@ -1421,61 +1952,78 @@ async function runBunTests(ctx, retry) {
         report,
         ...partial ? [`--changed=${mergeBaseCommit}`] : []
       ];
+      const argv = [...command, ...files.map((file) => `./${file}`), ...options];
       const outcome = await run(argv, {
-        env: recorder.recorderEnv(process.env, recordDir, recorderFile, records.top),
+        displayedArgv: partial ? [...command, `（候補${files.length}件）`, ...options] : argv,
+        env: withTemporaryDirectory(recorder.recorderEnv(process.env, recordDir, recorderFile, records.top), temporary),
         allowFailure: true
       });
       const { code, signal } = outcome;
       if (signal !== null) {
-        assert9.fail(`検査失敗または取消: ${signal}`);
+        assert10.fail(`検査失敗または取消: ${signal}`);
       }
-      const recorded = new Map([...await recorder.readRecords(recordDir)].map(([owner, inputs]) => [
-        repoPath(root, owner),
-        records.inputsOf(inputs)
-      ]));
-      const usable = await apply(report, files, partial, recorded, outcome);
-      if (code !== 0) {
+      const recorded = new Map;
+      for (const [owner, inputs] of await recorder.readRecords(recordDir, temporary)) {
+        const file = repoPath(root, owner);
+        recorded.set(file, records.inputsOf(file, inputs));
+      }
+      const results = await apply(report, files, partial, recorded, outcome);
+      const usable = results !== undefined;
+      if (batch !== "audit") {
+        reasons?.collect(files, results, partial, ready.kind === "all");
+      }
+      if (code !== 0 && (!audit || !usable)) {
         settled = usable;
-        assert9.fail(`検査失敗または取消: ${code}`);
+        assert10.fail(`検査失敗または取消: ${code}`);
       }
+      failed ||= code !== 0;
     };
     try {
-      await runBatch(retry ?? quality, retry ? 1 : 0);
-      if (!retry && ready.kind === "some") {
+      const partial = !retry && ready.files.length > 0 && ready.files.length < quality.length;
+      if (partial) {
+        await runBatch(quality, "changed");
         const remaining = ready.files.filter((file) => states.get(file) === "keepPrevious");
         if (remaining.length > 0) {
-          await runBatch(remaining, 1);
+          await runBatch(remaining, "selected");
         }
+      } else if (ready.files.length > 0) {
+        await runBatch(retry ?? quality, "selected");
       }
       const executed = [...states.values()].filter((update) => update !== "keepPrevious");
-      console.log(`quality選択: ${executed.length}件（Bunの実行結果と補完依存の和集合）`);
-      assert9(executed.length > 0, "候補0件: 関連テストがありません");
-      const allSkipped = executed.every((update) => update === "dropRecord");
-      assert9(!allSkipped, "未実行: 選択したテストがすべてskipされています");
+      if (audit) {
+        await auditOutside(quality, states, runBatch);
+        assert10(!failed, "--audit でテストが失敗しました");
+      } else {
+        console.log(`quality選択: ${executed.length}件（Bunの実行結果と補完依存の和集合）`);
+      }
+      assert10(states.size > 0, "候補0件: 関連テストがありません");
+      const allSkipped = (executed.length ? executed : [...states.values()]).every((update) => update === "dropRecord");
+      assert10(!allSkipped, "未実行: 選択したテストがすべてskipされています");
       settled = true;
     } finally {
       try {
-        if (!retry || settled) {
-          records.save(states, await changedAfterRun(root, mergeBaseCommit), settled);
+        if (!audit && (!retry || settled)) {
+          records.save(states, await changedAfterRun(root, ctx.changes), settled);
         }
       } finally {
         await rm2(dir, { recursive: true, force: true });
+        reasons?.show();
       }
     }
   });
 }
-import assert10 from "node:assert/strict";
-import { spawn, spawnSync as spawnSync2 } from "node:child_process";
-import { constants } from "node:os";
+import assert11 from "node:assert/strict";
+import { spawn, spawnSync as spawnSync3 } from "node:child_process";
+import { constants as constants2 } from "node:os";
 function isSignal(value) {
-  return typeof value === "string" && Object.hasOwn(constants.signals, value);
+  return typeof value === "string" && Object.hasOwn(constants2.signals, value);
 }
 function exitStatus(value) {
   assertObject(value);
   const { code, signal } = value;
   const invalid = "監視プロセスから届いたコマンドの終わり方が不正です";
-  assert10(code === null || typeof code === "number" && Number.isSafeInteger(code), invalid);
-  assert10(signal === null || isSignal(signal), invalid);
+  assert11(code === null || typeof code === "number" && Number.isSafeInteger(code), invalid);
+  assert11(signal === null || isSignal(signal), invalid);
   return { code, signal };
 }
 function sendToParent(message) {
@@ -1490,7 +2038,7 @@ function sendToParent(message) {
 class FailureAlreadyReported extends Error {
 }
 var reportedFailureExitCode = 79;
-var cancellationSignals = [
+var cancellationSignals2 = [
   "SIGINT",
   "SIGTERM",
   "SIGHUP"
@@ -1499,7 +2047,7 @@ var sigkillAfterCancelMs = 1000;
 var pipeCloseWaitMs = 1000;
 function commandRunner(runtime, retryCommand) {
   return async (argv, options = {}) => {
-    assert10(argv[0] !== undefined && argv[0] !== "", "実行コマンドがありません");
+    assert11(argv[0] !== undefined && argv[0] !== "", "実行コマンドがありません");
     const {
       cwd = process.cwd(),
       env = process.env,
@@ -1536,7 +2084,7 @@ function keepMonitoringAfterParentPipeCloses() {
   }
 }
 async function runMonitor() {
-  assert10(process.connected && typeof process.send === "function", "内部の検査監視には親とのIPC接続が必要です");
+  assert11(process.connected && typeof process.send === "function", "内部の検査監視には親とのIPC接続が必要です");
   const input = await new Promise((done, fail) => {
     const disconnected = () => {
       process.off("message", received);
@@ -1551,13 +2099,13 @@ async function runMonitor() {
   });
   assertObject(input);
   const { argv, env, allowFailure = false, relayStdout } = input;
-  assert10(typeof allowFailure === "boolean");
-  assert10(typeof relayStdout === "boolean");
-  assert10(Array.isArray(argv) && argv.length > 0 && argv.every((arg) => typeof arg === "string"));
+  assert11(typeof allowFailure === "boolean");
+  assert11(typeof relayStdout === "boolean");
+  assert11(Array.isArray(argv) && argv.length > 0 && argv.every((arg) => typeof arg === "string"));
   const environment = stringRecord(env);
   process.stderr.on("error", keepMonitoringAfterParentPipeCloses);
   const [command, ...args] = argv;
-  assert10(command !== undefined && command !== "", "実行コマンドがありません");
+  assert11(command !== undefined && command !== "", "実行コマンドがありません");
   await superviseCommand(command, args, {
     stdio: ["inherit", relayStdout ? "pipe" : "inherit", "pipe"],
     cwd: process.cwd(),
@@ -1569,18 +2117,18 @@ function commandResult(result, failure, cancelledBy, output, allowFailure, child
     throw result.error;
   }
   if (failure !== undefined) {
-    assert10.fail(`子プロセスの終了を確認できません: ${String(failure.error)}`);
+    assert11.fail(`子プロセスの終了を確認できません: ${String(failure.error)}`);
   }
   if (timedOut && cancelledBy === undefined) {
     return { ...output, code: null, signal: null, timedOut };
   }
-  const failed = allowFailure ? cancellationSignals.some((signal) => signal === result.signal) : result.code !== 0;
+  const failed = allowFailure ? cancellationSignals2.some((signal) => signal === result.signal) : result.code !== 0;
   if (cancelledBy !== undefined || failed) {
     if (childReports && result.code === reportedFailureExitCode) {
       throw new FailureAlreadyReported("監視プロセスが診断を表示しました");
     }
     const reason = cancelledBy ?? result.signal ?? result.code;
-    assert10.fail(`検査失敗または取消: ${reason}`);
+    assert11.fail(`検査失敗または取消: ${reason}`);
   }
   if (result.signal !== null) {
     console.error(`コマンドが${result.signal}で終わりました`);
@@ -1588,7 +2136,7 @@ function commandResult(result, failure, cancelledBy, output, allowFailure, child
   if (!childReports) {
     return { ...output, code: result.code, signal: result.signal, timedOut };
   }
-  assert10(reported, "監視プロセスからコマンドの終わり方が届きません");
+  assert11(reported, "監視プロセスからコマンドの終わり方が届きません");
   return { ...output, ...reported, timedOut };
 }
 function signalProcessGroup(pgid, signal, kill = (pid, sent) => process.kill(pid, sent), readProcessList = listProcesses) {
@@ -1619,11 +2167,11 @@ function deniedGroupFailure(pgid, error, readProcessList) {
   }
 }
 function listProcesses() {
-  const result = spawnSync2("ps", ["-A", "-o", "pid=,pgid=,stat="], { encoding: "utf8" });
+  const result = spawnSync3("ps", ["-A", "-o", "pid=,pgid=,stat="], { encoding: "utf8" });
   if (result.error) {
     throw result.error;
   }
-  assert10(result.status === 0, `psが${result.signal ?? result.status}で終わりました: ${result.stderr.trim()}`);
+  assert11(result.status === 0, `psが${result.signal ?? result.status}で終わりました: ${result.stderr.trim()}`);
   return result.stdout;
 }
 function countLiveMembers(processList, pgid) {
@@ -1660,7 +2208,7 @@ function drainRelay(output) {
 }
 async function superviseCommand(executable, args, options, command) {
   const monitorsParent = !("message" in command);
-  assert10(!monitorsParent || process.connected, "検査の開始前に親との接続が切れました");
+  assert11(!monitorsParent || process.connected, "検査の開始前に親との接続が切れました");
   let firstFailure;
   const stop = (child, signal) => {
     if (child.pid === undefined) {
@@ -1710,7 +2258,7 @@ async function superviseCommand(executable, args, options, command) {
       cancel("SIGKILL");
     }
   };
-  for (const signal of cancellationSignals) {
+  for (const signal of cancellationSignals2) {
     process.on(signal, cancel);
   }
   if (monitorsParent) {
@@ -1744,7 +2292,7 @@ async function superviseCommand(executable, args, options, command) {
           }
         }, pipeCloseWaitMs);
       });
-      assert10(child.stderr);
+      assert11(child.stderr);
       child.stderr.setEncoding("utf8");
       child.stderr.on("data", (chunk) => {
         if (!process.stderr.destroyed) {
@@ -1785,7 +2333,7 @@ async function superviseCommand(executable, args, options, command) {
     }
     return output;
   } finally {
-    for (const signal of cancellationSignals) {
+    for (const signal of cancellationSignals2) {
       process.off(signal, cancel);
     }
     process.off("disconnect", terminate);
@@ -1797,82 +2345,82 @@ async function superviseCommand(executable, args, options, command) {
     }
   }
 }
-import assert14 from "node:assert/strict";
-import { execFile as execFile2, spawn as spawn2, spawnSync as spawnSync3 } from "node:child_process";
+import assert17 from "node:assert/strict";
+import { execFile as execFile2, spawn as spawn2 } from "node:child_process";
 import { once } from "node:events";
 import {
   appendFileSync,
-  existsSync as existsSync8,
-  mkdirSync as mkdirSync3,
-  readFileSync as readFileSync5,
-  realpathSync as realpathSync4,
-  rmSync as rmSync4,
-  writeFileSync as writeFileSync4
+  existsSync as existsSync9,
+  mkdirSync as mkdirSync5,
+  readFileSync as readFileSync9,
+  realpathSync as realpathSync7,
+  rmSync as rmSync6,
+  writeFileSync as writeFileSync9
 } from "node:fs";
-import { dirname as dirname8, join as join14, posix as posix4, relative as relative4, resolve as resolve5, sep as sep4 } from "node:path";
-import { isDeepStrictEqual, parseArgs, promisify } from "node:util";
-import { fileURLToPath as fileURLToPath2 } from "node:url";
-import assert11 from "node:assert/strict";
+import { dirname as dirname9, join as join18, relative as relative5, resolve as resolve8, sep as sep4 } from "node:path";
+import { isDeepStrictEqual as isDeepStrictEqual6, parseArgs, promisify } from "node:util";
+import { fileURLToPath as fileURLToPath5 } from "node:url";
+import assert12 from "node:assert/strict";
 import {
-  realpathSync as realpathSync3,
+  realpathSync as realpathSync4,
   fchmodSync,
-  lstatSync as lstatSync2,
-  readFileSync as readFileSync3,
-  writeFileSync as writeFileSync3,
-  renameSync as renameSync2,
-  rmSync as rmSync2,
+  lstatSync as lstatSync3,
+  readFileSync as readFileSync4,
+  writeFileSync as writeFileSync4,
+  renameSync as renameSync3,
+  rmSync as rmSync3,
   openSync,
   closeSync
 } from "node:fs";
-import { dirname as dirname6, join as join12, posix as posix3 } from "node:path";
+import { dirname as dirname7, join as join13, posix as posix3 } from "node:path";
 function contents(path) {
-  const stat = lstatSync2(path, { throwIfNoEntry: false });
+  const stat = lstatSync3(path, { throwIfNoEntry: false });
   if (!stat) {
     return null;
   }
-  assert11(stat.isFile() && stat.nlink === 1, `通常のファイルだけを変更できます: ${path}`);
-  const bytes = readFileSync3(path);
+  assert12(stat.isFile() && stat.nlink === 1, `通常のファイルだけを変更できます: ${path}`);
+  const bytes = readFileSync4(path);
   const text = bytes.toString("utf8");
-  assert11(Buffer.from(text).equals(bytes), `UTF-8のファイルが必要です: ${path}`);
+  assert12(Buffer.from(text).equals(bytes), `UTF-8のファイルが必要です: ${path}`);
   return text;
 }
 function replace(path, before, after, mode) {
   const lock = path + ".rein-lock";
-  const originalMode = mode ?? lstatSync2(path, { throwIfNoEntry: false })?.mode;
+  const originalMode = mode ?? lstatSync3(path, { throwIfNoEntry: false })?.mode;
   const fd = openSync(lock, "wx", 384);
   let moved = false;
   try {
     if (after !== null) {
-      writeFileSync3(fd, after);
+      writeFileSync4(fd, after);
       if (originalMode !== undefined) {
         fchmodSync(fd, originalMode & 511);
       }
     }
-    assert11(contents(path) === before, `実行中にファイルが変わりました: ${path}`);
+    assert12(contents(path) === before, `実行中にファイルが変わりました: ${path}`);
     if (after === null) {
-      rmSync2(path);
+      rmSync3(path);
     } else {
-      renameSync2(lock, path);
+      renameSync3(lock, path);
       moved = true;
     }
   } finally {
     closeSync(fd);
     if (!moved) {
-      rmSync2(lock, { force: true });
+      rmSync3(lock, { force: true });
     }
   }
 }
 function acceptMutation(root, key, reason) {
-  const path = join12(root, mutantsRecordFile);
+  const path = join13(root, mutantsRecordFile);
   const before = contents(path);
   const records = JSON.parse(before ?? "{}");
-  assert11(isRecord(records), `${mutantsRecordFile}の形式が不正です`);
+  assert12(isRecord(records), `${mutantsRecordFile}の形式が不正です`);
   for (const [name, entry] of Object.entries(records)) {
-    assert11(isRecord(entry) && typeof entry.reason === "string", `記録の理由を読めません: ${name}`);
+    assert12(isRecord(entry) && typeof entry.reason === "string", `記録の理由を読めません: ${name}`);
   }
   if (Object.hasOwn(records, key)) {
     const previous = records[key];
-    assert11(isRecord(previous) && previous.reason === reason, `別の理由で記録されています: ${key}`);
+    assert12(isRecord(previous) && previous.reason === reason, `別の理由で記録されています: ${key}`);
     return { added: false };
   }
   const prefix = before?.trimEnd().slice(0, -1).trimEnd() ?? "{";
@@ -1885,31 +2433,31 @@ function acceptMutation(root, key, reason) {
 }
 var lintFile = /(?:^|\/)(?:\.(?:oxlint|eslint)rc(?:\.[\w]+)?|(?:eslint|oxlint)\.config\.[\w]+|biome\.jsonc?|sgconfig\.ya?ml)$|(?:^|\/)(?:ast-grep|rules|rule-tests)\/.+\.ya?ml$/;
 function checkLocation(path) {
-  assert11(realpathSync3(dirname6(path)) === dirname6(path), `リンク先には書き込めません: ${path}`);
+  assert12(realpathSync4(dirname7(path)) === dirname7(path), `リンク先には書き込めません: ${path}`);
 }
 function plannedEdits(root, kind, file) {
   const edits = readJson(file);
-  assert11(Array.isArray(edits) && edits.length > 0, "空でない差分の配列が必要です");
+  assert12(Array.isArray(edits) && edits.length > 0, "空でない差分の配列が必要です");
   const globs = kind === "tests" ? readConfig(root).testGlobs : undefined;
   const paths = new Set;
   return edits.map((edit) => {
     assertObject(edit);
     const { path, before, after } = edit;
-    assert11(nonblank(path) && posix3.normalize(path) === path && !paths.has(path), "差分のパスが不正か重複しています");
+    assert12(nonblank(path) && posix3.normalize(path) === path && !paths.has(path), "差分のパスが不正か重複しています");
     paths.add(path);
     assertRepoRelativePath(path);
-    assert11(!/(^|\/)(\.git|\.github|node_modules)(\/|$)/i.test(path), `変更できないパスです: ${path}`);
-    assert11(globs ? matchesAny(path, globs) && after !== null : lintFile.test(path), `対象外の変更です: ${path}`);
-    assert11((before === null || typeof before === "string") && (after === null || typeof after === "string") && before !== after, "beforeとafterには変更前後の全文か不在を表すnullが必要です");
-    const target = join12(root, path);
+    assert12(!/(^|\/)(\.git|\.github|node_modules)(\/|$)/i.test(path), `変更できないパスです: ${path}`);
+    assert12(globs ? matchesAny(path, globs) && after !== null : lintFile.test(path), `対象外の変更です: ${path}`);
+    assert12((before === null || typeof before === "string") && (after === null || typeof after === "string") && before !== after, "beforeとafterには変更前後の全文か不在を表すnullが必要です");
+    const target = join13(root, path);
     checkLocation(target);
-    assert11(contents(target) === before, `変更前の内容が一致しません: ${path}`);
+    assert12(contents(target) === before, `変更前の内容が一致しません: ${path}`);
     return {
       path,
       target,
       before,
       after,
-      mode: lstatSync2(target, { throwIfNoEntry: false })?.mode
+      mode: lstatSync3(target, { throwIfNoEntry: false })?.mode
     };
   });
 }
@@ -1923,7 +2471,7 @@ function restore(edits) {
       conflicts.push(errorMessage(error));
     }
   }
-  assert11(conflicts.length === 0, `復元できない変更があります: ${conflicts.join("、")}`);
+  assert12(conflicts.length === 0, `復元できない変更があります: ${conflicts.join("、")}`);
 }
 async function withEdits(root, kind, file, check) {
   if (file === undefined) {
@@ -1941,7 +2489,7 @@ async function withEdits(root, kind, file, check) {
     const result = await check(edits.map(({ path }) => path));
     for (const { target, after } of edits) {
       checkLocation(target);
-      assert11(contents(target) === after, `検査中にファイルが変わりました: ${target}`);
+      assert12(contents(target) === after, `検査中にファイルが変わりました: ${target}`);
     }
     keep = process.exitCode === undefined || process.exitCode === 0;
     return result;
@@ -1951,138 +2499,11 @@ async function withEdits(root, kind, file, check) {
     }
   }
 }
-import assert12 from "node:assert/strict";
-import { existsSync as existsSync7, mkdirSync as mkdirSync2, mkdtempSync, readFileSync as readFileSync4, rmSync as rmSync3 } from "node:fs";
-import { dirname as dirname7, join as join13, resolve as resolve4 } from "node:path";
-function pendingPath(root) {
-  return resolve4(root, gitText(root, ["rev-parse", "--git-dir"]).trim(), "rein/pending-pr.json");
-}
-function requireSettled(root) {
-  const path = pendingPath(root);
-  assert12(!existsSync7(path), `PR作成が未完了です。同じimprove prを再実行してください: ${path}`);
-}
-function worktreeTree(root, dir) {
-  const tmp = mkdtempSync(join13(dir, "pr-"));
-  try {
-    const env = { ...process.env, GIT_INDEX_FILE: join13(tmp, "index") };
-    assert12(gitOutput(root, ["read-tree", "HEAD"], env) !== undefined, "HEADを読めません");
-    assert12(gitOutput(root, ["add", "--all", "--", ":/"], env) !== undefined, "変更を読めません");
-    const tree = gitOutput(root, ["write-tree"], env);
-    assert12(nonblank(tree), "変更の内容を記録できません");
-    return tree;
-  } finally {
-    rmSync3(tmp, { recursive: true, force: true });
-  }
-}
-function resume(text, request, prefix) {
-  const saved = JSON.parse(text);
-  assertObject(saved);
-  const { branch, original, parent, tree, index, commit } = saved;
-  assert12(saved.request === request, "未完了のPRと引数・本文・取り込み先・originが一致しません");
-  assert12(nonblank(branch) && branch.startsWith(prefix) && /^\d{14}$/.test(branch.slice(prefix.length)) && typeof original === "string" && nonblank(parent) && nonblank(tree) && nonblank(index) && (commit === undefined || nonblank(commit)), "PRの再開記録を読めません");
-  return { branch, original, parent, tree, index, request, commit };
-}
-function commitChanges(root, saved, title) {
-  const { branch, parent, tree } = saved;
-  const current = gitText(root, ["branch", "--show-current"]).trim();
-  const head = gitText(root, ["rev-parse", "HEAD"]).trim();
-  if (current !== branch) {
-    assert12(saved.commit === undefined && current === saved.original && head === parent, "再開するbranchと一致しません");
-    gitText(root, ["switch", "--create", branch]);
-  }
-  if (head === parent && saved.commit === undefined) {
-    gitText(root, ["add", "--all", "--", ":/"]);
-    assert12(gitText(root, ["write-tree"]).trim() === tree, "commit前に差分が変わりました");
-    gitText(root, ["commit", "--message", title]);
-  }
-  const commit = gitText(root, ["rev-parse", "HEAD"]).trim();
-  assert12(saved.commit === undefined || saved.commit === commit, "再開するcommitと一致しません");
-  assert12(gitText(root, ["log", "-1", "--format=%P%n%T%n%B"]).trim() === `${parent}
-${tree}
-${title.trim()}`, "commitの親・内容・題が変わっています");
-  assert12(!gitText(root, ["status", "--porcelain"]), "commit後に新しい変更があります");
-  return commit;
-}
-function preparePullRequest(root, prefix, title, requestData) {
-  const path = pendingPath(root);
-  mkdirSync2(dirname7(path), { recursive: true });
-  const request = sha256(JSON.stringify([
-    root,
-    prefix,
-    title,
-    gitText(root, ["remote", "get-url", "origin"]),
-    gitText(root, ["remote", "get-url", "--push", "origin"]),
-    ...requestData
-  ]));
-  const previous = existsSync7(path) ? readFileSync4(path, "utf8") : null;
-  const tree = worktreeTree(root, dirname7(path));
-  const saved = previous === null ? {
-    branch: prefix + new Date().toISOString().replaceAll(/\D/g, "").slice(0, 14),
-    index: gitText(root, ["write-tree"]).trim(),
-    original: gitText(root, ["branch", "--show-current"]).trim(),
-    parent: gitText(root, ["rev-parse", "HEAD"]).trim(),
-    tree,
-    request
-  } : resume(previous, request, prefix);
-  assert12(saved.tree === tree, "未完了のPRと作業ツリーの内容が一致しません");
-  const index = gitText(root, ["write-tree"]).trim();
-  assert12(index === saved.index || index === tree, "ステージ済みの内容が変わったため再開しません");
-  if (previous === null) {
-    replace(path, null, JSON.stringify(saved));
-  }
-  const commit = commitChanges(root, saved, title);
-  if (saved.commit === undefined) {
-    replace(path, previous ?? JSON.stringify(saved), JSON.stringify({ ...saved, commit }));
-  }
-  const branch = saved.branch;
-  const remote = gitText(root, ["ls-remote", "--heads", "origin", `refs/heads/${branch}`]).trim();
-  assert12(remote === "" || remote === `${commit}	refs/heads/${branch}`, "originのbranchが別のcommitを指しています");
-  return { path, branch, commit, resuming: previous !== null, needsPush: remote === "" };
-}
 import assert13 from "node:assert/strict";
-async function changesOutsideImprovement(root, config) {
-  const changes = await changesWithStatus(root, comparisonBase(root, config));
-  return changes.flatMap(({ status, path }) => {
-    if (path.startsWith("../")) {
-      return [`${path}（package.jsonのディレクトリの外の変更）`];
-    }
-    if (path.startsWith(".github/")) {
-      return [`${path}（.github/の下の変更）`];
-    }
-    if (status === "A") {
-      return [];
-    }
-    if (status === "D") {
-      return [`${path}（比較元にあるファイルの削除）`];
-    }
-    const editable = status === "M" && (path === mutantsRecordFile || matchesAny(path, config.testGlobs));
-    return editable ? [] : [`${path}（テストのファイルと${mutantsRecordFile}の外の変更）`];
-  });
-}
-async function assertNoChangesOutsideImprovement(root, config) {
-  const outside = await changesOutsideImprovement(root, config);
-  assert13(outside.length === 0, `改善の処理が変えてよいファイルの外の変更があります: ${outside.join(", ")}`);
-}
-var forms = {
-  start: "start <tests|lint>",
-  findings: "findings",
-  accept: "accept --key <鍵> --reason <理由>",
-  review: "review <収集結果> --items <起点候補>",
-  diagnose: "diagnose <件数>",
-  verify: "verify <モジュール> --key <鍵> [--items <差分>]",
-  apply: "apply lint --items <差分> -- <検査>",
-  scan: "scan --module <モジュール> [--timeout-ms <ミリ秒>]",
-  count: "count <収集結果> --items <指摘>",
-  "ast-grep-init": "ast-grep-init",
-  body: "body <tests|lint|review|report>",
-  pr: "pr <tests|lint> --title <題> --body-file <本文のファイル> [--path <変えたパス>]...",
-  run: "run <tests|lint> [--module <モジュールのpathspec>]... -- <エージェントのコマンド>",
-  finish: "finish tests --exit <0|1>",
-  finishLint: "finish lint --exit <0|1> --body-file <報告のファイル>"
-};
-var usage = `improveは${Object.values(forms).map((form) => `「improve ${form}」`).join("か")}の形で呼びます`;
-var branchPrefixes = { tests: "rein/improve-tests-", lint: "rein/improve-lint-" };
-var requiredScripts = { tests: "mutation", lint: "check:feedback" };
+import { existsSync as existsSync7, mkdirSync as mkdirSync3, mkdtempSync as mkdtempSync2, readFileSync as readFileSync5, rmSync as rmSync4, writeFileSync as writeFileSync5 } from "node:fs";
+import { dirname as dirname8, join as join14, posix as posix4, resolve as resolve4 } from "node:path";
+import { spawnSync as spawnSync4 } from "node:child_process";
+import { isDeepStrictEqual as isDeepStrictEqual2 } from "node:util";
 var astGrepPackage = "@ast-grep/cli";
 var astGrepConfig = "sgconfig.yml";
 var astGrepDirectories = {
@@ -2113,6 +2534,524 @@ var lintCommands = {
     install: ["add", "--dev", "--exact", "--trust", astGrepPackage]
   }
 };
+function initAstGrep(root, manager) {
+  if (existsSync7(join14(root, astGrepConfig))) {
+    return { created: false };
+  }
+  const feedback = packageScripts(root)["check:feedback"];
+  assert13(typeof feedback === "string", "package.jsonのscriptsにcheck:feedbackがありません");
+  const installed = spawnSync4(manager, lintCommands[manager].install, {
+    cwd: root,
+    stdio: ["ignore", 2, 2]
+  });
+  assert13(installed.status === 0, `${astGrepPackage}を入れられません。何も足していません`);
+  const packagePath = join14(root, "package.json");
+  const pkg = readObject(packagePath);
+  const scripts = {
+    ...isRecord(pkg.scripts) ? pkg.scripts : {},
+    "check:feedback": astGrepScanBeforeFeedback + feedback
+  };
+  writeFileSync5(packagePath, `${JSON.stringify({ ...pkg, scripts }, null, 2)}
+`);
+  const { ruleDirectory, testDirectory } = astGrepDirectories;
+  mkdirSync3(join14(root, ruleDirectory), { recursive: true });
+  mkdirSync3(join14(root, testDirectory), { recursive: true });
+  writeFileSync5(join14(root, astGrepConfig), `ruleDirs:
+  - ${ruleDirectory}
+testConfigs:
+  - testDir: ${testDirectory}
+`);
+  return { created: true, ...astGrepDirectories };
+}
+function withoutAstGrepSetup(pkg, feedbackAtHead) {
+  const devDependencies = Object.fromEntries(Object.entries(isRecord(pkg.devDependencies) ? pkg.devDependencies : {}).filter(([name]) => name !== astGrepPackage));
+  const scripts = isRecord(pkg.scripts) ? pkg.scripts : {};
+  const trusted = Array.isArray(pkg.trustedDependencies) ? pkg.trustedDependencies : [];
+  return {
+    ...pkg,
+    devDependencies,
+    scripts: {
+      ...scripts,
+      "check:feedback": scripts["check:feedback"] === astGrepScanBeforeFeedback + feedbackAtHead ? feedbackAtHead : scripts["check:feedback"]
+    },
+    trustedDependencies: trusted.filter((name) => name !== astGrepPackage).map(String).sort()
+  };
+}
+function lintChangesOutsideDeclared(root, changed, paths) {
+  let installedAstGrep = false;
+  if (changed.includes("package.json")) {
+    const atHead = JSON.parse(gitText(root, ["show", "HEAD:./package.json"]));
+    assertObject(atHead);
+    const now = readObject(join14(root, "package.json"));
+    const feedbackAtHead = isRecord(atHead.scripts) ? atHead.scripts["check:feedback"] : undefined;
+    assert13(typeof feedbackAtHead === "string", "HEADのpackage.jsonのscriptsにcheck:feedbackがありません");
+    assert13(isDeepStrictEqual2(withoutAstGrepSetup(atHead, feedbackAtHead), withoutAstGrepSetup(now, feedbackAtHead)), `package.jsonに、${astGrepPackage}の追加とcheck:feedbackの先頭の「${astGrepScanBeforeFeedback.trim()}」のほかの変更があります`);
+    const has = (pkg) => isRecord(pkg.devDependencies) && (astGrepPackage in pkg.devDependencies);
+    installedAstGrep = has(now) && !has(atHead);
+  }
+  const installFiles = new Set([...lockfileNames, "pnpm-workspace.yaml"]);
+  const declared = new Set(paths);
+  return changed.filter((path) => !declared.has(path) && path !== "package.json" && path !== astGrepConfig && !path.startsWith("ast-grep/") && !(installedAstGrep && installFiles.has(posix4.basename(path))));
+}
+async function checkTestChanges(root) {
+  const config = readConfig(root);
+  const changes = await changesWithStatus(root, comparisonBase(root, config));
+  const outside = changes.flatMap(({ status, path }) => {
+    if (path.startsWith("../")) {
+      return [`${path}（package.jsonのディレクトリの外の変更）`];
+    }
+    if (path.startsWith(".github/")) {
+      return [`${path}（.github/の下の変更）`];
+    }
+    if (status === "A") {
+      return [];
+    }
+    if (status === "D") {
+      return [`${path}（比較元にあるファイルの削除）`];
+    }
+    const editable = status === "M" && (path === mutantsRecordFile || matchesAny(path, config.testGlobs));
+    return editable ? [] : [`${path}（テストのファイルと${mutantsRecordFile}の外の変更）`];
+  });
+  assert13(outside.length === 0, `改善の処理が変えてよいファイルの外の変更があります: ${outside.join(", ")}`);
+}
+var codeFile = /\.(?:[cm]?[jt]s|[jt]sx)$/;
+var configFile = /(?:^|\/)(?:\.[^/]+|[^/]+\.config\.[^/]+)$/;
+async function checkPullRequest(root, kind, manager, paths) {
+  const feedback = spawnSync4(manager, ["run", "check:feedback"], {
+    cwd: root,
+    stdio: ["ignore", 2, 2]
+  });
+  assert13(feedback.status === 0, "check:feedbackが通りません。PRを作りません");
+  if (kind === "tests") {
+    await checkTestChanges(root);
+  }
+  const changed = (await changesWithStatus(root, "HEAD")).map(({ path }) => path);
+  assert13(changed.length > 0, "作業ツリーに変更がありません。PRを作りません");
+  if (kind === "lint") {
+    const normalized = paths.map((path) => posix4.normalize(path));
+    const code = normalized.filter((path) => codeFile.test(path) && !configFile.test(path));
+    assert13(code.length === 0, `--pathに、linterの設定でないコードのファイルがあります: ${code.join(", ")}`);
+    const undeclared = lintChangesOutsideDeclared(root, changed, normalized);
+    assert13(undeclared.length === 0, `--pathに無い変更があります: ${undeclared.join(", ")}`);
+  }
+}
+function pendingPath(root) {
+  return resolve4(root, gitText(root, ["rev-parse", "--git-dir"]).trim(), "rein/pending-pr.json");
+}
+function requireSettled(root) {
+  const path = pendingPath(root);
+  assert13(!existsSync7(path), `PR作成が未完了です。同じimprove prを再実行してください: ${path}`);
+}
+function worktreeTree(root, dir) {
+  const tmp = mkdtempSync2(join14(dir, "pr-"));
+  try {
+    const env = { ...process.env, GIT_INDEX_FILE: join14(tmp, "index") };
+    assert13(gitOutput(root, ["read-tree", "HEAD"], env) !== undefined, "HEADを読めません");
+    assert13(gitOutput(root, ["add", "--all", "--", ":/"], env) !== undefined, "変更を読めません");
+    const tree = gitOutput(root, ["write-tree"], env);
+    assert13(nonblank(tree), "変更の内容を記録できません");
+    return tree;
+  } finally {
+    rmSync4(tmp, { recursive: true, force: true });
+  }
+}
+function resume(text, request, prefix) {
+  const saved = JSON.parse(text);
+  assertObject(saved);
+  const { branch, original, parent, tree, index, commit } = saved;
+  assert13(saved.request === request, "未完了のPRと引数・本文・取り込み先・originが一致しません");
+  assert13(nonblank(branch) && branch.startsWith(prefix) && /^\d{14}$/.test(branch.slice(prefix.length)) && typeof original === "string" && nonblank(parent) && nonblank(tree) && nonblank(index) && (commit === undefined || nonblank(commit)), "PRの再開記録を読めません");
+  return { branch, original, parent, tree, index, request, commit };
+}
+function commitChanges(root, saved, title) {
+  const { branch, parent, tree } = saved;
+  const current = gitText(root, ["branch", "--show-current"]).trim();
+  const head = gitText(root, ["rev-parse", "HEAD"]).trim();
+  if (current !== branch) {
+    assert13(saved.commit === undefined && current === saved.original && head === parent, "再開するbranchと一致しません");
+    gitText(root, ["switch", "--create", branch]);
+  }
+  if (head === parent && saved.commit === undefined) {
+    gitText(root, ["add", "--all", "--", ":/"]);
+    assert13(gitText(root, ["write-tree"]).trim() === tree, "commit前に差分が変わりました");
+    gitText(root, ["commit", "--message", title]);
+  }
+  const commit = gitText(root, ["rev-parse", "HEAD"]).trim();
+  assert13(saved.commit === undefined || saved.commit === commit, "再開するcommitと一致しません");
+  assert13(gitText(root, ["log", "-1", "--format=%P%n%T%n%B"]).trim() === `${parent}
+${tree}
+${title.trim()}`, "commitの親・内容・題が変わっています");
+  assert13(!gitText(root, ["status", "--porcelain"]), "commit後に新しい変更があります");
+  return commit;
+}
+function preparePullRequest(root, prefix, title, requestData) {
+  const path = pendingPath(root);
+  mkdirSync3(dirname8(path), { recursive: true });
+  const request = sha256(JSON.stringify([
+    root,
+    prefix,
+    title,
+    gitText(root, ["remote", "get-url", "origin"]),
+    gitText(root, ["remote", "get-url", "--push", "origin"]),
+    ...requestData
+  ]));
+  const previous = existsSync7(path) ? readFileSync5(path, "utf8") : null;
+  const tree = worktreeTree(root, dirname8(path));
+  const saved = previous === null ? {
+    branch: prefix + new Date().toISOString().replaceAll(/\D/g, "").slice(0, 14),
+    index: gitText(root, ["write-tree"]).trim(),
+    original: gitText(root, ["branch", "--show-current"]).trim(),
+    parent: gitText(root, ["rev-parse", "HEAD"]).trim(),
+    tree,
+    request
+  } : resume(previous, request, prefix);
+  assert13(saved.tree === tree, "未完了のPRと作業ツリーの内容が一致しません");
+  const index = gitText(root, ["write-tree"]).trim();
+  assert13(index === saved.index || index === tree, "ステージ済みの内容が変わったため再開しません");
+  if (previous === null) {
+    replace(path, null, JSON.stringify(saved));
+  }
+  const commit = commitChanges(root, saved, title);
+  if (saved.commit === undefined) {
+    replace(path, previous ?? JSON.stringify(saved), JSON.stringify({ ...saved, commit }));
+  }
+  const branch = saved.branch;
+  const remote = gitText(root, ["ls-remote", "--heads", "origin", `refs/heads/${branch}`]).trim();
+  assert13(remote === "" || remote === `${commit}	refs/heads/${branch}`, "originのbranchが別のcommitを指しています");
+  return { path, branch, commit, resuming: previous !== null, needsPush: remote === "" };
+}
+import assert14 from "node:assert/strict";
+import { readFileSync as readFileSync6, realpathSync as realpathSync5, writeFileSync as writeFileSync6 } from "node:fs";
+import { join as join15, resolve as resolve5 } from "node:path";
+import { fileURLToPath as fileURLToPath2 } from "node:url";
+import { isDeepStrictEqual as isDeepStrictEqual3 } from "node:util";
+function readPlan(root, path) {
+  const { test, module, faults, ...unknown } = readObject(resolve5(root, path));
+  assert14(!Object.keys(unknown).length, "故障定義の未知のキー: " + Object.keys(unknown).join(", "));
+  assert14(nonblank(test) && nonblank(module) && test !== module, "testとmoduleを指定してください");
+  for (const file of [test, module]) {
+    assertRepoRelativePath(file);
+    assert14(!file.split("/").some((part) => part === ".git" || part === "node_modules") && repoPath(root, file) === file, "実ファイルを指定してください: " + file);
+  }
+  const source = readFileSync6(join15(root, module), "utf8");
+  assert14(Array.isArray(faults) && faults.length, "faultsに故障を指定してください");
+  const changes = faults.map((entry, index) => {
+    assertObject(entry);
+    const { from, to, filter, ...extra } = entry;
+    assert14(!Object.keys(extra).length, "故障の未知のキー: " + Object.keys(extra).join(", "));
+    assert14(nonblank(from) && typeof to === "string" && from !== to && (filter === undefined || nonblank(filter)), "故障定義が不正です: " + (index + 1));
+    assert14(source.includes(from) && source.indexOf(from) === source.lastIndexOf(from), "置換箇所は1か所にしてください: " + (index + 1));
+    return { from, to, filter: filter ?? "" };
+  });
+  return { source, request: { test, module, hash: sha256(source), faults: changes } };
+}
+async function checkFaults(root, path, compare) {
+  const config = readConfig(root);
+  assert14(config.runner === "bun" && process.versions.bun, "faultsはBun専用です");
+  const { source, request: plan } = readPlan(root, path);
+  const request = {
+    ...plan,
+    prepare: config.prepare,
+    bunArgs: config.bunArgs,
+    testArgs: config.testArgs
+  };
+  const { test, module } = request;
+  assert14(matchesAny(test, config.testGlobs), "対象テストを指定してください");
+  const before = compare === undefined ? undefined : readObject(resolve5(root, compare));
+  if (before) {
+    assert14(isDeepStrictEqual3(before.request, request), "比較元と検査条件または実装が異なります");
+  }
+  const run = commandRunner(fileURLToPath2(import.meta.url), "improve faults");
+  const { withCopy } = projectCopies(root, withoutGitLocation(process.env), "report.xml");
+  function execute(filter, body) {
+    return withCopy(async (copy) => {
+      const options = { cwd: copy.root, env: copy.env, stdout: "capture" };
+      if (config.prepare.length) {
+        await run(config.prepare, options);
+      }
+      const target = join15(copy.root, module);
+      assert14(realpathSync5(target) === target && readFileSync6(target, "utf8") === source, "写しの実装が異なります");
+      if (body !== source) {
+        writeFileSync6(target, body);
+      }
+      const argv = probeCommand(config, test, copy.report);
+      if (filter) {
+        argv.push("-t", filter);
+      }
+      const { code, signal } = await run(argv, { ...options, allowFailure: true });
+      const result = probeCases(readFileSync6(copy.report, "utf8"), copy.root, test);
+      assert14(!signal && code === (result.failed.length ? 1 : 0), "終了コードとJUnitが一致しません");
+      return result;
+    });
+  }
+  const results = await Array.fromAsync(request.faults, async ({ from, to, filter }, index) => {
+    const normal = await execute(filter, source);
+    assert14(!normal.failed.length, "通常実行で失敗しました: " + normal.failed.join(", "));
+    const result = await execute(filter, source.replace(from, () => to));
+    assert14(isDeepStrictEqual3(result.tests, normal.tests), "故障を入れるとテスト名が変わりました");
+    assert14(result.failed.length, "故障を入れてもテストが通りました: " + (index + 1));
+    return result;
+  });
+  if (before) {
+    assert14(isDeepStrictEqual3(before.results, results), "故障の検出結果が変わりました");
+  }
+  return { request, results };
+}
+import assert15 from "node:assert/strict";
+import { readFileSync as readFileSync7, realpathSync as realpathSync6, writeFileSync as writeFileSync7 } from "node:fs";
+import { join as join16, resolve as resolve6 } from "node:path";
+import { fileURLToPath as fileURLToPath3 } from "node:url";
+import { isDeepStrictEqual as isDeepStrictEqual4 } from "node:util";
+async function measure(root, file, before) {
+  const config = readConfig(root);
+  assert15(config.runner === "bun" && process.versions.bun, "measureはBun専用です");
+  assertRepoRelativePath(file);
+  assert15(!file.split("/").some((part) => part === ".git" || part === "node_modules") && repoPath(root, file) === file && matchesAny(file, config.testGlobs), "対象テストの実ファイルを指定してください");
+  const source = {
+    before: readFileSync7(resolve6(root, before)),
+    after: readFileSync7(join16(root, file))
+  };
+  const run = commandRunner(fileURLToPath3(import.meta.url), "improve measure");
+  const { withCopy } = projectCopies(root, withoutGitLocation(process.env), "report.xml");
+  let tests;
+  const order = ["before", "after", "after", "before", "before", "after"];
+  const runs = await Array.fromAsync(order, async (version) => {
+    const result = await withCopy(async (copy) => {
+      const path = join16(copy.root, file);
+      assert15(realpathSync6(path) === path && readFileSync7(path).equals(source.after), "計測中に対象テストが変わりました");
+      writeFileSync7(path, source[version]);
+      const options = { cwd: copy.root, env: copy.env, stdout: "capture" };
+      if (config.prepare.length) {
+        await run(config.prepare, options);
+        assert15(readFileSync7(path).equals(source[version]), "prepareで対象テストが変わりました");
+      }
+      const argv = probeCommand(config, file, copy.report);
+      const start = performance.now();
+      await run(argv, options);
+      const ms = performance.now() - start;
+      const xml = readFileSync7(copy.report, "utf8");
+      return { ms, tests: probeCases(xml, copy.root, file, "measure").tests };
+    });
+    tests ??= result.tests;
+    assert15(isDeepStrictEqual4(tests, result.tests), "実行したテスト名が一致しません");
+    return { version, ms: result.ms };
+  });
+  const median = (version) => runs.filter((r) => r.version === version).map((r) => r.ms).toSorted((a, b) => a - b)[1];
+  return { file, tests, runs, beforeMs: median("before"), afterMs: median("after") };
+}
+import assert16 from "node:assert/strict";
+import { mkdtempSync as mkdtempSync3, readFileSync as readFileSync8, rmSync as rmSync5, writeFileSync as writeFileSync8, existsSync as existsSync8, mkdirSync as mkdirSync4 } from "node:fs";
+import { tmpdir as tmpdir4 } from "node:os";
+import { join as join17, resolve as resolve7 } from "node:path";
+import { fileURLToPath as fileURLToPath4, pathToFileURL as pathToFileURL3 } from "node:url";
+import { isDeepStrictEqual as isDeepStrictEqual5 } from "node:util";
+async function probe(root, file, command, fault, compare, filter, line) {
+  const config = readConfig(root);
+  assert16(config.runner === "bun" && process.versions.bun, "probeはBun専用です");
+  const [child, ...args] = validatedCommand(root, file, command, config.testGlobs);
+  const request = { file, filter: filter ?? "", command: [child, ...args], fault: fault ?? "all" };
+  const before = compare === undefined ? undefined : readObject(resolve7(root, compare));
+  if (before) {
+    assert16(isDeepStrictEqual5(before.request, request), "比較元と検査条件が異なります");
+  }
+  const run = commandRunner(fileURLToPath4(import.meta.url), "improve probe");
+  if (config.prepare.length) {
+    await run(config.prepare, { stdout: "capture" });
+  }
+  const dir = mkdtempSync3(join17(tmpdir4(), "rein-probe-"));
+  function writePreload(target, log, preload) {
+    const recorder = pathToFileURL3(join17(root, recorderPath)).href;
+    if (target.fault === "value") {
+      writeFileSync8(log + ".ts", `import {probeJson} from ${JSON.stringify(recorder)}; probeJson(${JSON.stringify(log)});`);
+    }
+    if (target.fault === "output") {
+      writeFileSync8(log + ".ts", `import {appendFileSync} from 'node:fs'; process.stdout.write('!rein-invalid!'); appendFileSync(${JSON.stringify(log)},'1');`);
+    }
+    writeFileSync8(preload, `import { probeChild } from ${JSON.stringify(recorder)}; await probeChild(${JSON.stringify([join17(root, child), ...args])},${JSON.stringify(target)},${JSON.stringify(log)},${JSON.stringify(join17(root, file))});`);
+  }
+  async function execute(target, name) {
+    const batch = mkdtempSync3(join17(dir, "run-"));
+    const report = join17(batch, "result.xml");
+    const preload = join17(batch, "inject.ts");
+    const log = join17(batch, "hits");
+    if (target) {
+      writePreload(target, log, preload);
+    }
+    const argv = probeCommand(config, file, report, target ? preload : undefined);
+    if (name !== undefined) {
+      argv.push("-t", "^" + RegExp.escape(name) + "$");
+    } else if (filter !== undefined) {
+      argv.push("-t", filter);
+    }
+    const env = probeEnvironment(batch, target?.fault);
+    const { code, signal } = await run(argv, {
+      stdout: "capture",
+      allowFailure: true,
+      env
+    });
+    assert16(!signal && (code === 0 || code === 1) && existsSync8(report), "テスト結果を取得できません");
+    const { tests, failed } = probeCases(readFileSync8(report, "utf8"), root, file);
+    assert16(code === (failed.length ? 1 : 0), "終了コードとJUnitが一致しません");
+    if (name !== undefined) {
+      assert16(isDeepStrictEqual5(tests, [name]), "単独実行できません: " + name);
+    }
+    if (!target || target.fault === "observe") {
+      assert16(!failed.length, "通常実行で失敗しました: " + failed.join(", "));
+    }
+    const trace = existsSync8(log) ? readFileSync8(log, "utf8") : "";
+    return { tests, failed, trace };
+  }
+  async function check(normal, target) {
+    const { tests, failed, trace } = await execute(target);
+    assert16(isDeepStrictEqual5(normal, tests), "故障を入れるとテスト名が変わりました");
+    const label = `${target.fault} ${target.site}`;
+    assert16(trace.length, "故障を再現できません。対象に故障を入れられませんでした: " + label);
+    assert16(failed.length, "故障を再現できません。故障を入れてもテストが通りました: " + label);
+    const isolated = [];
+    if (target.fault === "copy") {
+      await Array.fromAsync(failed, async (name) => {
+        await execute(undefined, name);
+        const single = await execute(target, name);
+        assert16(single.trace.length && single.failed.length, "単独実行で故障を再現できません: " + name);
+        isolated.push(name);
+      });
+    }
+    return { failed, isolated, hits: trace.length };
+  }
+  try {
+    if (line !== undefined && fault !== undefined) {
+      const { tests } = await execute();
+      const result = await check(tests, { fault, site: line });
+      if (before) {
+        assert16(isDeepStrictEqual5(before.tests, tests) && isDeepStrictEqual5(before.failed, result.failed) && isDeepStrictEqual5(before.isolated, result.isolated), "故障の検出結果が変わりました: " + JSON.stringify(result));
+      }
+      return { request, tests, ...result };
+    }
+    const { tests, trace } = await execute({ fault: "observe" });
+    const targets = probeTargets(trace, fault);
+    const previous = before && previousChecks(before, targets);
+    const checks = await Array.fromAsync(targets, async (target) => ({
+      ...target,
+      ...await check(tests, target)
+    }));
+    if (previous) {
+      assert16(isDeepStrictEqual5(previous.tests, tests) && isDeepStrictEqual5(previous.results, outcomes(checks)), "故障の検出結果が変わりました: " + JSON.stringify(checks));
+    }
+    return { request, tests, checks };
+  } finally {
+    rmSync5(dir, { recursive: true, force: true });
+  }
+}
+function probeTargets(trace, fault) {
+  const sites = new Map;
+  for (const row of trace.trim().split(`
+`).filter(Boolean)) {
+    const event = JSON.parse(row);
+    assertObject(event);
+    assert16(nonblank(event.site), "起動した行を特定できません");
+    const data = sites.get(event.site) ?? { calls: 0, copy: false };
+    data.calls++;
+    data.copy ||= event.copied === true;
+    sites.set(event.site, data);
+  }
+  const targets = [];
+  for (const [site, { calls, copy }] of sites) {
+    if (calls > 1) {
+      targets.push({ site, fault: "repeat" });
+    }
+    if (copy) {
+      targets.push({ site, fault: "copy" });
+    }
+    targets.push({ site, fault: "output" }, { site, fault: "value" });
+  }
+  const selected = fault ? targets.filter((item) => item.fault === fault) : targets;
+  assert16(selected.length, "故障を再現できません。対象の起動条件を確認してください");
+  return selected;
+}
+var outcomes = (items) => items.map((item) => {
+  assertObject(item);
+  return [item.fault, item.failed, item.isolated];
+});
+function previousChecks(before, targets) {
+  assert16(Array.isArray(before.checks), "比較元に自動検査の記録がありません");
+  const results = outcomes(before.checks);
+  const expected = results.map(([fault]) => fault);
+  const actual = targets.map((item) => item.fault);
+  assert16(isDeepStrictEqual5(expected, actual), `故障の検出結果が変わりました。検査対象: ${expected.join(", ")} → ${actual.join(", ")}`);
+  return { tests: before.tests, results };
+}
+function validatedCommand(root, file, command, globs) {
+  const [script, ...args] = command;
+  assert16(script !== undefined && script !== "" && existsSync8(resolve7(root, script)), "子プロセスのスクリプトがありません");
+  const child = repoPath(root, script);
+  assertRepoRelativePath(child);
+  assertRepoRelativePath(file);
+  assert16(matchesAny(file, globs) && repoPath(root, file) === file && existsSync8(join17(root, file)), "対象テストを指定してください");
+  return [child, ...args];
+}
+function trackShellCopies(batch, env) {
+  const bin = join17(batch, "bin");
+  mkdirSync4(bin);
+  writeFileSync8(join17(batch, "hits.copies"), "");
+  const record = [
+    "for dest do :; done",
+    'case "$dest" in /*) ;; *) dest="$PWD/$dest";; esac',
+    'printf "%s\\000" "$dest" >> "$bin/../hits.copies"',
+    ""
+  ];
+  const install = (name, command) => writeFileSync8(join17(bin, name), ["#!/bin/sh", "bin=${0%/*}", ...command, ...record].join(`
+`), {
+    mode: 448
+  });
+  install("cp", [
+    'case "$PATH" in *"$bin:"*) ;; *) exit 127;; esac',
+    'PATH=${PATH%%"$bin:"*}${PATH#*"$bin:"}',
+    'command cp "$@" || exit "$?"'
+  ]);
+  install("absolute-cp", ['"$@" || exit "$?"']);
+  env.PATH = bin + ":" + (env.PATH ?? "/usr/bin:/bin");
+}
+function probeEnvironment(batch, fault) {
+  const temporary = join17(batch, "tmp");
+  mkdirSync4(temporary);
+  const env = withTemporaryDirectory(process.env, temporary);
+  if (process.platform !== "win32" && (fault === "observe" || fault === "copy")) {
+    trackShellCopies(batch, env);
+  }
+  return env;
+}
+var forms = {
+  start: "start <tests|lint>",
+  measure: "measure <テスト> --before <退避したテスト>",
+  faults: "faults <定義.json> [--compare <比較元>]",
+  probe: "probe <テスト> [--fault <repeat|copy|output|value> [--at <行番号>]] [--filter <正規表現>] [--compare <比較元>] -- <子スクリプト> [引数...]",
+  startSpeed: "start speed",
+  findings: "findings",
+  accept: "accept --key <鍵> --reason <理由>",
+  review: "review <収集結果> --items <起点候補>",
+  diagnose: "diagnose <件数>",
+  verify: "verify <モジュール> --key <鍵> [--items <差分>]",
+  apply: "apply lint --items <差分> -- <検査>",
+  scan: "scan --module <モジュール> [--timeout-ms <ミリ秒>]",
+  count: "count <収集結果> --items <指摘>",
+  "ast-grep-init": "ast-grep-init",
+  body: "body <tests|lint|review|report>",
+  prTests: "pr tests --title <題> --body-file <本文のファイル>",
+  prLint: "pr lint --title <題> --body-file <本文のファイル> [--path <自分で変えた設定>]...",
+  runTests: "run tests --module <pathspec> [--module <pathspec>]... -- <エージェントのコマンド>",
+  runLint: "run lint -- <エージェントのコマンド>",
+  finish: "finish tests --exit <0|1>",
+  finishLint: "finish lint --exit <0|1> --body-file <報告のファイル>"
+};
+function usage(action, kind) {
+  const all = Object.values(forms);
+  const matches = all.filter((form) => form.split(" ")[0] === action);
+  const exact = matches.find((form) => form.split(" ")[1] === kind);
+  const choices = matches.length ? matches : all;
+  return `improveは${(exact === undefined ? choices : [exact]).map((form) => `「improve ${form}」`).join("か")}の形で呼びます`;
+}
+var branchPrefixes = { tests: "rein/improve-tests-", lint: "rein/improve-lint-" };
+var requiredScripts = { tests: "mutation", lint: "check:feedback" };
 var bodySections = {
   tests: [
     ["埋めた壊し方", "鍵、パスと行、規則、置き換えの前後、足したテスト、--keyで確かめたverdict"],
@@ -2186,7 +3125,7 @@ function assertBodyFilled(body, kind) {
     candidate,
     found: bodyProblems(body, candidate)
   }));
-  assert14(problems.some(({ found }) => found.length === 0), `PRの本文が「improve body」の雛形の節を持っていません
+  assert17(problems.some(({ found }) => found.length === 0), `PRの本文が「improve body」の雛形の節を持っていません
 ${problems.map(({ candidate, found }) => `improve body ${candidate}: ${found.join("、")}`).join(`
 `)}`);
 }
@@ -2206,7 +3145,7 @@ async function ghJson(root, args) {
   return JSON.parse(await gh(root, args));
 }
 function records(value, message = "ghの出力が配列ではありません") {
-  assert14(Array.isArray(value), message);
+  assert17(Array.isArray(value), message);
   return value.map((entry) => {
     assertObject(entry);
     return entry;
@@ -2215,34 +3154,38 @@ function records(value, message = "ghの出力が配列ではありません") {
 var text = (value) => typeof value === "string" ? value : "";
 var login = (value) => isRecord(value) ? text(value.login) : "";
 async function defaultBranch(root) {
-  const name = await gh(root, [
-    "repo",
-    "view",
-    "--json",
-    "defaultBranchRef",
-    "--jq",
-    ".defaultBranchRef.name"
-  ]);
-  return name.trim();
+  const args = ["repo", "view", "--json", "defaultBranchRef", "--jq", ".defaultBranchRef.name"];
+  return (await gh(root, args)).trim();
+}
+function speedPlan(root) {
+  const { runner, mutation } = readConfig(root);
+  assert17(runner === "bun", "テストの高速化にはBunの--explainと--auditが必要です");
+  const scripts = packageScripts(root);
+  assert17(mutation && typeof scripts.mutation === "string", "検出力を比較するにはmutationを接続してください");
+  assert17(typeof scripts["check:affected"] === "string", "check:affectedを接続してください");
+  return {
+    proceed: true,
+    steps: [
+      "ローカルでテストの重複した準備を減らすか、独立したケースを並列に実行する。既存の差分を保ち、commit・PRは作らない。編集前に失敗したら変更せず原因を報告する。",
+      "差分があれば bun run check:affected --explain --audit。差分がなければ REIN_FULL=1 bun run check:affected --explain。指定範囲で時間のかかる1ファイルを読み、重複する準備、独立したケース、検査対象の実装を特定する。複数のテストで同じCLI起動が遅い場合は、起動時の処理を単独で測る。本体に原因があれば本体を編集せず、根拠と改善案を報告して止める。根拠がなければ変更しない。",
+      "対象テストを単独で実行して成功を確認し、編集前の作業ファイルをcheckout外に退避する。テスト対象の本体ごとに bun run mutation <モジュール> が成功した直後に .rein-records/mutator/report/mutation.json を別々に退避する。子プロセス内の本体で全件が未到達なら、導入先の故障定義がある場合だけ bun scripts/rein/runtime.mjs improve faults <定義.json> の標準出力をcheckout外に保存して代用する。検出済みの故障が0件なら編集しない。",
+      "Bun の子プロセスをまとめる前に bun scripts/rein/runtime.mjs improve probe <テスト> -- <子スクリプト> [引数の先頭...] の標準出力をcheckout外に保存する。呼び出し元ごとに2回目以降、コピー先（単独実行も照合）、出力破損、JSONの値の変更を自動で試す。編集後は -- の前に --compare <保存先> を追加して失敗するテスト名を照合する。追えない条件は一時コピーで比べる。",
+      "実装・選択設定・検査内容を変えず、共有するのは不変の準備結果だけにする。並列数を増やす前に負荷と上限を示して利用者に確認する。許可を得たら、まず独立した2組を別々の一時領域で実行し、片方が失敗しても両方の後片付けを待って失敗を伝える。",
+      "編集後は bun scripts/rein/runtime.mjs improve measure <テスト> --before <退避したテスト> で新旧を各3回交互に測り、bun run check:affected --explain --audit、本体ごとの bun run mutation <モジュール> --compare <退避したファイル> を行う。代用した本体は improve faults <定義.json> --compare <保存先> で照合し、標準検査の未到達件数と分けて報告する。",
+      "編集後の通常検査の失敗、テスト名や結果の不一致、見逃し、判定不能、必要な検査の未実施があれば自分の変更だけを戻す。中央値に加えて各組の差を見る。短縮が不明確なら同条件でもう一度だけ交互に測り、全計測を含めて判断する。それでもばらつきに埋もれる場合は戻す。前後の中央値、実行件数、再検出・見逃し・判定不能の件数と未確認範囲を報告する。"
+    ]
+  };
 }
 async function start(root, kind, manager) {
   requireSettled(root);
   const script = requiredScripts[kind];
-  assert14(typeof packageScripts(root)[script] === "string", `package.jsonのscriptsに${script}がありません`);
+  assert17(typeof packageScripts(root)[script] === "string", `package.jsonのscriptsに${script}がありません`);
   const changed = gitText(root, ["status", "--porcelain"]);
-  assert14(changed === "", `作業ツリーに変更があります
+  assert17(changed === "", `作業ツリーに変更があります
 ${changed}`);
   await gh(root, ["auth", "status"]);
-  const open = await ghJson(root, [
-    "pr",
-    "list",
-    "--state",
-    "open",
-    "--limit",
-    "1000",
-    "--json",
-    "headRefName"
-  ]);
+  const args = ["pr", "list", "--state", "open", "--limit", "1000", "--json", "headRefName"];
+  const open = await ghJson(root, args);
   const openPullRequests = records(open).map((pullRequest) => text(pullRequest.headRefName)).filter((branch) => Object.values(branchPrefixes).some((prefix) => branch.startsWith(prefix)));
   if (openPullRequests.length > 0) {
     return { proceed: false, openPullRequests };
@@ -2250,72 +3193,9 @@ ${changed}`);
   const { checkFeedback, astGrep } = lintCommands[manager];
   const steps = improvementSteps(kind, readConfig(root).runner);
   const path = evidencePath(root, kind);
-  mkdirSync3(dirname8(path), { recursive: true });
-  writeFileSync4(path, "");
+  mkdirSync5(dirname9(path), { recursive: true });
+  writeFileSync9(path, "");
   return kind === "lint" ? { proceed: true, steps, commands: { checkFeedback, astGrep } } : { proceed: true, steps };
-}
-function feedbackScript(root) {
-  const feedback = packageScripts(root)["check:feedback"];
-  assert14(typeof feedback === "string", "package.jsonのscriptsにcheck:feedbackがありません");
-  return feedback;
-}
-function initAstGrep(root, manager) {
-  if (existsSync8(join14(root, astGrepConfig))) {
-    return { created: false };
-  }
-  const feedback = feedbackScript(root);
-  const installed = spawnSync3(manager, lintCommands[manager].install, {
-    cwd: root,
-    stdio: ["ignore", 2, 2]
-  });
-  assert14(installed.status === 0, `${astGrepPackage}を入れられません。何も足していません`);
-  const packagePath = join14(root, "package.json");
-  const pkg = readObject(packagePath);
-  const scripts = {
-    ...packageScripts(root),
-    "check:feedback": astGrepScanBeforeFeedback + feedback
-  };
-  writeFileSync4(packagePath, `${JSON.stringify({ ...pkg, scripts }, null, 2)}
-`);
-  const { ruleDirectory, testDirectory } = astGrepDirectories;
-  mkdirSync3(join14(root, ruleDirectory), { recursive: true });
-  mkdirSync3(join14(root, testDirectory), { recursive: true });
-  writeFileSync4(join14(root, astGrepConfig), `ruleDirs:
-  - ${ruleDirectory}
-testConfigs:
-  - testDir: ${testDirectory}
-`);
-  return { created: true, ...astGrepDirectories };
-}
-function withoutAstGrepSetup(pkg, feedbackAtHead) {
-  const devDependencies = Object.fromEntries(Object.entries(isRecord(pkg.devDependencies) ? pkg.devDependencies : {}).filter(([name]) => name !== astGrepPackage));
-  const scripts = isRecord(pkg.scripts) ? pkg.scripts : {};
-  const trusted = Array.isArray(pkg.trustedDependencies) ? pkg.trustedDependencies : [];
-  return {
-    ...pkg,
-    devDependencies,
-    scripts: {
-      ...scripts,
-      "check:feedback": scripts["check:feedback"] === astGrepScanBeforeFeedback + feedbackAtHead ? feedbackAtHead : scripts["check:feedback"]
-    },
-    trustedDependencies: trusted.filter((name) => name !== astGrepPackage).map(String).sort()
-  };
-}
-function lintChangesOutsideDeclared(root, changed, paths) {
-  let installedAstGrep = false;
-  if (changed.includes("package.json")) {
-    const atHead = JSON.parse(gitText(root, ["show", "HEAD:./package.json"]));
-    assertObject(atHead);
-    const now = readObject(join14(root, "package.json"));
-    const feedbackAtHead = isRecord(atHead.scripts) ? atHead.scripts["check:feedback"] : undefined;
-    assert14(typeof feedbackAtHead === "string", "HEADのpackage.jsonのscriptsにcheck:feedbackがありません");
-    assert14(isDeepStrictEqual(withoutAstGrepSetup(atHead, feedbackAtHead), withoutAstGrepSetup(now, feedbackAtHead)), `package.jsonに、${astGrepPackage}の追加とcheck:feedbackの先頭の「${astGrepScanBeforeFeedback.trim()}」のほかの変更があります`);
-    const has = (pkg) => isRecord(pkg.devDependencies) && (astGrepPackage in pkg.devDependencies);
-    installedAstGrep = has(now) && !has(atHead);
-  }
-  const installFiles = new Set([...lockfileNames, "pnpm-workspace.yaml"]);
-  const declared = new Set(paths.map((path) => posix4.normalize(path)));
-  return changed.filter((path) => !declared.has(path) && path !== "package.json" && path !== astGrepConfig && !path.startsWith("ast-grep/") && !(installedAstGrep && installFiles.has(posix4.basename(path))));
 }
 async function pullRequestDetails(root, number) {
   const [viewed, reviewComments] = await Promise.all([
@@ -2417,14 +3297,14 @@ async function findings(root) {
 }
 function reviewOrigins(source, items) {
   const merged = records(source.merged).map(({ number, headRefName, mergedAt }) => {
-    assert14(nonblank(headRefName) && nonblank(mergedAt) && Number.isFinite(Date.parse(mergedAt)), "mergeしたPRの情報が不足しています");
+    assert17(nonblank(headRefName) && nonblank(mergedAt) && Number.isFinite(Date.parse(mergedAt)), "mergeしたPRの情報が不足しています");
     return { number: prNumber(number), headRefName, time: Date.parse(mergedAt) };
   });
   const origins = new Map;
   for (const { rule, pr } of records(items, "起点候補の配列が必要です")) {
-    assert14(nonblank(rule), "規則名が必要です");
+    assert17(nonblank(rule), "規則名が必要です");
     const candidate = merged.find((entry) => entry.number === pr);
-    assert14(candidate !== undefined && candidate.headRefName.startsWith(branchPrefixes.lint), `改善のPRを確認できません: ${String(pr)}`);
+    assert17(candidate !== undefined && candidate.headRefName.startsWith(branchPrefixes.lint), `改善のPRを確認できません: ${String(pr)}`);
     const previous = origins.get(rule);
     if (!previous || previous.time < candidate.time) {
       origins.set(rule, candidate);
@@ -2453,11 +3333,11 @@ function mutationList(stdout) {
   return report;
 }
 function checkModule(root, path) {
-  assert14(nonblank(path) && !path.startsWith("-"), usage);
+  assert17(nonblank(path) && !path.startsWith("-"), "モジュールのパスが不正です");
   assertRepoRelativePath(repoPath(root, path));
 }
 function runMutation(root, manager, args, timeoutMs) {
-  const run = commandRunner(fileURLToPath2(import.meta.url), "mutationを同じ引数で再実行");
+  const run = commandRunner(fileURLToPath5(import.meta.url), "mutationを同じ引数で再実行");
   const prefix = manager === "bun" ? ["bun", "run", "mutation"] : [manager, "-s", "run", "mutation", ...manager === "npm" ? ["--"] : []];
   return run([...prefix, ...args], { cwd: root, stdout: "capture", allowFailure: true, timeoutMs });
 }
@@ -2487,13 +3367,13 @@ async function scanModules(root, manager, modules, timeoutMs) {
   return { results, incomplete };
 }
 function prNumber(value) {
-  assert14(typeof value === "number" && Number.isSafeInteger(value) && value > 0, "PR番号は正の整数で指定してください");
+  assert17(typeof value === "number" && Number.isSafeInteger(value) && value > 0, "PR番号は正の整数で指定してください");
   return value;
 }
 function countFindings(source, items) {
   const known = new Set(records(source.pullRequests).map((pr) => prNumber(pr.number)));
   for (const revert of records(source.reverts)) {
-    assert14(Array.isArray(revert.pullRequests), "revertのPR番号の配列が必要です");
+    assert17(Array.isArray(revert.pullRequests), "revertのPR番号の配列が必要です");
     for (const number of revert.pullRequests) {
       known.add(prNumber(number));
     }
@@ -2501,9 +3381,9 @@ function countFindings(source, items) {
   const groups = new Map;
   for (const item of records(items, "指摘の配列が必要です")) {
     const { issue, pr } = item;
-    assert14(nonblank(issue), "指摘の名前が必要です");
+    assert17(nonblank(issue), "指摘の名前が必要です");
     const number = prNumber(pr);
-    assert14(known.has(number), `収集結果にないPRです: ${number}`);
+    assert17(known.has(number), `収集結果にないPRです: ${number}`);
     const prs = groups.get(issue) ?? new Set;
     prs.add(number);
     groups.set(issue, prs);
@@ -2517,31 +3397,11 @@ function countFindings(source, items) {
     candidates: counted.filter(({ prs }) => prs.length === 1)
   };
 }
-var codeFile = /\.(?:[cm]?[jt]s|[jt]sx)$/;
-var configFile = /(?:^|\/)(?:\.[^/]+|[^/]+\.config\.[^/]+)$/;
 function fileOutsideCheckout(root, bodyFile, option = "--body-file") {
-  const top = realpathSync4(gitText(root, ["rev-parse", "--show-toplevel"]).trim());
-  const body = realpathSync4(resolve5(root, bodyFile));
-  assert14(relative4(top, body).startsWith(".." + sep4), `${option}はcheckoutの外に置いてください: ${bodyFile}`);
+  const top = realpathSync7(gitText(root, ["rev-parse", "--show-toplevel"]).trim());
+  const body = realpathSync7(resolve8(root, bodyFile));
+  assert17(relative5(top, body).startsWith(".." + sep4), `${option}はcheckoutの外に置いてください: ${bodyFile}`);
   return body;
-}
-async function checkPullRequest(root, kind, manager, paths) {
-  const feedback = spawnSync3(manager, ["run", "check:feedback"], {
-    cwd: root,
-    stdio: ["ignore", 2, 2]
-  });
-  assert14(feedback.status === 0, "check:feedbackが通りません。PRを作りません");
-  if (kind === "tests") {
-    await assertNoChangesOutsideImprovement(root, readConfig(root));
-  }
-  const changed = (await changesWithStatus(root, "HEAD")).map(({ path }) => path);
-  assert14(changed.length > 0, "作業ツリーに変更がありません。PRを作りません");
-  if (kind === "lint") {
-    const code = paths.map((path) => posix4.normalize(path)).filter((path) => codeFile.test(path) && !configFile.test(path));
-    assert14(code.length === 0, `--pathに、linterの設定でないコードのファイルがあります: ${code.join(", ")}`);
-    const undeclared = lintChangesOutsideDeclared(root, changed, paths);
-    assert14(undeclared.length === 0, `--pathに無い変更があります: ${undeclared.join(", ")}`);
-  }
 }
 async function existingDraft(root, branch, base, commit) {
   const matches = records(await ghJson(root, [
@@ -2558,24 +3418,24 @@ async function existingDraft(root, branch, base, commit) {
     return;
   }
   const [pr] = matches;
-  assert14(matches.length === 1 && pr && pr.headRefName === branch && pr.headRefOid === commit && pr.baseRefName === base && pr.isDraft === true && pr.isCrossRepository === false && pr.state === "OPEN" && nonblank(pr.url), "既存PRが再開するdraft PRと一致しません");
+  assert17(matches.length === 1 && pr && pr.headRefName === branch && pr.headRefOid === commit && pr.baseRefName === base && pr.isDraft === true && pr.isCrossRepository === false && pr.state === "OPEN" && nonblank(pr.url), "既存PRが再開するdraft PRと一致しません");
   return pr.url;
 }
 async function openPullRequest(root, kind, manager, { title, bodyFile, paths }) {
   const body = fileOutsideCheckout(root, bodyFile);
-  const bodyText = readFileSync5(body, "utf8");
+  const bodyText = readFileSync9(body, "utf8");
   assertBodyFilled(bodyText, kind);
-  if (!existsSync8(pendingPath(root))) {
+  if (!existsSync9(pendingPath(root))) {
     await checkPullRequest(root, kind, manager, paths);
   }
   const base = await defaultBranch(root);
   const { path, branch, commit, resuming, needsPush } = preparePullRequest(root, branchPrefixes[kind], title, [base, bodyText, ...paths]);
   const existing = resuming ? await existingDraft(root, branch, base, commit) : undefined;
   if (needsPush) {
-    assert14(existing === undefined, "既存PRのbranchがoriginにありません");
+    assert17(existing === undefined, "既存PRのbranchがoriginにありません");
     gitText(root, ["push", "--set-upstream", "origin", branch]);
   }
-  assert14(readFileSync5(body, "utf8") === bodyText, "PRの本文が変わりました");
+  assert17(readFileSync9(body, "utf8") === bodyText, "PRの本文が変わりました");
   const url = existing ?? await gh(root, [
     "pr",
     "create",
@@ -2589,8 +3449,8 @@ async function openPullRequest(root, kind, manager, { title, bodyFile, paths }) 
     "--body-file",
     body
   ]);
-  assert14(nonblank(url), "PRのURLを取得できません");
-  rmSync4(path);
+  assert17(nonblank(url), "PRのURLを取得できません");
+  rmSync6(path);
   return { branch, url: url.trim() };
 }
 function improvementSteps(kind, runner) {
@@ -2600,7 +3460,7 @@ function improvementSteps(kind, runner) {
     forms.verify,
     "製品を変えず独立した期待値で境界を検査。未検出の再試行は1回。同等・無価値な変異だけ理由付きで受容。",
     forms.accept,
-    "検出・記録を追加した場合のみ: body tests → pr tests --title <題> --body-file <本文>",
+    "検出・記録を追加した場合のみ: body tests → " + forms.prTests,
     forms.finish
   ] : [
     forms.findings,
@@ -2611,7 +3471,7 @@ function improvementSteps(kind, runner) {
     "rulesのみ。既存lint優先、型依存は型認識lint限定。他は必要ならast-grep-init。違反・許容・既存の診断件数{invalid,valid,existing}からseverityを決める。",
     forms.diagnose,
     forms.apply,
-    "提案時のみ: body lintまたはbody review → pr lint --title <題> --body-file <本文> [--path <自分で変えた設定>]...",
+    "提案時のみ: body lintまたはbody review → " + forms.prLint,
     "提案なしでもbody reportを埋める。未集計なら理由を記す。",
     forms.finishLint
   ];
@@ -2622,11 +3482,11 @@ function improvementSteps(kind, runner) {
   ];
 }
 function evidencePath(root, kind) {
-  return join14(dirname8(resultPath(root)), `improve-${kind}.jsonl`);
+  return join18(dirname9(resultPath(root)), `improve-${kind}.jsonl`);
 }
 function recordEvidence(root, kind, entry) {
   const path = tryRead(() => evidencePath(root, kind));
-  if (path !== undefined && existsSync8(path)) {
+  if (path !== undefined && existsSync9(path)) {
     appendFileSync(path, JSON.stringify(entry) + `
 `);
   }
@@ -2636,10 +3496,10 @@ function reportSections(root, kind) {
     return {};
   }
   const path = tryRead(() => evidencePath(root, kind === "tests" ? "tests" : "lint"));
-  if (path === undefined || !existsSync8(path)) {
+  if (path === undefined || !existsSync9(path)) {
     return {};
   }
-  const entries = readFileSync5(path, "utf8").split(`
+  const entries = readFileSync9(path, "utf8").split(`
 `).filter(Boolean).map((line) => {
     const entry = JSON.parse(line);
     assertObject(entry);
@@ -2710,39 +3570,39 @@ function verificationSections(entries) {
   return filled;
 }
 function resultPath(root) {
-  return resolve5(root, gitText(root, ["rev-parse", "--git-dir"]).trim(), "rein/improve-result.json");
+  return resolve8(root, gitText(root, ["rev-parse", "--git-dir"]).trim(), "rein/improve-result.json");
 }
 function finish(root, kind, exit, bodyFile) {
   let report;
   if (bodyFile !== undefined) {
-    report = readFileSync5(fileOutsideCheckout(root, bodyFile), "utf8");
+    report = readFileSync9(fileOutsideCheckout(root, bodyFile), "utf8");
     const problems = bodyProblems(report, "report");
-    assert14(problems.length === 0, `報告が「improve body report」の雛形の節を持っていません: ${problems.join("、")}`);
+    assert17(problems.length === 0, `報告が「improve body report」の雛形の節を持っていません: ${problems.join("、")}`);
   }
   const path = resultPath(root);
-  mkdirSync3(dirname8(path), { recursive: true });
-  writeFileSync4(path, `${JSON.stringify({ kind, exit, report })}
+  mkdirSync5(dirname9(path), { recursive: true });
+  writeFileSync9(path, `${JSON.stringify({ kind, exit, report })}
 `);
-  rmSync4(evidencePath(root, kind), { force: true });
+  rmSync6(evidencePath(root, kind), { force: true });
   return report;
 }
 function readResult(path, kind) {
   let result;
   try {
-    result = JSON.parse(readFileSync5(path, "utf8"));
+    result = JSON.parse(readFileSync9(path, "utf8"));
   } catch (error) {
-    assert14(!hasErrorCode(error, "ENOENT"), `エージェントが「improve finish ${kind}」を呼ばずに終わりました`);
+    assert17(!hasErrorCode(error, "ENOENT"), `エージェントが「improve finish ${kind}」を呼ばずに終わりました`);
     throw new Error(`improve finishの結果を読めません: ${path}`, { cause: error });
   }
-  assert14(isRecord(result) && (result.exit === 0 || result.exit === 1), `improve finishの結果を読めません: ${path}`);
-  assert14(result.kind === kind, `エージェントが「improve finish ${String(result.kind)}」を呼びました。「improve finish ${kind}」ではありません`);
-  assert14(kind === "tests" || typeof result.report === "string", `improve finishの結果に報告がありません: ${path}`);
+  assert17(isRecord(result) && (result.exit === 0 || result.exit === 1), `improve finishの結果を読めません: ${path}`);
+  assert17(result.kind === kind, `エージェントが「improve finish ${String(result.kind)}」を呼びました。「improve finish ${kind}」ではありません`);
+  assert17(kind === "tests" || typeof result.report === "string", `improve finishの結果に報告がありません: ${path}`);
   return { exit: result.exit, report: kind === "lint" ? String(result.report) : undefined };
 }
 async function runAgent(root, manager, kind, modulePathspecs, command) {
   requireSettled(root);
   const result = resultPath(root);
-  rmSync4(result, { force: true });
+  rmSync6(result, { force: true });
   gitText(root, ["fetch", "origin"]);
   gitText(root, ["checkout", "--detach", `origin/${await defaultBranch(root)}`]);
   const prompt = [];
@@ -2789,17 +3649,69 @@ async function runAgent(root, manager, kind, modulePathspecs, command) {
     }
     process.exitCode = exit;
   } finally {
-    rmSync4(evidencePath(root, kind), { force: true });
-    rmSync4(result, { force: true });
+    rmSync6(evidencePath(root, kind), { force: true });
+    rmSync6(result, { force: true });
   }
 }
-function parseCall(args) {
+function applyLint(root, manager, items, command) {
+  return withEdits(root, "lint", fileOutsideCheckout(root, items, "--items"), async () => {
+    const run = commandRunner(fileURLToPath5(import.meta.url), "差分と検査を確認してimprove apply lintを再実行");
+    async function check(argv, message) {
+      const { code, stdout } = await run(argv, {
+        cwd: root,
+        stdout: "capture",
+        allowFailure: true
+      });
+      process.stderr.write(stdout);
+      assert17(code === 0, message);
+    }
+    await check(command, "規則の検査に失敗しました");
+    const feedback = [manager, "run", "check:feedback"];
+    if (!isDeepStrictEqual6(command, feedback)) {
+      await check(feedback, "check:feedbackが通りません");
+    }
+    return { applied: true };
+  });
+}
+async function verifyMutation(root, manager, module, key, items) {
+  checkModule(root, module);
+  const verified = await withEdits(root, "tests", items === undefined ? undefined : fileOutsideCheckout(root, items, "--items"), async (paths) => {
+    const { stdout, code } = await runMutation(root, manager, [module, "--key", key]);
+    const report = JSON.parse(stdout);
+    assertObject(report);
+    assert17(report.key === key && nonblank(report.verdict), "指定した鍵の判定を読めません");
+    const detected = code === 0 && report.verdict === "killed" && report.unobserved === undefined;
+    if (!detected) {
+      process.exitCode = 1;
+    }
+    return { report, detected, paths };
+  });
+  const { report, detected, paths } = verified;
+  recordEvidence(root, "tests", {
+    module,
+    key,
+    verdict: report.verdict,
+    detected,
+    unobserved: report.unobserved !== undefined,
+    edited: paths.length > 0,
+    paths: detected ? paths : [],
+    details: verificationDetails(report)
+  });
+  return report;
+}
+var isKind = (kind) => kind === "tests" || kind === "lint";
+function improve(root, args, manager) {
   const separator = args.indexOf("--");
-  const command = separator === -1 ? undefined : args.slice(separator + 1);
+  const command = separator === -1 ? [] : args.slice(separator + 1);
   const { values: options, positionals } = parseArgs({
     args: separator === -1 ? args : args.slice(0, separator),
     allowPositionals: true,
     options: {
+      at: { type: "string" },
+      filter: { type: "string" },
+      fault: { type: "string" },
+      before: { type: "string" },
+      compare: { type: "string" },
       reason: { type: "string" },
       key: { type: "string" },
       "timeout-ms": { type: "string" },
@@ -2812,147 +3724,114 @@ function parseCall(args) {
     }
   });
   const [action = "", kind, ...rest] = positionals;
-  assert14(rest.length === 0 && (command === undefined || action === "run" || action === "apply"), usage);
-  return { action, kind, options, command };
-}
-var isKind = (kind) => kind === "tests" || kind === "lint";
-var optionsWithin = ({ options }, allowed) => Object.keys(options).every((option) => allowed.includes(option));
-function findingInputs(call) {
-  const { items } = call.options;
-  assert14(nonblank(call.kind) && nonblank(items) && optionsWithin(call, ["items"]), usage);
-  return { source: readObject(call.kind), items: readJson(items) };
-}
-var actions = {
-  accept(call) {
-    const { key, reason } = call.options;
-    assert14(call.kind === undefined && nonblank(key) && nonblank(reason) && optionsWithin(call, ["key", "reason"]), usage);
-    return acceptMutation(call.root, key, reason);
-  },
-  apply(call) {
-    const { root, command, options } = call;
+  const help = usage(action, kind);
+  const takesCommand = action === "run" || action === "apply" || action === "probe";
+  assert17(rest.length === 0 && (takesCommand ? command.length > 0 : separator === -1), help);
+  const only = (...allowed) => Object.keys(options).every((option) => allowed.some((key) => key === option));
+  function findingInputs() {
     const { items } = options;
-    assert14(call.kind === "lint" && nonblank(items) && command !== undefined && command.length > 0 && optionsWithin(call, ["items"]), usage);
-    return withEdits(root, "lint", fileOutsideCheckout(root, items, "--items"), async () => {
-      const run = commandRunner(fileURLToPath2(import.meta.url), "差分と検査を確認してimprove apply lintを再実行");
-      async function check(argv, message) {
-        const { code, stdout } = await run(argv, {
-          cwd: root,
-          stdout: "capture",
-          allowFailure: true
-        });
-        process.stderr.write(stdout);
-        assert14(code === 0, message);
-      }
-      await check(command, "規則の検査に失敗しました");
-      const feedback = [call.manager, "run", "check:feedback"];
-      if (!isDeepStrictEqual(command, feedback)) {
-        await check(feedback, "check:feedbackが通りません");
-      }
-      return { applied: true };
-    });
-  },
-  async verify(call) {
-    const { root, manager, kind, options } = call;
-    const { key, items } = options;
-    assert14(nonblank(kind) && nonblank(key) && optionsWithin(call, ["key", "items"]), usage);
-    checkModule(root, kind);
-    const verified = await withEdits(root, "tests", items === undefined ? undefined : fileOutsideCheckout(root, items, "--items"), async (paths) => {
-      const { stdout, code } = await runMutation(root, manager, [kind, "--key", key]);
-      const report = JSON.parse(stdout);
-      assertObject(report);
-      assert14(report.key === key && nonblank(report.verdict), "指定した鍵の判定を読めません");
-      const detected = code === 0 && report.verdict === "killed" && report.unobserved === undefined;
-      if (!detected) {
-        process.exitCode = 1;
-      }
-      return { report, detected, paths };
-    });
-    recordEvidence(root, "tests", {
-      module: kind,
-      key,
-      verdict: verified.report.verdict,
-      detected: verified.detected,
-      unobserved: verified.report.unobserved !== undefined,
-      edited: verified.paths.length > 0,
-      paths: verified.detected ? verified.paths : [],
-      details: verificationDetails(verified.report)
-    });
-    return verified.report;
-  },
-  scan(call) {
-    const { module: modules = [], "timeout-ms": limit } = call.options;
-    assert14(call.kind === undefined && modules.length > 0 && optionsWithin(call, ["module", "timeout-ms"]), usage);
-    const timeoutMs = limit === undefined ? undefined : Number(limit);
-    assert14(timeoutMs === undefined || Number.isSafeInteger(timeoutMs) && timeoutMs > 0 && timeoutMs <= 2147483647, usage);
-    return scanModules(call.root, call.manager, modules, timeoutMs);
-  },
-  diagnose(call) {
-    assert14(nonblank(call.kind) && optionsWithin(call, []), usage);
-    const { invalid, valid, existing } = readObject(call.kind);
-    for (const count of [invalid, valid, existing]) {
-      assert14(typeof count === "number" && Number.isSafeInteger(count) && count >= 0, "診断の件数には0以上の整数が必要です");
-    }
-    assert14(invalid !== 0 && valid === 0, "違反の例だけを報告する規則にしてください");
-    return { severity: existing === 0 ? "error" : "warning" };
-  },
-  review(call) {
-    const { source, items } = findingInputs(call);
-    return reviewOrigins(source, items);
-  },
-  count(call) {
-    const { source, items } = findingInputs(call);
-    const counted = countFindings(source, items);
-    const candidates = counted.candidates.map(({ issue, prs }) => `- 閾値未満: ${issue} (#${prs.join(", #")}、重複を除き${prs.length} PR)`).join(`
-`) || "なし";
-    recordEvidence(call.root, "lint", { candidates });
-    return counted;
-  },
-  findings(call) {
-    assert14(call.kind === undefined && optionsWithin(call, []), usage);
-    return findings(call.root);
-  },
-  "ast-grep-init"(call) {
-    assert14(call.kind === undefined && optionsWithin(call, []), usage);
-    return initAstGrep(call.root, call.manager);
-  },
-  body(call) {
-    const { kind } = call;
-    assert14((kind === "review" || kind === "report" || isKind(kind)) && optionsWithin(call, []), usage);
-    return bodyTemplate(kind, reportSections(call.root, kind));
-  },
-  start(call) {
-    const { kind } = call;
-    assert14(isKind(kind) && optionsWithin(call, []), usage);
-    return start(call.root, kind, call.manager);
-  },
-  pr(call) {
-    const { kind } = call;
-    const { title, "body-file": bodyFile, path: paths = [] } = call.options;
-    assert14(isKind(kind) && title !== undefined && title !== "" && bodyFile !== undefined && bodyFile !== "" && optionsWithin(call, ["title", "body-file", ...kind === "lint" ? ["path"] : []]), usage);
-    return openPullRequest(call.root, kind, call.manager, { title, bodyFile, paths });
-  },
-  run(call) {
-    const { kind, command = [] } = call;
-    const { module: modules = [] } = call.options;
-    assert14(isKind(kind) && command.length > 0 && optionsWithin(call, ["module"]) && (kind === "tests" ? modules.length > 0 : modules.length === 0), usage);
-    return runAgent(call.root, call.manager, kind, modules, command);
-  },
-  finish(call) {
-    const { kind } = call;
-    const { exit, "body-file": bodyFile } = call.options;
-    assert14(isKind(kind) && (exit === "0" || exit === "1") && (kind === "tests" || bodyFile !== undefined && bodyFile !== "") && optionsWithin(call, ["exit", ...kind === "lint" ? ["body-file"] : []]), usage);
-    return finish(call.root, kind, exit === "0" ? 0 : 1, bodyFile);
+    assert17(nonblank(kind) && nonblank(items) && only("items"), help);
+    return { source: readObject(kind), items: readJson(items) };
   }
-};
-function improve(root, args, manager) {
-  const call = parseCall(args);
-  const handler = Object.hasOwn(actions, call.action) ? actions[call.action] : undefined;
-  assert14(handler, usage);
-  return handler({ root, manager, ...call });
+  const actions = {
+    measure() {
+      assert17(nonblank(kind) && nonblank(options.before) && only("before"), help);
+      return measure(root, kind, options.before);
+    },
+    faults() {
+      assert17(nonblank(kind) && only("compare"), help);
+      return checkFaults(root, kind, options.compare);
+    },
+    probe() {
+      const { fault, compare } = options;
+      assert17(nonblank(kind) && (fault === undefined || fault === "repeat" || fault === "copy" || fault === "output" || fault === "value") && (options.at === undefined || fault !== undefined && /^[1-9]\d*$/.test(options.at)) && only("fault", "compare", "filter", "at"), help);
+      return probe(root, kind, command, fault, compare, options.filter, options.at);
+    },
+    accept() {
+      const { key, reason } = options;
+      assert17(kind === undefined && nonblank(key) && nonblank(reason) && only("key", "reason"), help);
+      return acceptMutation(root, key, reason);
+    },
+    apply() {
+      const { items } = options;
+      assert17(kind === "lint" && nonblank(items) && only("items"), help);
+      return applyLint(root, manager, items, command);
+    },
+    verify() {
+      const { key, items } = options;
+      assert17(nonblank(kind) && nonblank(key) && only("key", "items"), help);
+      return verifyMutation(root, manager, kind, key, items);
+    },
+    scan() {
+      const { module: modules = [], "timeout-ms": limit } = options;
+      assert17(kind === undefined && modules.length > 0 && only("module", "timeout-ms"), help);
+      const timeoutMs = limit === undefined ? undefined : Number(limit);
+      assert17(timeoutMs === undefined || Number.isSafeInteger(timeoutMs) && timeoutMs > 0 && timeoutMs <= 2147483647, help);
+      return scanModules(root, manager, modules, timeoutMs);
+    },
+    diagnose() {
+      assert17(nonblank(kind) && only(), help);
+      const { invalid, valid, existing } = readObject(kind);
+      for (const count of [invalid, valid, existing]) {
+        assert17(typeof count === "number" && Number.isSafeInteger(count) && count >= 0, "診断の件数には0以上の整数が必要です");
+      }
+      assert17(invalid !== 0 && valid === 0, "違反の例だけを報告する規則にしてください");
+      return { severity: existing === 0 ? "error" : "warning" };
+    },
+    review() {
+      const { source, items } = findingInputs();
+      return reviewOrigins(source, items);
+    },
+    count() {
+      const { source, items } = findingInputs();
+      const counted = countFindings(source, items);
+      const candidates = counted.candidates.map(({ issue, prs }) => `- 閾値未満: ${issue} (#${prs.join(", #")}、重複を除き${prs.length} PR)`).join(`
+`) || "なし";
+      recordEvidence(root, "lint", { candidates });
+      return counted;
+    },
+    findings() {
+      assert17(kind === undefined && only(), help);
+      return findings(root);
+    },
+    "ast-grep-init"() {
+      assert17(kind === undefined && only(), help);
+      return initAstGrep(root, manager);
+    },
+    body() {
+      assert17((kind === "review" || kind === "report" || isKind(kind)) && only(), help);
+      return bodyTemplate(kind, reportSections(root, kind));
+    },
+    start() {
+      if (kind === "speed" && only()) {
+        return speedPlan(root);
+      }
+      assert17(isKind(kind) && only(), help);
+      return start(root, kind, manager);
+    },
+    pr() {
+      const { title, "body-file": bodyFile, path: paths = [] } = options;
+      assert17(isKind(kind) && title !== undefined && title !== "" && bodyFile !== undefined && bodyFile !== "" && only("title", "body-file", "path") && (kind === "lint" || paths.length === 0), help);
+      return openPullRequest(root, kind, manager, { title, bodyFile, paths });
+    },
+    run() {
+      const { module: modules = [] } = options;
+      assert17(isKind(kind) && only("module") && (kind === "tests" ? modules.length > 0 : modules.length === 0), help);
+      return runAgent(root, manager, kind, modules, command);
+    },
+    finish() {
+      const { exit, "body-file": bodyFile } = options;
+      assert17(isKind(kind) && (exit === "0" || exit === "1") && only("exit", "body-file") && (kind === "tests" ? bodyFile === undefined : bodyFile !== undefined && bodyFile !== ""), help);
+      return finish(root, kind, exit === "0" ? 0 : 1, bodyFile);
+    }
+  };
+  const handler = Object.hasOwn(actions, action) ? actions[action] : undefined;
+  assert17(handler, help);
+  return handler();
 }
 var verifiedVersion = 1;
 function openVerified(root, changes) {
-  const state = tryRead(() => treeState(root, changes.changedInRootAndAncestorLockfiles, changes.existingAncestorLockfiles));
+  const state = tryRead(() => treeState(root, changes));
   if (!state) {
     return { unchanged: new Set, save: () => {} };
   }
@@ -2980,16 +3859,23 @@ function openVerified(root, changes) {
     }
   };
 }
-import assert17 from "node:assert/strict";
-import { existsSync as existsSync10, mkdtempSync as mkdtempSync3, realpathSync as realpathSync6, rmSync as rmSync6, writeFileSync as writeFileSync7 } from "node:fs";
+import assert19 from "node:assert/strict";
+import {
+  existsSync as existsSync11,
+  mkdtempSync as mkdtempSync4,
+  readFileSync as readFileSync10,
+  realpathSync as realpathSync8,
+  rmSync as rmSync7,
+  writeFileSync as writeFileSync11
+} from "node:fs";
 import { createRequire as createRequire2 } from "node:module";
-import { tmpdir as tmpdir4 } from "node:os";
-import { dirname as dirname10, join as join18 } from "node:path";
-import { pathToFileURL as pathToFileURL3 } from "node:url";
-import { join as join15 } from "node:path";
+import { tmpdir as tmpdir5 } from "node:os";
+import { dirname as dirname10, join as join21, resolve as resolve10, sep as sep5 } from "node:path";
+import { pathToFileURL as pathToFileURL4 } from "node:url";
+import { join as join19 } from "node:path";
 function bunfigHasSettingsOutsideInstall(root) {
   let lastHeaderIsInstall;
-  for (const raw of existingText(join15(root, "bunfig.toml"))?.split(/\r?\n/) ?? []) {
+  for (const raw of existingText(join19(root, "bunfig.toml"))?.split(/\r?\n/) ?? []) {
     const line = raw.trim();
     const header = /^\[\[?\s*([^\]]+?)\s*\]\]?\s*(?:#.*)?$/.exec(line);
     if (header) {
@@ -3003,353 +3889,25 @@ function bunfigHasSettingsOutsideInstall(root) {
   }
   return false;
 }
-import { spawnSync as spawnSync4 } from "node:child_process";
-import {
-  constants as constants2,
-  cpSync,
-  lstatSync as lstatSync3,
-  mkdirSync as mkdirSync4,
-  mkdtempSync as mkdtempSync2,
-  readFileSync as readFileSync6,
-  realpathSync as realpathSync5,
-  renameSync as renameSync3,
-  rmSync as rmSync5,
-  writeFileSync as writeFileSync5
-} from "node:fs";
-import { tmpdir as tmpdir3 } from "node:os";
-import { basename, dirname as dirname9, join as join16, relative as relative5 } from "node:path";
-import { isDeepStrictEqual as isDeepStrictEqual2 } from "node:util";
-import assert15 from "node:assert/strict";
-function failedVitestFiles(text, root) {
-  const report = JSON.parse(text);
-  assertObject(report);
-  assert15(Array.isArray(report.testResults), "VitestのtestResultsが配列ではありません");
-  const failed = [];
-  for (const file of report.testResults) {
-    assertObject(file);
-    assert15(typeof file.name === "string", "Vitestの結果のファイル名がありません");
-    const path = relativeInside(root, file.name);
-    assert15(path !== undefined && path !== "", `写しの外のテストファイルです: ${file.name}`);
-    assert15(Array.isArray(file.assertionResults), "VitestのassertionResultsが配列ではありません");
-    const failedAssertion = file.assertionResults.some((result) => isRecord(result) && result.status === "failed");
-    if (failedAssertion || typeof file.message === "string" && file.message !== "") {
-      failed.push(path);
-    }
-  }
-  return failed;
-}
-var gitLocationVariables = new Set([
-  "GIT_DIR",
-  "GIT_WORK_TREE",
-  "GIT_INDEX_FILE",
-  "GIT_COMMON_DIR",
-  "GIT_OBJECT_DIRECTORY",
-  "GIT_ALTERNATE_OBJECT_DIRECTORIES",
-  "GIT_PREFIX"
-]);
-var cancellationSignals2 = ["SIGINT", "SIGTERM", "SIGHUP"];
-var limitFactor = 3;
-
-class Unobserved extends Error {
-}
-function signalsArrivedDuringSyncWorkDelivered() {
-  return new Promise((resolve) => {
-    setImmediate(resolve);
-  });
-}
-function withTemporaryDirectory(env, directory) {
-  return { ...env, TMPDIR: directory, TMP: directory, TEMP: directory };
-}
-function withoutGitLocation(env) {
-  return Object.fromEntries(Object.entries(env).filter(([name]) => !gitLocationVariables.has(name)));
-}
-function git2(cwd, env, args) {
-  const result = spawnSync4("git", args, {
-    cwd,
-    env,
-    encoding: "utf8",
-    maxBuffer: 256 * 1024 * 1024
-  });
-  if (result.error !== undefined) {
-    throw result.error;
-  }
-  if (result.status !== 0) {
-    throw new Error(`git ${args.join(" ")}が${result.signal ?? result.status}で終わりました: ${result.stderr.trim()}`);
-  }
-  return result.stdout;
-}
-function exists(path) {
-  return tryRead(() => lstatSync3(path)) !== undefined;
-}
-function copyEntry(from, to) {
-  mkdirSync4(dirname9(to), { recursive: true });
-  cpSync(from, to, {
-    recursive: true,
-    verbatimSymlinks: true,
-    force: true,
-    mode: constants2.COPYFILE_FICLONE
-  });
-}
-function readHead(root, env) {
-  const top = tryRead(() => git2(root, env, ["rev-parse", "--show-toplevel"]).trim());
-  if (top === undefined || top === "") {
-    throw new Unobserved("導入先のGitのrepoを読めないため、写しを作れません");
-  }
-  const commit = tryRead(() => git2(root, env, ["rev-parse", "--verify", "--quiet", "HEAD^{commit}"]));
-  if (commit === undefined || commit.trim() === "") {
-    throw new Unobserved("導入先のHEADにcommitがないため、写しを作れません");
-  }
-  const branch = tryRead(() => git2(root, env, ["symbolic-ref", "--quiet", "HEAD"]))?.trim();
-  return {
-    top: realpathSync5(top),
-    commit: commit.trim(),
-    branch: branch === "" ? undefined : branch
-  };
-}
-function listed(top, env, args) {
-  return [
-    ...new Set(git2(top, env, ["ls-files", "-z", ...args]).split("\x00").filter(Boolean))
-  ];
-}
-function makeCopy(head, copyTop, env) {
-  const { top, commit, branch } = head;
-  git2(top, env, ["clone", "--shared", "--no-checkout", "--quiet", top, copyTop]);
-  git2(copyTop, env, ["remote", "remove", "origin"]);
-  if (branch === undefined) {
-    git2(copyTop, env, ["update-ref", "--no-deref", "HEAD", commit]);
-  } else {
-    git2(copyTop, env, ["update-ref", branch, commit]);
-    git2(copyTop, env, ["symbolic-ref", "HEAD", branch]);
-  }
-  for (const ref of git2(copyTop, env, ["for-each-ref", "--format=%(refname)", "refs/heads"]).split(`
-`).filter((name) => name !== "" && name !== branch)) {
-    git2(copyTop, env, ["update-ref", "-d", ref]);
-  }
-  for (const path of listed(top, env, ["-co", "--exclude-standard"])) {
-    if (exists(join16(top, path))) {
-      copyEntry(join16(top, path), join16(copyTop, path));
-    }
-  }
-  git2(copyTop, env, ["reset", "--quiet"]);
-  for (const manifest of listed(top, env, ["-c"])) {
-    if (basename(manifest) !== "package.json") {
-      continue;
-    }
-    const modules = join16(dirname9(manifest), "node_modules");
-    if (exists(join16(top, modules)) && !exists(join16(copyTop, modules))) {
-      copyEntry(join16(top, modules), join16(copyTop, modules));
-    }
-  }
-}
-function bunRunner(config, tests) {
-  const testCommand = (files) => [
-    process.versions.bun ? process.execPath : "bun",
-    ...config.bunArgs,
-    "test",
-    ...files.map((file) => `./${file}`),
-    ...config.testArgs,
-    `--parallel=${config.bunWorkers}`,
-    "--bail",
-    "--reporter=junit",
-    "--reporter-outfile"
-  ];
-  return {
-    report: { label: "JUnit", file: "report.xml" },
-    baselineCommand: testCommand(tests),
-    command: (copy, files) => [...testCommand(files), copy.report],
-    failedFiles: failedBunFiles
-  };
-}
-function vitestRunner(config, tests) {
-  const testSet = new Set(tests);
-  const excluded = config.assurance.filter((path) => !testSet.has(path));
-  return {
-    report: { label: "VitestのJSON", file: "report.json" },
-    baselineCommand: ["vitest", "run", ...tests, ...config.testArgs, ...excluded, "--bail=1"],
-    command: (copy, files) => {
-      let cli;
-      try {
-        cli = vitestPackage(copy.root).cli;
-      } catch (error) {
-        throw new Unobserved(`写しからVitestのCLIを解決できません（${errorMessage(error)}）`);
-      }
-      return [
-        process.execPath,
-        cli,
-        "run",
-        ...files,
-        ...config.testArgs,
-        ...excludeArgs(copy.root, excluded),
-        "--bail=1",
-        "--reporter=json",
-        `--outputFile=${copy.report}`
-      ];
-    },
-    failedFiles: failedVitestFiles
-  };
-}
-function listedFiles(files) {
-  return files && files.length > 0 ? `: ${files.join(", ")}` : "";
-}
-async function judgeInCopy(request) {
-  const { root, config, run, env } = request;
-  const runner = config.runner === "bun" ? bunRunner(config, request.tests) : vitestRunner(config, request.tests);
-  const failedFiles = (copy) => tryRead(() => runner.failedFiles(readFileSync6(copy.report, "utf8"), copy.root));
-  let cancelled;
-  const onSignal = (signal) => {
-    cancelled ??= signal;
-  };
-  const assertNotCancelled = () => {
-    if (cancelled !== undefined) {
-      throw new Error(`検査失敗または取消: ${cancelled}`);
-    }
-  };
-  for (const signal of cancellationSignals2) {
-    process.on(signal, onSignal);
-  }
-  try {
-    const head = readHead(root, env);
-    const relativeRoot = relative5(head.top, realpathSync5(root));
-    const withCopy = async (body) => {
-      const temp = realpathSync5(mkdtempSync2(join16(tmpdir3(), "rein-mutation-")));
-      try {
-        const copyTop = join16(temp, "repo");
-        try {
-          makeCopy(head, copyTop, env);
-        } catch (error) {
-          assertNotCancelled();
-          throw new Unobserved(`写しを作れません（${errorMessage(error)}）`);
-        }
-        assertNotCancelled();
-        const temporary = join16(temp, "tmp");
-        mkdirSync4(temporary);
-        return await body({
-          root: join16(copyTop, relativeRoot),
-          report: join16(temp, runner.report.file),
-          env: withTemporaryDirectory(env, temporary)
-        });
-      } finally {
-        rmSync5(temp, { recursive: true, force: true });
-      }
-    };
-    const runTests = async (copy, files, timeoutMs) => {
-      assertNotCancelled();
-      if (config.prepare.length > 0) {
-        const prepared = await run(config.prepare, {
-          cwd: copy.root,
-          env: copy.env,
-          stdout: "ignore",
-          allowFailure: true
-        });
-        if (prepared.code !== 0) {
-          throw new Unobserved(`写しでprepareが${prepared.signal ?? prepared.code}で終わりました`);
-        }
-      }
-      rmSync5(copy.report, { force: true });
-      const started = performance.now();
-      const result = await run(runner.command(copy, files), {
-        cwd: copy.root,
-        env: copy.env,
-        stdout: "ignore",
-        allowFailure: true,
-        timeoutMs
-      });
-      return { ...result, seconds: (performance.now() - started) / 1000 };
-    };
-    const baselineFile = join16(recordsDirectory(root), "mutator", "copy-baseline.json");
-    const expected = {
-      head: head.commit,
-      prepare: config.prepare,
-      command: runner.baselineCommand
-    };
-    const saved = optionalObject(baselineFile);
-    let seconds = saved !== undefined && isDeepStrictEqual2({ head: saved.head, prepare: saved.prepare, command: saved.command }, expected) && typeof saved.seconds === "number" && saved.seconds >= 0 ? saved.seconds : undefined;
-    if (seconds === undefined) {
-      seconds = await withCopy(async (copy) => {
-        const baseline = await runTests(copy, request.tests);
-        if (baseline.code !== 0) {
-          throw new Unobserved(`壊していない写しでテストが${baseline.signal ?? baseline.code}で終わりました${listedFiles(failedFiles(copy))}`);
-        }
-        return baseline.seconds;
-      });
-      mkdirSync4(dirname9(baselineFile), { recursive: true });
-      const temporary = `${baselineFile}.${process.pid}.tmp`;
-      writeFileSync5(temporary, `${JSON.stringify({ ...expected, seconds })}
-`);
-      renameSync3(temporary, baselineFile);
-    }
-    const limitMs = Math.ceil(seconds * 1000 * limitFactor) + request.testTimeoutMs;
-    const overLimit = `時間の上限（${Math.ceil(limitMs / 1000)}秒）を超えたため止めました`;
-    const judgment = await withCopy(async (copy) => {
-      const target = join16(copy.root, request.path);
-      writeFileSync5(target, request.mutated);
-      const mutated = await runTests(copy, request.tests, limitMs);
-      if (mutated.timedOut) {
-        throw new Unobserved(`壊したコードのテストが${overLimit}`);
-      }
-      if (mutated.code === 0) {
-        return "unchanged";
-      }
-      if (mutated.signal !== null) {
-        throw new Unobserved(`壊したコードのテストが${mutated.signal}で終わりました`);
-      }
-      const failed = failedFiles(copy);
-      if (failed === undefined) {
-        throw new Unobserved(`壊したコードのテストの${runner.report.label}の報告を読めません`);
-      }
-      if (failed.length === 0) {
-        throw new Unobserved(`壊したコードのテストが${mutated.code}で終わりましたが、${runner.report.label}の報告に落ちたテストファイルがありません`);
-      }
-      const { source } = request;
-      writeFileSync5(target, `${source}${source.endsWith(`
-`) ? "" : `
-`}// rein
-`);
-      const confirmed = await runTests(copy, failed, limitMs);
-      if (confirmed.timedOut) {
-        throw new Unobserved(`壊す前のコードでの確かめが${overLimit}${listedFiles(failed)}`);
-      }
-      if (confirmed.code !== 0) {
-        throw new Unobserved(`壊す前のコードに1行のコメントを足しただけでも落ちるテストがあります${listedFiles(failedFiles(copy) ?? failed)}`);
-      }
-      return "killed";
-    });
-    await signalsArrivedDuringSyncWorkDelivered();
-    assertNotCancelled();
-    return judgment;
-  } catch (error) {
-    if (error instanceof Unobserved) {
-      await signalsArrivedDuringSyncWorkDelivered();
-      if (cancelled === undefined) {
-        return { unobserved: error.message };
-      }
-    }
-    throw error;
-  } finally {
-    for (const signal of cancellationSignals2) {
-      process.off(signal, onSignal);
-    }
-  }
-}
-import assert16 from "node:assert/strict";
-import { existsSync as existsSync9, writeFileSync as writeFileSync6 } from "node:fs";
-import { join as join17, resolve as resolve6 } from "node:path";
+import assert18 from "node:assert/strict";
+import { existsSync as existsSync10, writeFileSync as writeFileSync10 } from "node:fs";
+import { join as join20, resolve as resolve9 } from "node:path";
 var configNames = ["vitest.config", "vite.config"];
 var configExtensions = ["ts", "mts", "cts", "js", "mjs", "cjs"];
 function vitestRunnerArgs(root, config) {
   let given;
   for (const { name, value } of optionValues(config.testArgs, "--config", "-c")) {
-    assert16(value !== undefined && value !== "" && !value.startsWith("-"), `testArgs の ${name} に、Vitest の設定ファイルのパスがありません`);
+    assert18(value !== undefined && value !== "" && !value.startsWith("-"), `testArgs の ${name} に、Vitest の設定ファイルのパスがありません`);
     given = value;
   }
   return (tests, directory) => {
-    const repoConfig = given === undefined ? configNames.flatMap((name) => configExtensions.map((ext) => join17(root, name + "." + ext))).find((path) => existsSync9(path)) : resolve6(root, given);
-    const file = join17(directory, "vitest.config.mjs");
+    const repoConfig = given === undefined ? configNames.flatMap((name) => configExtensions.map((ext) => join20(root, name + "." + ext))).find((path) => existsSync10(path)) : resolve9(root, given);
+    const file = join20(directory, "vitest.config.mjs");
     const include = tests.map((path) => excludePattern(root, path));
     const load = repoConfig === undefined ? `const loaded = {};
 ` : `import loaded from ${JSON.stringify(repoConfig)};
 `;
-    writeFileSync6(file, `${load}export default async (env) => {
+    writeFileSync10(file, `${load}export default async (env) => {
   const resolved = (await (typeof loaded === 'function' ? loaded(env) : loaded)) ?? {};
   if (resolved.test?.projects !== undefined) {
     throw new Error("test.projects を持つ Vitest の設定では、mutation を使えません");
@@ -3387,43 +3945,43 @@ function vitestTimeoutMs(testArgs) {
   const lastGiven = (names, fallback) => {
     const value = [...optionValues(testArgs, ...names)].at(-1)?.value;
     const parsed = Number(value ?? fallback);
-    assert17(Number.isSafeInteger(parsed) && parsed >= 0, `testArgsの${names[0]}を0以上の整数として読めません: ${value}`);
+    assert19(Number.isSafeInteger(parsed) && parsed >= 0, `testArgsの${names[0]}を0以上の整数として読めません: ${value}`);
     return parsed === 0 ? fallback : parsed;
   };
   return Math.max(lastGiven(["--testTimeout", "--test-timeout"], vitestDefaultTimeoutMs.test), lastGiven(["--hookTimeout", "--hook-timeout"], vitestDefaultTimeoutMs.hook));
 }
 function resolveMutator(root) {
-  const manifest = nearestFile(root, "node_modules/@mizchi/mutator/package.json") ?? assert17.fail(`@mizchi/mutatorを読み込めません。導入先のdevDependenciesに固定版で入れてください: ${root}から親のディレクトリのnode_modulesにありません`);
-  return join18(dirname10(realpathSync6(manifest)), "dist", "index.js");
+  const manifest = nearestFile(root, "node_modules/@mizchi/mutator/package.json") ?? assert19.fail(`@mizchi/mutatorを読み込めません。導入先のdevDependenciesに固定版で入れてください: ${root}から親のディレクトリのnode_modulesにありません`);
+  return join21(dirname10(realpathSync8(manifest)), "dist", "index.js");
 }
 function resolveInstrumentationPreload(mutatorEntry) {
   let bunEntry;
   try {
-    bunEntry = realpathSync6(createRequire2(mutatorEntry).resolve("@mizchi/mutator-bun"));
+    bunEntry = realpathSync8(createRequire2(mutatorEntry).resolve("@mizchi/mutator-bun"));
   } catch {
-    assert17.fail(`@mizchi/mutator-bunを読み込めません。壊し方を実行せずに止めます。@mizchi/mutatorの版を確かめてください: ${mutatorEntry}から解決できません`);
+    assert19.fail(`@mizchi/mutator-bunを読み込めません。壊し方を実行せずに止めます。@mizchi/mutatorの版を確かめてください: ${mutatorEntry}から解決できません`);
   }
-  const preload = join18(dirname10(dirname10(bunEntry)), "src", "preload.js");
-  assert17(isFile(preload), `@mizchi/mutator-bunの計測のpreloadがありません。壊し方を実行せずに止めます。@mizchi/mutatorの版を確かめてください: ${preload}`);
+  const preload = join21(dirname10(dirname10(bunEntry)), "src", "preload.js");
+  assert19(isFile(preload), `@mizchi/mutator-bunの計測のpreloadがありません。壊し方を実行せずに止めます。@mizchi/mutatorの版を確かめてください: ${preload}`);
   return preload;
 }
 function mutatorFiles(root) {
-  const directory = join18(recordsDirectory(root), "mutator");
-  const config = join18(directory, "mutator.config.json");
+  const directory = join21(recordsDirectory(root), "mutator");
+  const config = join21(directory, "mutator.config.json");
   writePlaced(config, `{}
 `);
-  const report = join18(directory, "report");
-  rmSync6(report, { recursive: true, force: true });
-  writePlaced(join18(root, ".mutator", ".gitignore"), `*
+  const report = join21(directory, "report");
+  rmSync7(report, { recursive: true, force: true });
+  writePlaced(join21(root, ".mutator", ".gitignore"), `*
 `);
   return { directory, config, report };
 }
 function bunRunnerArgs(root, config, tests, directory) {
   const testSet = new Set(tests);
   const ignored = mutationTestFiles(root).filter((file) => !testSet.has(file));
-  const bunfig = join18(directory, "bunfig.toml");
-  writeFileSync7(bunfig, `[test]
-preload = [${JSON.stringify(join18(root, mutationPreloadPath))}]
+  const bunfig = join21(directory, "bunfig.toml");
+  writeFileSync11(bunfig, `[test]
+preload = [${JSON.stringify(join21(root, mutationPreloadPath))}]
 pathIgnorePatterns = [${ignored.map((file) => JSON.stringify(escapeGlob(file))).join(", ")}]
 `);
   const workers = String(config.bunWorkers);
@@ -3446,9 +4004,9 @@ function bunTestEnvironment(root, config) {
   const user = process.env.BUN_OPTIONS;
   const timeout = bunDefaultTimeoutMs * timeoutFactor;
   const offending = config.bunArgs.find((arg) => !arg.startsWith("-") || /\s/.test(arg));
-  assert17(offending === undefined, `bunArgsの「${offending}」は、mutationでは渡せません。壊し方を実行せずに止めます。bunArgsの各要素は-で始め、空白を含めず、値を取る引数は--env-file=.env.testのように=でつないでください。スクリプトなら、${wrappingGuide}`);
+  assert19(offending === undefined, `bunArgsの「${offending}」は、mutationでは渡せません。壊し方を実行せずに止めます。bunArgsの各要素は-で始め、空白を含めず、値を取る引数は--env-file=.env.testのように=でつないでください。スクリプトなら、${wrappingGuide}`);
   const options = [
-    `"--preload=${join18(root, mutationPreloadPath)}"`,
+    `"--preload=${join21(root, mutationPreloadPath)}"`,
     ...user === undefined || user.trim() === "" ? [] : [user],
     `--timeout=${timeout}`,
     ...config.bunArgs.filter((arg) => !arg.startsWith(userPreloadPrefix))
@@ -3460,17 +4018,16 @@ function bunTestEnvironment(root, config) {
     [preloadOriginalVariable]: JSON.stringify(user ?? null),
     [userPreloadsVariable]: JSON.stringify([root, ...preloads])
   };
-  assert17(!bunfigHasSettingsOutsideInstall(root), "bunfig.tomlが[install]のほかの設定を持つため、壊し方を実行せずに止めます。mutationは導入先のbunfig.tomlを引き継がず、[install]だけのbunfig.tomlで動きます");
+  assert19(!bunfigHasSettingsOutsideInstall(root), "bunfig.tomlが[install]のほかの設定を持つため、壊し方を実行せずに止めます。mutationは導入先のbunfig.tomlを引き継がず、[install]だけのbunfig.tomlで動きます");
   return env;
 }
 function offset(lineStarts, { line, column }) {
   const start = lineStarts[line - 1];
-  assert17(start !== undefined, `mutatorの報告の行がソースにありません: ${line}`);
+  assert19(start !== undefined, `mutatorの報告の行がソースにありません: ${line}`);
   return start + column - 1;
 }
-function readJudged(directory, path) {
-  const file = join18(directory, "mutation.json");
-  assert17(existsSync10(file), "mutatorが報告を書かずに終わりました。標準エラーのmutatorの診断を確かめてください（壊す前のテストの失敗など）");
+function readJudged(file, path) {
+  assert19(existsSync11(file), "mutatorが報告を書かずに終わりました。標準エラーのmutatorの診断を確かめてください（壊す前のテストの失敗など）");
   const report = readObject(file);
   assertObject(report.files);
   const entry = report.files[path];
@@ -3478,7 +4035,7 @@ function readJudged(directory, path) {
     return [];
   }
   assertObject(entry);
-  assert17(typeof entry.source === "string" && Array.isArray(entry.mutants));
+  assert19(typeof entry.source === "string" && Array.isArray(entry.mutants));
   const { source } = entry;
   const mutants = entry.mutants;
   assertMteMutants(mutants);
@@ -3500,19 +4057,56 @@ function readJudged(directory, path) {
       },
       range,
       source,
+      status: mutant.status,
       outcome: verdicts.get(mutant.status) ?? {
         reason: `mutatorが判定を返しませんでした（${mutant.status}${typeof mutant.statusReason === "string" ? `: ${mutant.statusReason}` : ""}）`
       }
     };
   });
 }
+function previousDetections(root, path, file) {
+  if (file === undefined) {
+    return;
+  }
+  const input = resolve10(root, file);
+  assert19(isFile(input), `比較元のmutation.jsonを読めません: ${file}`);
+  const saved = realpathSync8(input);
+  const output = join21(root, recordsDirectoryName, "mutator", "report");
+  assert19(!existsSync11(output) || !saved.startsWith(realpathSync8(output) + sep5), "比較元をmutatorの出力先から別の場所にコピーしてください");
+  const entries = readJudged(saved, path);
+  assert19(new Set(entries.map(({ item }) => item.key)).size === entries.length, "比較元の壊し方の鍵が重複しています");
+  const before = entries.filter(({ status }) => status === "Killed");
+  assert19(before.length > 0, `比較元に${path}で検出した壊し方がありません`);
+  assert19(before[0]?.source === readFileSync10(join21(root, path), "utf8"), `比較元と実装が異なります: ${path}`);
+  return before;
+}
+function compareDetections(before, after) {
+  assert19(before[0]?.source === after[0]?.source, `比較元と実装が異なります: ${before[0]?.item.path}`);
+  const current = new Map(after.map((entry) => [entry.item.key, entry]));
+  assert19(current.size === after.length, "比較先の壊し方の鍵が重複しています");
+  const lost = [];
+  const uncertain = [];
+  let retained = 0;
+  for (const { item, range } of before) {
+    const next = current.get(item.key);
+    assert19(next && next.range.start === range.start && next.range.end === range.end && next.item.replacement === item.replacement && next.item.rule === item.rule, `比較先に同じ壊し方がありません: ${item.key}`);
+    if (next.status === "Killed") {
+      retained++;
+    } else if (!next.item.childProcess && (next.outcome === "survived" || next.outcome === "uncovered")) {
+      lost.push(next.item);
+    } else {
+      uncertain.push({ ...next.item, status: next.status });
+    }
+  }
+  return { retained, lost, uncertain };
+}
 function assertMteMutants(mutants) {
   for (const value of mutants) {
     assertObject(value);
-    assert17(typeof value.id === "string" && typeof value.mutatorName === "string" && typeof value.replacement === "string" && typeof value.status === "string" && isRecord(value.location), "mutatorの報告の壊し方の形が想定と違います");
+    assert19(typeof value.id === "string" && typeof value.mutatorName === "string" && typeof value.replacement === "string" && typeof value.status === "string" && isRecord(value.location), "mutatorの報告の壊し方の形が想定と違います");
     const { start, end } = value.location;
-    assert17(isRecord(start) && isRecord(end));
-    assert17(typeof start.line === "number" && typeof start.column === "number" && typeof end.line === "number" && typeof end.column === "number");
+    assert19(isRecord(start) && isRecord(end));
+    assert19(typeof start.line === "number" && typeof start.column === "number" && typeof end.line === "number" && typeof end.column === "number");
   }
 }
 var verdicts = new Map(Object.entries({
@@ -3529,18 +4123,18 @@ function isCallable(value) {
 }
 function method(target, name) {
   const value = target[name];
-  assert17(isCallable(value), `createBunCheckerの戻り値に${name}がありません`);
+  assert19(isCallable(value), `createBunCheckerの戻り値に${name}がありません`);
   return (...args) => value.apply(target, args);
 }
 async function typeErrors(root, mutatorEntry, candidates) {
-  const tsconfig = join18(root, "tsconfig.json");
-  if (candidates.length === 0 || !existsSync10(tsconfig)) {
+  const tsconfig = join21(root, "tsconfig.json");
+  if (candidates.length === 0 || !existsSync11(tsconfig)) {
     return new Map;
   }
   console.error(`型検査: ${candidates.length}件`);
-  const typecheckEntry = realpathSync6(createRequire2(mutatorEntry).resolve("@mizchi/mutator-typecheck"));
-  const module = await import(pathToFileURL3(join18(dirname10(typecheckEntry), "bun.js")).href);
-  assert17(isRecord(module) && isCallable(module.createBunChecker), "@mizchi/mutator-typecheckのcreateBunCheckerを読み込めません。mutatorの版を確かめてください");
+  const typecheckEntry = realpathSync8(createRequire2(mutatorEntry).resolve("@mizchi/mutator-typecheck"));
+  const module = await import(pathToFileURL4(join21(dirname10(typecheckEntry), "bun.js")).href);
+  assert19(isRecord(module) && isCallable(module.createBunChecker), "@mizchi/mutator-typecheckのcreateBunCheckerを読み込めません。mutatorの版を確かめてください");
   const createBunChecker = module.createBunChecker;
   const checker = createBunChecker({ root, tsconfig }, "bun check");
   assertObject(checker);
@@ -3549,12 +4143,12 @@ async function typeErrors(root, mutatorEntry, candidates) {
     const check = method(checker, "check");
     const changes = candidates.map(({ item, range }) => ({
       key: item.key,
-      file: join18(root, item.path),
+      file: join21(root, item.path),
       range,
       replacement: item.replacement
     }));
     const value = check(changes);
-    assert17(value instanceof Map && [...value].every(([key, error]) => typeof key === "string" && typeof error === "string"), "createBunCheckerの検査の結果の形が想定と違います");
+    assert19(value instanceof Map && [...value].every(([key, error]) => typeof key === "string" && typeof error === "string"), "createBunCheckerの検査の結果の形が想定と違います");
     return new Map(value);
   } finally {
     close();
@@ -3563,19 +4157,20 @@ async function typeErrors(root, mutatorEntry, candidates) {
 async function mutation(root, config, run, request) {
   const path = repoPath(root, request.module);
   assertRepoRelativePath(path);
-  assert17(isFile(join18(root, path)), `対象のモジュールがrepoの中のファイルではありません: ${request.module}`);
+  assert19(isFile(join21(root, path)), `対象のモジュールがrepoの中のファイルではありません: ${request.module}`);
+  const before = previousDetections(root, path, request.compare);
   const bun = config.runner === "bun";
   const env = bun ? bunTestEnvironment(root, config) : undefined;
   const entry = resolveMutator(root);
   if (bun) {
-    assert17(isFile(join18(root, mutationPreloadPath)), `${mutationPreloadPath}がありません。setup-reinのapply --updateで置いてください`);
+    assert19(isFile(join21(root, mutationPreloadPath)), `${mutationPreloadPath}がありません。setup-reinのapply --updateで置いてください`);
   }
   const environment = env === undefined ? inheritedEnvironment() : { ...env, [instrumentationPreloadVariable]: resolveInstrumentationPreload(entry) };
   const vitestArgs = bun ? undefined : vitestRunnerArgs(root, config);
   const classes = await classification(root, config, run);
-  assert17(classes.quality.length > 0, "候補0件: qualityがありません");
+  assert19(classes.quality.length > 0, "候補0件: qualityがありません");
   const tests = request.withAssurance ? [...classes.quality, ...classes.assurance] : classes.quality;
-  const temporary = mkdtempSync3(join18(tmpdir4(), "rein-tmp-"));
+  const temporary = mkdtempSync4(join21(tmpdir5(), "rein-tmp-"));
   let files;
   let exit;
   try {
@@ -3590,8 +4185,8 @@ async function mutation(root, config, run, request) {
     const args = vitestArgs ? vitestArgs(tests, files.directory) : bunRunnerArgs(root, config, tests, files.directory);
     const argv = [
       runtime,
-      ...bun ? ["--preload", join18(root, mutationPreloadPath)] : [],
-      join18(dirname10(entry), "cli.js"),
+      ...bun ? ["--preload", join21(root, mutationPreloadPath)] : [],
+      join21(dirname10(entry), "cli.js"),
       ...args,
       "--include",
       escapeGlob(path),
@@ -3614,13 +4209,13 @@ async function mutation(root, config, run, request) {
       allowFailure: true
     });
   } finally {
-    rmSync6(temporary, { recursive: true, force: true });
+    rmSync7(temporary, { recursive: true, force: true });
   }
-  assert17(!bun || exit.code !== baselineFailureExitCode, "壊す前の実行で、テストが落ちました。落ちたテストは、標準エラーのmutatorの表示（tests fail without mutants）にあります。mutationを使わずに同じテストを実行すると、通常の実行でも落ちるかを確認できます。通常は通っても、計測で処理が遅くなり、時間切れになることがあります。mutationは、テストのファイルに書いたタイムアウトを伸ばしません。");
-  const judged = readJudged(files.report, path);
+  assert19(!bun || exit.code !== baselineFailureExitCode, "壊す前の実行で、テストが落ちました。落ちたテストは、標準エラーのmutatorの表示（tests fail without mutants）にあります。mutationを使わずに同じテストを実行すると、通常の実行でも落ちるかを確認できます。通常は通っても、計測で処理が遅くなり、時間切れになることがあります。mutationは、テストのファイルに書いたタイムアウトを伸ばしません。");
+  const judged = readJudged(join21(files.report, "mutation.json"), path);
   const found = judged.find(({ item }) => item.key === request.key);
-  assert17(request.key === undefined || found, `鍵に当たる壊し方が今の${path}から作られません: ${request.key}`);
-  const report = await mutationReport(path, found, judged, bun ? (candidates) => typeErrors(root, entry, candidates) : undefined);
+  assert19(request.key === undefined || found, `鍵に当たる壊し方が今の${path}から作られません: ${request.key}`);
+  const report = await mutationReport(path, found, judged, before, bun ? (candidates) => typeErrors(root, entry, candidates) : undefined);
   return copyVerdict(report, found, path, { root, config, run, tests });
 }
 async function copyVerdict(report, found, path, target) {
@@ -3645,28 +4240,29 @@ function unreadableRecords(detail) {
   return `${mutantsRecordFile}を読めません。{"<鍵>": {"reason": "<理由>"}}の形で書いてください（${detail}）`;
 }
 function assertUnrecorded(root, key) {
-  const file = join18(root, mutantsRecordFile);
-  if (!existsSync10(file)) {
+  const file = join21(root, mutantsRecordFile);
+  if (!existsSync11(file)) {
     return;
   }
   let records;
   try {
     records = readJson(file);
   } catch {
-    assert17.fail(unreadableRecords("JSONとして読めません"));
+    assert19.fail(unreadableRecords("JSONとして読めません"));
   }
-  assert17(isRecord(records), unreadableRecords("全体が鍵を名前に持つオブジェクトではありません"));
+  assert19(isRecord(records), unreadableRecords("全体が鍵を名前に持つオブジェクトではありません"));
   let reason;
   for (const [name, entry] of Object.entries(records)) {
-    assert17(isRecord(entry) && typeof entry.reason === "string", unreadableRecords(name));
+    assert19(isRecord(entry) && typeof entry.reason === "string", unreadableRecords(name));
     if (name === key) {
       reason = entry.reason;
     }
   }
-  assert17(reason === undefined, `この鍵は${mutantsRecordFile}に記録されています${reason !== undefined && reason !== "" ? `（${reason}）` : ""}。記録にある鍵は、壊し方を実行せずに止めます。記録から外すと、結果を標準出力に書きます: ${key}`);
+  assert19(reason === undefined, `この鍵は${mutantsRecordFile}に記録されています${reason !== undefined && reason !== "" ? `（${reason}）` : ""}。記録にある鍵は、壊し方を実行せずに止めます。記録から外すと、結果を標準出力に書きます: ${key}`);
 }
-async function mutationReport(path, found, judged, checkTypes) {
+async function mutationReport(path, found, judged, before, checkTypes) {
   if (judged.length === 0) {
+    assert19(!before, `比較先に壊し方がありません: ${path}`);
     console.error(`mutatorは${path}から壊し方を作りませんでした。mutatorが対象にしないファイルか、壊せるコードが無いファイルです`);
   }
   const candidates = (found ? [found] : judged).filter(({ outcome }) => outcome === "survived" || outcome === "uncovered");
@@ -3675,6 +4271,9 @@ async function mutationReport(path, found, judged, checkTypes) {
     return singleVerdict(found, errors?.get(found.item.key));
   }
   const report = { survived: [], uncovered: [], timedOut: [], errors: [] };
+  if (before) {
+    report.comparison = compareDetections(before, judged);
+  }
   for (const { item, outcome } of judged) {
     if (errors?.has(item.key) === true) {
       continue;
@@ -3688,7 +4287,7 @@ async function mutationReport(path, found, judged, checkTypes) {
   return report;
 }
 function singleVerdict({ item, outcome }, typeError) {
-  assert17(outcome !== "ignored", `この鍵の壊し方は、mutatorが実行の対象から外しました: ${item.key}`);
+  assert19(outcome !== "ignored", `この鍵の壊し方は、mutatorが実行の対象から外しました: ${item.key}`);
   if (typeof outcome !== "string") {
     return { ...item, verdict: "error", ...outcome };
   }
@@ -3696,6 +4295,13 @@ function singleVerdict({ item, outcome }, typeError) {
     return { ...item, verdict: "error", reason: typeError ?? "型検査に通りません" };
   }
   return { ...item, verdict: outcome };
+}
+var verificationDir = process.env.REIN_VERIFY_DIR;
+delete process.env.REIN_VERIFY_DIR;
+function confirmVerification(root, operation) {
+  if (verificationDir !== undefined && verificationDir !== "") {
+    mkdirSync6(verificationPath(verificationDir, root, operation), { recursive: true });
+  }
 }
 function callsOperation(script, operation) {
   return typeof script === "string" && script.split(runtimePath).slice(1).some((rest) => new RegExp(`^["']?\\s+${operation}(\\s|$)`).test(rest));
@@ -3735,20 +4341,20 @@ function baseOverride(args) {
   const lastGiven = [...optionValues(args, "--base")].at(-1);
   if (!lastGiven) {
     const npmConsumedBaseAndPassedOnlyTheRef = argumentSeparator["bun"] !== "" && process.env.npm_config_base === "true" && args.length > 0;
-    assert18(!npmConsumedBaseAndPassedOnlyTheRef, `npmが--baseを自分の設定として読み、参照だけを渡しました（${args.join(" ")}）。check:affectedを呼ぶscriptを「npm run <script> -- --base <参照>」の形で直接呼んでください`);
+    assert20(!npmConsumedBaseAndPassedOnlyTheRef, `npmが--baseを自分の設定として読み、参照だけを渡しました（${args.join(" ")}）。check:affectedを呼ぶscriptを「npm run <script> -- --base <参照>」の形で直接呼んでください`);
     return;
   }
   const base = lastGiven.value;
-  assert18(base !== undefined && base !== "", `--baseには参照を指定してください: ${args.join(" ")}`);
+  assert20(base !== undefined && base !== "", `--baseには参照を指定してください: ${args.join(" ")}`);
   return base;
 }
 function jsonRequested(args) {
-  assert18(args.every((arg) => arg === "--" || arg === "--json"), `classificationの指定は--jsonだけです: ${args.join(" ")}`);
+  assert20(args.every((arg) => arg === "--" || arg === "--json"), `classificationの指定は--jsonだけです: ${args.join(" ")}`);
   return args.includes("--json");
 }
 function changedRequest(args) {
   const separator = args.indexOf("--");
-  assert18(separator !== -1 && separator < args.length - 1, "changedは「changed [--ext <拡張子>] [--base <参照>] [--git-root] -- <コマンド>」の形で呼びます");
+  assert20(separator !== -1 && separator < args.length - 1, "changedは「changed [--ext <拡張子>] [--base <参照>] [--git-root] -- <コマンド>」の形で呼びます");
   const options = args.slice(0, separator);
   let values;
   try {
@@ -3762,12 +4368,12 @@ function changedRequest(args) {
     }).values;
   } catch {
     const valueless = options.some((option, index) => option === "--base" && (options[index + 1] ?? "-").startsWith("-"));
-    assert18(!valueless, `--baseには参照を指定してください: ${options.join(" ")}`);
-    assert18.fail(`changedの指定は--ext <拡張子>と--base <参照>と--git-rootだけです: ${options.join(" ")}`);
+    assert20(!valueless, `--baseには参照を指定してください: ${options.join(" ")}`);
+    assert20.fail(`changedの指定は--ext <拡張子>と--base <参照>と--git-rootだけです: ${options.join(" ")}`);
   }
-  assert18(values.base !== "", `--baseには参照を指定してください: ${options.join(" ")}`);
+  assert20(values.base !== "", `--baseには参照を指定してください: ${options.join(" ")}`);
   const extensions = values.ext?.flatMap((value) => value.split(",")).map((extension) => extension.startsWith(".") ? extension : `.${extension}`);
-  assert18(extensions === undefined || extensions.every((extension) => /^\.[\w.-]+$/.test(extension)), `--extには拡張子をカンマ区切りで指定してください: ${values.ext?.join(" ")}`);
+  assert20(extensions === undefined || extensions.every((extension) => /^\.[\w.-]+$/.test(extension)), `--extには拡張子をカンマ区切りで指定してください: ${values.ext?.join(" ")}`);
   return {
     extensions,
     base: values.base,
@@ -3797,18 +4403,27 @@ function* batches(files) {
     yield batch;
   }
 }
-function comparisonRun(root, operation, option, full = false) {
+function comparisonRun(root, operation, option, full = false, { audit = false, explain = false } = {}) {
   const specified = runtimeBase(option);
   const options = operation === "affected" && option !== undefined ? ["--base", option] : [];
+  if (audit) {
+    options.push("--audit");
+  }
+  if (explain) {
+    options.push("--explain");
+  }
   const run = runnerFor(root, operation, options, specified, full);
   const config = readConfig(root);
+  assert20(!explain || config.runner === "bun", "--explainはBun専用です");
+  assert20(!audit || config.runner === "bun", "--auditはBun専用です");
+  assert20(!audit || !full, "--auditとREIN_FULLは併用できません");
   return { run, config, base: comparisonBase(root, config, specified) };
 }
 async function runOnChanged(root, args) {
   const { extensions, command, base, gitRoot } = changedRequest(args);
   const { run, base: comparison } = comparisonRun(root, "changed", base);
   const { changedInRoot, prefix, gitRootPath } = await changesSince(root, comparison, true);
-  const files = changedInRoot.filter((path) => (extensions === undefined || extensions.some((extension) => path.endsWith(extension))) && isFile(join19(root, path))).sort().map((path) => gitRoot ? `${prefix}${path}` : path).map(notReadAsOption);
+  const files = changedInRoot.filter((path) => (extensions === undefined || extensions.some((extension) => path.endsWith(extension))) && isFile(join22(root, path))).sort().map((path) => gitRoot ? `${prefix}${path}` : path).map(notReadAsOption);
   showBase(comparison, files.length === 0);
   if (files.length === 0) {
     console.log(`変更したファイルがありません。コマンドを実行しません: ${command.join(" ")}`);
@@ -3832,7 +4447,8 @@ function settledValue(result) {
 async function affected(root, args) {
   const option = baseOverride(args);
   const full = runtimeFull();
-  const { run, config, base } = comparisonRun(root, "affected", option, full);
+  const flags = { audit: args.includes("--audit"), explain: args.includes("--explain") };
+  const { run, config, base } = comparisonRun(root, "affected", option, full, flags);
   const [collected, compared] = await Promise.allSettled([
     classification(root, config, run),
     affectedChanges(root, base, "bun")
@@ -3846,9 +4462,9 @@ async function affected(root, args) {
   let retry;
   if (!full && changed.length === 0 && !vitestMayReachFromOutsideRoot) {
     retry = config.runner === "bun" ? localFailedQuality(root, quality) : [];
-    assert18(retry.length > 0, "変更なし: テストを実行しません");
+    assert20(retry.length > 0, "変更なし: テストを実行しません");
   }
-  assert18(quality.length > 0, "候補0件: qualityがありません");
+  assert20(quality.length > 0, "候補0件: qualityがありません");
   if (config.prepare.length > 0) {
     await run(config.prepare);
   }
@@ -3866,11 +4482,17 @@ async function affected(root, args) {
     run,
     verified: verified.unchanged,
     fullRunRequested: full
-  }, retry);
-  assert18(outcome.kind !== "none", "変更なし: テストを実行しません");
+  }, retry, flags);
+  assert20(outcome.kind !== "none", "変更なし: テストを実行しません");
+  if (flags.audit) {
+    return;
+  }
   if (outcome.kind === "ran") {
     if (outcome.full) {
       verified.save();
+      if (full) {
+        confirmVerification(root, "affected");
+      }
     }
     console.log("選択したqualityが成功しました。全体checkの成功ではありません");
     return;
@@ -3886,40 +4508,52 @@ async function affected(root, args) {
   console.log(`変更なし: ${subjects.join("と")}だけのため、テストを実行していません`);
 }
 function mutationRequest(args) {
-  const usage = `mutationは「mutation <モジュール> [--with-assurance]」か「mutation <モジュール> --key <鍵> [--with-assurance]」の形で呼びます: ${args.join(" ")}`;
+  const usage = `mutationは「mutation <モジュール> [--with-assurance]」か「mutation <モジュール> --key <鍵> [--with-assurance]」か「mutation <モジュール> --compare <変更前のmutation.json> [--with-assurance]」の形で呼びます: ${args.join(" ")}`;
   const given = args.filter((arg) => arg !== "--");
   const [module, ...options] = given;
   const rest = options.filter((option) => option !== "--with-assurance");
   const withAssurance = rest.length < options.length;
-  assert18(module !== undefined && !module.startsWith("-") && options.length - rest.length <= 1, usage);
+  assert20(module !== undefined && !module.startsWith("-") && options.length - rest.length <= 1, usage);
   const [flag, key, ...extra] = rest;
-  assert18(flag === undefined || flag === "--key" && key !== undefined && key !== "" && extra.length === 0, usage);
+  if (flag === undefined) {
+    return { module, key: undefined, withAssurance };
+  }
+  assert20((flag === "--key" || flag === "--compare") && key !== undefined && key !== "" && extra.length === 0, usage);
+  if (flag === "--compare") {
+    return { module, compare: key, withAssurance };
+  }
   return { module, key, withAssurance };
 }
 function reportMutation(report) {
   console.log(JSON.stringify(report, null, 2));
   if ("verdict" in report) {
-    assert18(report.unobserved === undefined, `既存のテストがこの壊し方を拾っているかを判定できませんでした（${report.unobserved}）: ${report.key}`);
-    assert18(report.verdict !== "survived" && report.verdict !== "uncovered", `テストは、この壊し方を拾いません（${report.verdict}）: ${report.key}`);
+    assert20(report.unobserved === undefined, `既存のテストがこの壊し方を拾っているかを判定できませんでした（${report.unobserved}）: ${report.key}`);
+    assert20(report.verdict !== "survived" && report.verdict !== "uncovered", `テストは、この壊し方を拾いません（${report.verdict}）: ${report.key}`);
     if (report.verdict === "error") {
-      assert18.fail(`壊し方を判定できませんでした: ${report.reason}`);
+      assert20.fail(`壊し方を判定できませんでした: ${report.reason}`);
     }
     return;
   }
-  assert18(report.errors.length === 0, `mutatorが判定を返さなかった壊し方が${report.errors.length}件あります。errorsのreasonを確かめてください`);
+  if (report.comparison) {
+    const { lost, uncertain } = report.comparison;
+    assert20(lost.length === 0, `以前検出した壊し方を${lost.length}件見逃しました。comparison.lostを確認してください`);
+    assert20(uncertain.length === 0, `以前検出した壊し方のうち${uncertain.length}件は判定できません。comparison.uncertainを確認してください`);
+  }
+  assert20(report.errors.length === 0, `mutatorが判定を返さなかった壊し方が${report.errors.length}件あります。errorsのreasonを確かめてください`);
   if (report.survived.length + report.uncovered.length === 0) {
     console.error(`テストをすり抜けた壊し方は0件です（時間切れ${report.timedOut.length}件）`);
   }
 }
 function runnerFor(root, operation, options, specified, full = false) {
   const envAssignmentsForRetry = (full ? `${fullVariable}=1 ` : "") + (specified?.from === "environment" ? `${baseVariable}=${shellQuote(specified.ref)} ` : "");
-  return commandRunner(fileURLToPath3(import.meta.url), envAssignmentsForRetry + retryCommand(root, operation, options));
+  return commandRunner(fileURLToPath6(import.meta.url), envAssignmentsForRetry + retryCommand(root, operation, options));
 }
 var operations = {
   async classification(root, args) {
     const json = jsonRequested(args);
     const run = runnerFor(root, "classification", json ? ["--json"] : []);
     const classes = await classification(root, readConfig(root), run);
+    confirmVerification(root, "classification");
     console.log(json ? JSON.stringify(classes, null, 2) : `分類: all ${classes.all.length}件、quality ${classes.quality.length}件、assurance ${classes.assurance.length}件（パスの一覧: ${retryCommand(root, "classification", ["--json"])}）`);
   },
   affected,
@@ -3947,7 +4581,7 @@ try {
     for (const output of [process.stdout, process.stderr]) {
       output.on("error", () => {});
     }
-    assert18(isOperation(operation), "操作はclassification・affected・changed・mutation・improveのいずれかです");
+    assert20(isOperation(operation), "操作はclassification・affected・changed・mutation・improveのいずれかです");
     await operations[operation](process.cwd(), args);
   }
 } catch (error) {

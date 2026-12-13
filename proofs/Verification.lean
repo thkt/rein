@@ -49,8 +49,8 @@ def Valid (s : Status) (h : History) : Prop :=
 theorem simulation (s : Status) (h : History) (e : Event) (ok : Valid s h) :
     previous (encode s) h e = encode (step s h e) ∧ Valid (step s h e) (advance h e) := by
   obtain ⟨edited, missed, sinceMiss⟩ := h
-  cases s <;> cases e <;> cases edited <;> cases missed <;> cases sinceMiss <;>
-    simp_all [Valid, previous, encode, step, advance] <;> decide
+  unfold Valid at *
+  cases s <;> cases e <;> decide +revert
 
 def replay (s : Status) (h : History) : List Event → Status
   | [] => s

@@ -1,6 +1,6 @@
 import { expect, test } from 'bun:test';
 import { spawnSync } from 'node:child_process';
-import { appendFile, chmod, mkdir, readFile, writeFile } from 'node:fs/promises';
+import { appendFile, chmod, mkdir, readFile, unlink, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import {
   config,
@@ -133,7 +133,7 @@ test('node:fs、node:fs/promises、require、Bun.file、importしたモジュー
   });
 }, 120000);
 
-test('node_modulesの下、Gitのルートの外、Gitが無視するファイルの読み込みは記録に入らず、その変更でテストを選ばない', async () => {
+test('直接読んだGit除外ファイルの変更でテストを選び、node_modulesの下とGitのルートの外の変更では選ばない', async () => {
   await fixture(
     {
       ...base,
@@ -157,11 +157,14 @@ test('excluded', () => {
 
       await appendFile(join(f.repo, 'node_modules/reader-lib/own.txt'), 'changed\n');
       await appendFile(join(f.repo, '..', 'outside.txt'), 'changed\n');
-      await appendFile(join(f.repo, 'build/ignored.txt'), 'changed\n');
       await writeFile(join(f.repo, 'src/other.ts'), 'export const other = 2;\n');
       const unrecorded = affected(f);
       expectOnly(unrecorded, ['RAN_OTHER'], ['RAN_EXCLUDED']);
       expect(unrecorded.output).not.toContain('依存記録が古いため');
+
+      await appendFile(join(f.repo, 'build/ignored.txt'), 'changed\n');
+      expectOnly(affected(f), ['RAN_EXCLUDED', 'RAN_OTHER'], []);
+      expectOnly(affected(f), ['RAN_OTHER'], ['RAN_EXCLUDED']);
 
       await appendFile(join(f.repo, 'data/kept.txt'), 'changed\n');
       expectOnly(affected(f), ['RAN_EXCLUDED', 'RAN_OTHER'], []);
@@ -390,3 +393,205 @@ test('rewrite', () => {
     );
   }, 60000);
 }
+
+for (const [action, change] of [
+  ['上書き', "writeFileSync(path, 'bad')"],
+  ['削除', 'unlinkSync(path)'],
+  ['作成', "writeFileSync(path, 'new')"],
+] as const) {
+  test(`直接読んだGit除外ファイルを実行中に${action}したら、次の検査でそのテストの失敗を拾う`, async () => {
+    await installedFixture(
+      {
+        ...base,
+        'test/local.test.ts': `${header}import { existsSync, readFileSync, unlinkSync, writeFileSync } from 'node:fs';
+test('local', () => {
+  const path = 'build/state.txt';
+  expect(existsSync(path) ? readFileSync(path, 'utf8') : null).toBe(${action === '作成' ? 'null' : "'ok'"});
+  ${change};
+});\n`,
+      },
+      async (f) => {
+        await mkdir(join(f.repo, 'build'));
+        if (action !== '作成') {
+          await writeFile(join(f.repo, 'build/state.txt'), 'ok');
+        }
+        await recordEveryQuality(f, 'quality選択: 2件');
+        await writeFile(join(f.repo, 'src/other.ts'), 'export const other = 2;\n');
+        const result = affected(f);
+        expect(result.code, result.output).toBe(1);
+        expect(result.output).toContain('(fail) local');
+        expect(result.output).not.toContain('quality全件の理由:');
+      },
+    );
+  }, 60000);
+}
+
+for (const [extension, content] of [
+  ['ts', "export default { value: 'ok' }"],
+  ['json', '{"value":"ok"}'],
+  ['toml', 'value = "ok"'],
+] as const) {
+  test(`importしたGit除外の${extension}を実行中に上書きしたら、次の検査で失敗を拾う`, async () => {
+    const path = `build/state.${extension}`;
+    await installedFixture(
+      {
+        ...base,
+        'test/module.test.ts': `${header}import { writeFileSync } from 'node:fs';
+import data from '../${path}';
+test('module', () => {
+  expect(data.value).toBe('ok');
+  writeFileSync('${path}', ${JSON.stringify(content.replace('ok', 'bad'))});
+});\n`,
+      },
+      async (f) => {
+        await mkdir(join(f.repo, 'build'));
+        await writeFile(join(f.repo, path), content);
+        await recordEveryQuality(f, 'quality選択: 2件');
+        await writeFile(join(f.repo, 'src/other.ts'), 'export const other = 2;\n');
+        const result = affected(f);
+        expect(result.code, result.output).toBe(1);
+        expect(result.output).toContain('(fail) module');
+      },
+    );
+  }, 60000);
+}
+
+test('子のBunが一時スクリプトを実行して消しても記録を再利用し、外部の共有モジュールの変更は拾う', async () => {
+  await fixture(
+    {
+      ...base,
+      'test/child.test.ts': `${header}import { execFileSync } from 'node:child_process';
+import { unlinkSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+test('child', () => {
+  console.log('RAN_CHILD');
+  const script = join(tmpdir(), 'child.ts');
+  writeFileSync(script, "import value from " + JSON.stringify(join(process.cwd(), '../reports/shared.ts')) + "; console.log(value)");
+  const output = execFileSync(process.execPath, [script], { encoding: 'utf8' });
+  unlinkSync(script);
+  expect(output.trim()).toBe('ok');
+});\n`,
+    },
+    async (f) => {
+      const shared = join(f.runnerTmpdirOutsideRepo, 'shared.ts');
+      await writeFile(shared, "export default 'ok';");
+      installed(f);
+      await recordEveryQuality(f, 'quality選択: 2件');
+      await writeFile(join(f.repo, 'src/other.ts'), 'export const other = 2;\n');
+      expectOnly(affected(f), ['RAN_OTHER'], ['RAN_CHILD']);
+      await writeFile(shared, "export default 'bad';");
+      const result = affected(f);
+      expect(result.code, result.output).toBe(1);
+      expect(result.output).toContain('(fail) child');
+    },
+  );
+}, 60000);
+
+test('一時領域へコピーして実行するスクリプトの元ファイルが変われば失敗を拾う', async () => {
+  await installedFixture(
+    {
+      ...base,
+      'test/copy.test.ts': `${header}import { copyFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+test('copy', async () => {
+  const path = join(tmpdir(), 'copy.ts');
+  copyFileSync('build/source.ts', path);
+  expect((await import(path)).default).toBe('ok');
+});\n`,
+    },
+    async (f) => {
+      await mkdir(join(f.repo, 'build'));
+      const source = join(f.repo, 'build/source.ts');
+      await writeFile(source, "export default 'ok';");
+      await recordEveryQuality(f, 'quality選択: 2件');
+      await writeFile(join(f.repo, 'src/other.ts'), 'export const other = 2;\n');
+      await writeFile(source, "export default 'bad';");
+      const result = affected(f);
+      expect(result.code, result.output).toBe(1);
+      expect(result.output).toContain('(fail) copy');
+    },
+  );
+}, 60000);
+
+test('repo内の一時ディレクトリ自体を参照しても次回の検査で記録を再利用する', async () => {
+  await installedFixture(
+    {
+      ...base,
+      'test/tmp.test.ts': `${header}import { existsSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+test('tmp', () => { console.log('RAN_TMP'); expect(existsSync(tmpdir())).toBe(true); });\n`,
+    },
+    async (f) => {
+      const local = { ...f, runnerTmpdirOutsideRepo: join(f.repo, 'build') };
+      await mkdir(local.runnerTmpdirOutsideRepo);
+      await recordEveryQuality(local, 'quality選択: 2件');
+      await writeFile(join(f.repo, 'src/other.ts'), 'export const other = 2;\n');
+      expectOnly(affected(local), ['RAN_OTHER'], ['RAN_TMP']);
+    },
+  );
+}, 60000);
+
+test('読み込み前に再生成したGit除外ファイルには、実際に検査した内容を記録する', async () => {
+  await installedFixture(
+    {
+      ...base,
+      'test/local.test.ts': `${header}import { readFileSync, writeFileSync } from 'node:fs';
+test('regenerated', () => {
+  if (process.env.GENERATE_INPUT) writeFileSync('build/input', 'ok');
+  expect(readFileSync('build/input', 'utf8')).toBe('ok');
+});\n`,
+    },
+    async (f) => {
+      const input = join(f.repo, 'build/input');
+      await mkdir(join(f.repo, 'build'));
+      await writeFile(input, 'ok');
+      await recordEveryQuality(f, 'quality選択: 2件');
+      await writeFile(input, 'bad');
+      await appendFile(join(f.repo, 'src/other.ts'), '\n');
+      expectSuccess(run(f, ['run', 'check:affected'], { GENERATE_INPUT: '1' }, 30000));
+      expect(await readFile(input, 'utf8')).toBe('ok');
+      await writeFile(input, 'bad');
+      await appendFile(join(f.repo, 'src/other.ts'), '\n');
+      const result = affected(f);
+      expect(result.code, result.output).toBe(1);
+      expect(result.output).toContain('(fail) regenerated');
+    },
+  );
+}, 60000);
+
+test('一時領域のリンクから読んだrepo内の入力の変更を拾う', async () => {
+  await installedFixture(
+    {
+      ...base,
+      'test/local.test.ts': `${header}import { symlinkSync, readFileSync, existsSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join, resolve } from 'node:path';
+test('linked', () => {
+  const link = join(tmpdir(), 'linked');
+  symlinkSync(resolve('build'), link, 'dir');
+  expect(readFileSync(join(link, 'input'), 'utf8')).toBe('ok');
+  expect(existsSync(join(link, 'extra'))).toBe(false);
+});\n`,
+    },
+    async (f) => {
+      await mkdir(join(f.repo, 'build'));
+      const input = join(f.repo, 'build/input');
+      await writeFile(input, 'ok');
+      await recordEveryQuality(f, 'quality選択: 2件');
+      await appendFile(join(f.repo, 'src/other.ts'), '\n');
+      expect(expectSuccess(affected(f)).output).toContain('quality選択: 1件');
+      await writeFile(join(f.repo, 'build/extra'), 'new');
+      const created = affected(f);
+      expect(created.code, created.output).toBe(1);
+      expect(created.output).toContain('(fail) linked');
+      await unlink(join(f.repo, 'build/extra'));
+      await recordEveryQuality(f, 'quality選択: 2件');
+      await writeFile(input, 'bad');
+      const result = affected(f);
+      expect(result.code, result.output).toBe(1);
+      expect(result.output).toContain('(fail) linked');
+    },
+  );
+}, 60000);

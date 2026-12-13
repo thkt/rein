@@ -31,15 +31,10 @@ type DependencyRecords =
   | { kind: 'rejected'; reason: string; error?: unknown }
   | { kind: 'valid'; entries: Map<string, Entry> };
 
-type RecordChanges = Pick<
-  AffectedChanges,
-  'changedInRootAndAncestorLockfiles' | 'otherChangedOutsideRoot' | 'existingAncestorLockfiles'
->;
-type RecordedReads = Record<keyof RecordedInputs, Iterable<string>>;
 export type FileUpdate = 'keepPrevious' | 'dropRecord' | { inputs: Set<string>; failed: boolean };
 type ListingKind = 'list' | 'tree';
 
-const recordsDirectoryName = '.rein-records';
+export const recordsDirectoryName = '.rein-records';
 const recordsVersion = 4;
 const unlistedNames = new Set(['.git', recordsDirectoryName]);
 const unrecordedSegments = new Set(['node_modules', ...unlistedNames]);
@@ -50,7 +45,10 @@ export function verifiedPath(root: string): string {
 
 export function recordsDirectory(root: string): string {
   const directory = join(root, recordsDirectoryName);
-  writePlaced(join(directory, '.gitignore'), '*\n');
+  const ignore = join(directory, '.gitignore');
+  if (tryRead(() => readFileSync(ignore, 'utf8')) !== '*\n') {
+    writePlaced(ignore, '*\n');
+  }
   return directory;
 }
 
@@ -166,7 +164,7 @@ function inputHash(workspace: Workspace, key: string): string {
 }
 
 function worktreeEntries(root: string, top: string): Map<string, Entry>[] {
-  const prefix = gitOutput(root, ['rev-parse', '--show-prefix']) ?? '';
+  const prefix = posix.relative(top, root);
   const common = gitOutput(root, ['rev-parse', '--path-format=absolute', '--git-common-dir']);
   const listed = (gitOutput(root, ['worktree', 'list', '--porcelain']) ?? '')
     .split('\n')
@@ -202,7 +200,7 @@ function readInputs(workspace: Workspace, reads: Iterable<string>, kind?: Listin
     const recordable =
       fromTop !== undefined &&
       !fromTop.split('/').some((segment) => unrecordedSegments.has(segment)) &&
-      !workspace.ignored(fromTop);
+      (kind === undefined || !workspace.ignored(fromTop));
     return recordable ? [listingKey(key, kind)] : [];
   });
 }
@@ -244,11 +242,9 @@ function changedDuringRun(before: Map<string, string>, after: Map<string, string
   };
 }
 
-function snapshot(root: string, paths: string[], ancestorLockfiles: string[]) {
-  const top = realpathSync(gitText(root, ['rev-parse', '--show-toplevel']).trim());
-  const workspace = { root, top, ignored: ignoredPaths(top) };
+function cachedHash(workspace: Workspace) {
   const cache = new Map<string, string>();
-  const hash = (path: string) => {
+  return (path: string) => {
     let value = cache.get(path);
     if (value === undefined) {
       value = inputHash(workspace, path);
@@ -256,6 +252,15 @@ function snapshot(root: string, paths: string[], ancestorLockfiles: string[]) {
     }
     return value;
   };
+}
+
+function snapshot(
+  root: string,
+  { gitRootPath: top, existingAncestorLockfiles }: AffectedChanges,
+  paths: string[],
+) {
+  const workspace = { root, top, ignored: ignoredPaths(top) };
+  const hash = cachedHash(workspace);
   const contents = diffHashes(workspace, paths);
   const bundledRuntime = fileURLToPath(import.meta.url);
   const files = [
@@ -265,14 +270,15 @@ function snapshot(root: string, paths: string[], ancestorLockfiles: string[]) {
     'bunfig.toml',
     'package.json',
     ...lockfileNames,
-    ...ancestorLockfiles,
+    ...existingAncestorLockfiles,
   ];
   const basis = sha256(JSON.stringify([process.version, process.versions.bun, ...files.map(hash)]));
   return { workspace, contents, hash, basis };
 }
 
-export function treeState(root: string, paths: string[], ancestorLockfiles: string[]) {
-  const { contents, basis } = snapshot(root, paths, ancestorLockfiles);
+export function treeState(root: string, changes: AffectedChanges) {
+  const paths = changes.changedInRootAndAncestorLockfiles;
+  const { contents, basis } = snapshot(root, changes, paths);
   return {
     basis,
     hashes: new Map(
@@ -281,21 +287,37 @@ export function treeState(root: string, paths: string[], ancestorLockfiles: stri
   };
 }
 
-export function openRecords(root: string, current: RecordChanges, testFiles: string[]) {
+export function openRecords(root: string, current: AffectedChanges, testFiles: string[]) {
   const loaded = readDependencyRecords(root);
-  const { workspace, contents, hash, basis } = snapshot(
-    root,
-    [...current.changedInRootAndAncestorLockfiles, ...current.otherChangedOutsideRoot],
-    current.existingAncestorLockfiles,
-  );
+  const { workspace, contents, hash, basis } = snapshot(root, current, [
+    ...current.changedInRootAndAncestorLockfiles,
+    ...current.otherChangedOutsideRoot,
+  ]);
   const seed = loaded.kind === 'valid' ? loaded.entries : new Map<string, Entry>();
-  const sources = loaded.kind === 'missing' ? worktreeEntries(root, workspace.top) : [seed];
+  let others: Map<string, Entry>[] | undefined;
+  const candidates = (file: string) => {
+    const local = seed.get(file);
+    const found = local ? [local] : [];
+    if (
+      loaded.kind === 'missing' ||
+      (local !== undefined && !local.failed && local.basis !== basis)
+    ) {
+      others ??= worktreeEntries(root, workspace.top);
+      for (const entries of others) {
+        const entry = entries.get(file);
+        if (entry) {
+          found.push(entry);
+        }
+      }
+    }
+    return found;
+  };
   const previous = new Map<string, Set<string>>();
   const failing = new Set<string>();
   const inDiff = new Set(current.changedInRootAndAncestorLockfiles);
-  let stale = 0;
+  const stale = new Set<string>();
   for (const file of new Set(testFiles)) {
-    const found = sources.flatMap((entries) => entries.get(file) ?? []);
+    const found = candidates(file);
     const first = found.find(
       ({ basis: recorded, inputs }) =>
         recorded === basis &&
@@ -310,25 +332,28 @@ export function openRecords(root: string, current: RecordChanges, testFiles: str
         failing.add(file);
       }
     } else if (found.length > 0) {
-      stale++;
+      stale.add(file);
     }
   }
-  const missingReason = stale > 0 ? staleRecords : noRecords;
+  const missingReason = stale.size > 0 ? staleRecords : noRecords;
   const fallback = previous.size === 0 ? missingReason : undefined;
   const fullRunReason = loaded.kind === 'rejected' ? loaded.reason : fallback;
+  const checks = new Map<string, RecordedInputs['checks']>();
   return {
     previous,
     failing,
     stale,
     fullRunReason,
     top: workspace.top,
-    inputsOf: ({ modules, reads, lists, trees }: RecordedReads) =>
-      new Set([
+    inputsOf(file: string, { modules, reads, lists, trees, checks: observed }: RecordedInputs) {
+      checks.set(file, observed);
+      return new Set([
         ...[...modules].map((module) => inputKey(root, module)),
         ...readInputs(workspace, reads),
         ...readInputs(workspace, lists, 'list'),
         ...readInputs(workspace, trees, 'tree'),
-      ]),
+      ]);
+    },
     save: (
       updates: ReadonlyMap<string, FileUpdate>,
       changedAfterRun: string[] | undefined,
@@ -342,6 +367,7 @@ export function openRecords(root: string, current: RecordChanges, testFiles: str
         changedAfterRun === undefined
           ? undefined
           : changedDuringRun(contents, diffHashes(workspace, changedAfterRun));
+      const savedHash = cachedHash(workspace);
       const savedEntry = ({
         inputs,
         failed,
@@ -350,7 +376,9 @@ export function openRecords(root: string, current: RecordChanges, testFiles: str
         if (!settled || during === undefined || paths.some(during)) {
           return undefined;
         }
-        const hashed = tryRead(() => Object.fromEntries(paths.map((path) => [path, hash(path)])));
+        const hashed = tryRead(() =>
+          Object.fromEntries(paths.map((path) => [path, savedHash(path)])),
+        );
         return hashed && { basis, inputs: hashed, ...(failed ? { failed: true as const } : {}) };
       };
       for (const [file, update] of updates) {
@@ -358,7 +386,7 @@ export function openRecords(root: string, current: RecordChanges, testFiles: str
           continue;
         }
         const entry = update === 'dropRecord' ? undefined : savedEntry(update);
-        if (entry === undefined) {
+        if (entry === undefined || checks.get(file)?.every((check) => check()) === false) {
           entries.delete(file);
         } else {
           entries.set(file, entry);
@@ -379,6 +407,9 @@ export function saveRecordFile(
 ): void {
   const path = join(recordsDirectory(root), name);
   const content = JSON.stringify(data, null, 2) + '\n';
+  if (tryRead(() => readFileSync(path, 'utf8')) === content) {
+    return;
+  }
   const temp = `${path}.${process.pid}.tmp`;
   try {
     writeFileSync(temp, content);

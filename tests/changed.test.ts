@@ -1,4 +1,10 @@
-import { expectPartialQuality, recordEveryQuality } from './support/quality-records.ts';
+import {
+  expectPartialQuality,
+  recordEveryQuality,
+  fullReason,
+  fullReasonLine,
+  fullRunCases,
+} from './support/quality-records.ts';
 import { expectOutputToContain } from './support/command-output.ts';
 import { expect, test } from 'bun:test';
 import { existsSync } from 'node:fs';
@@ -426,14 +432,8 @@ test('作業用ディレクトリの変更も未知入力として全qualityを�
   });
 });
 
-const fullReason = 'quality全件の理由: REIN_FULLの指定';
-
 function lineStartingWith(output: string, prefix: string) {
   return output.split('\n').find((line) => line.startsWith(prefix));
-}
-
-function fullReasonLine(output: string) {
-  return lineStartingWith(output, 'quality全件の理由:');
 }
 
 test('REIN_FULL=1なら、依存記録が無くpackage.jsonを変えていても、全件の理由をREIN_FULLの指定だけにして全qualityを実行し、テストへ変数を渡さない', async () => {
@@ -475,28 +475,7 @@ const exemptFiles = {
   '.rein.json': JSON.stringify({ ...cliConfig, ignoredChanges: ['docs/**'] }),
 };
 
-for (const { name, change } of [
-  { name: '変更が無い', change: async () => {} },
-  {
-    name: 'ignoredChangesに当たる変更だけの',
-    change: async (repo: string) => {
-      await mkdir(join(repo, 'docs'));
-      await writeFile(join(repo, 'docs/note.md'), 'memo\n');
-    },
-  },
-  {
-    name: '壊し方の記録ファイルだけの',
-    change: (repo: string) =>
-      writeFile(
-        join(repo, 'mutator.accepted.json'),
-        JSON.stringify({ k1x2y3: { reason: '理由' } }),
-      ),
-  },
-  {
-    name: 'assuranceのテストファイルだけの',
-    change: (repo: string) => appendFile(join(repo, 'test/assurance.test.ts'), '\n'),
-  },
-]) {
+for (const { name, change } of fullRunCases) {
   test(`${name}ときも、REIN_FULL=1なら全qualityを実行して終了0になる`, async () => {
     await installedFixture(exemptFiles, async (f) => {
       await change(f.repo);

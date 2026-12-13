@@ -5,9 +5,7 @@ import { readObject, errorMessage, stringRecord, tryRead } from './values.ts';
 const verifiedVersion = 1;
 
 export function openVerified(root: string, changes: AffectedChanges) {
-  const state = tryRead(() =>
-    treeState(root, changes.changedInRootAndAncestorLockfiles, changes.existingAncestorLockfiles),
-  );
+  const state = tryRead(() => treeState(root, changes));
   if (!state) {
     return { unchanged: new Set<string>(), save: () => {} };
   }

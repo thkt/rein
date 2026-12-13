@@ -16,6 +16,8 @@ claude plugin install setup-rein@rein
 
 導入後は、対象 repo の Claude Code で`setup-rein`スキルを呼びます。導入手順は[スキル本体](plugins/setup-rein/skills/setup-rein/SKILL.md)にあります。
 
+テストが遅いときは、Bun テストと `mutation` を使う repo で `/improve-tests speed` を実行します。対象を絞るなら `/improve-tests speed test/run-history-interface.test.ts` のように指定します。
+
 プラグインを入れると、`improve-tests`スキルも使えます。`mutation`を接続した対象 repo の Claude Code で`/improve-tests src/x.ts`のように改善するモジュールを渡して呼ぶと、導入済みの実行部が改善手順を返します。merge せずに閉じた PR の壊し方は、次の実行でまた出ます。出さないようにするには、その壊し方を理由を付けて`mutator.accepted.json`へ足します。
 
 ## Codex へ導入する
@@ -111,21 +113,168 @@ agy plugin install <clone した場所>/plugins/setup-rein
 | `check:affected` | Git の変更と依存関係（Bun では依存記録、Vitest では import のつながり）から、影響を受ける quality テストを選んで実行する。Bun では前の実行で落ちた quality テストも通るまで毎回実行する。影響範囲を特定できない変更では全 quality を実行し、理由を表示する |
 | `check:classification` | テストの収集範囲と assurance の指定を検査する。`check:affected`の実行前にも同じ検査を行う |
 
+導入時の`verify`は、対象の package で分類が完了し、`check:affected`と`check:feedback`の両方で全 quality が成功したことを確認します。たとえば`check:feedback`が`git diff --check`だけだと、終了コードが 0 でも検証に失敗します。独自のスクリプトから呼ぶ場合は、環境変数を引き継いでください。静的検査の抜けや、失敗が正しく伝わるかは、[導入手順](plugins/setup-rein/skills/setup-rein/SKILL.md#導入したブランチで動作を確かめる)のとおり、実際に違反を入れて確認します。
+
 ### worktree を足して作業する Bun テストの repo
 
-新しい worktree の`check:affected`は同じ repo のほかの checkout にある依存記録を使い、変更が届く quality と前の実行で落ちた quality を実行します。どの checkout にも依存記録が無いと、worktree の最初の`check:affected`は全 quality を実行します。
+新しい worktree の`check:affected`は、同じ repo のほかの checkout から依存記録を探します。手元の記録が古い実行環境や設定で作られた場合も、今の条件に合う記録があればテストごとに使います。前回失敗したテストや、スキップで手元の記録が消えたテストは再実行します。使える記録がどこにもなければ、全 quality を実行します。
 
-依存記録は main checkout で次のコマンドを実行すると作れます。`REIN_FULL=1`を付けた`check:affected`は、変更が無くても全 quality を実行し、成功すると依存記録を保存します。npm や pnpm の repo では、`bun run`をその package manager の`run`に置き換えます。
+Bun のテストが直接読んだファイルは、Git が無視していてもパスと内容のハッシュを手元の依存記録に残します。次に Git の差分からテストを選ぶとき、内容が違えば読んだテストを再実行します。読み込み時と保存時でファイルの状態が違う場合は、そのテストの記録を残しません。ディレクトリの一覧だけで見つかる除外ファイル、`node_modules` 内、Git のルート外のファイルは対象外です。Git が無視するファイルだけを変えたときは、`REIN_FULL=1 bun run check:affected` で全 quality を実行してください。
+
+Bun の`check:affected`は、テストを起動するたびに空の一時ディレクトリを用意し、`TMPDIR`、`TMP`、`TEMP`に指定します。この中に作ったスクリプトは依存記録に残さず、検査後にディレクトリごと片付けます。そこから読み込んだ外部の共有モジュールは引き続き照合します。一時領域のシンボリックリンクを通して Git のルート内のファイルを読む場合は、リンク先を記録します。
+
+テストが自分で作り、読んでから消すファイルは、`os.tmpdir()` の下に置いてください。専用の一時領域の外で読み込み後に削除や上書きをすると、入力の変更と区別できないため、そのテストの依存記録を破棄します。毎回同じ処理をすると、無関係な変更でもそのテストが選ばれ続けます。
+
+Bun で時間のかかったテストから調べるには、`--explain` を付けます。実行が複数回に分かれても、通常選択のファイルを所要時間の長い順にまとめて表示します。
+
+```sh
+bun run check:affected --explain
+```
+
+```text
+選択理由: test/b.test.ts ← 設定 src/input.ts（src/**）（1250 ms） 最長: 5行目の2件で600 ms
+選択理由: test/a.test.ts ← Bun --changed; 依存記録 src/input.ts（25 ms）
+```
+
+b は `.rein.json` の `src/**` に `src/input.ts` が一致したため選ばれました。まず5行目の2件で同じ準備を繰り返していないか調べます。子プロセスで使う入力は記録に残らないことがあるため、設定を削る前に、入力を壊したときの失敗を拾えるか確かめてください。a は Bun 自身も実行したので、設定を外しても今回の実行は減りません。
+
+ファイルの時間は Bun の JUnit から取ります。「最長」はテストを定義した行ごとに実行時間を合計し、最も長かった行を示します。スキップを除いて2件未満の場合や、実行したテストの行番号や時間が欠けた場合は省略します。並列で動くため、足しても全体の待ち時間にはなりません。時間が欠けている場合や値が不正な場合は、末尾に「時間不明」と表示します。時間は次回の選択には使いません。
+
+表示するパスは設定や依存記録に一致した変更です。Bun 内部の判断経路は分かりません。記録が古い場合、記録がない場合、前回失敗した場合も区別します。全件に広げた場合は共通の理由を一度だけ表示し、ファイル別の時間は `全件実行:` に並べます。読み込み時の異常などで Bun の `--changed` の結果を確認できない場合、その実行分の理由は表示しません。
+
+`--explain` 単独では通常どおり記録を更新します。`--audit` と併用すると、通常選択の理由と選択外での失敗を、記録を更新せずに確認できます。
+
+Bun で選択漏れを調べるには、正常な状態で全 quality の記録を作り、調べたい変更を加えてから次を実行します。
+
+```sh
+bun run check:affected --audit
+```
+
+通常の選択分に続けて、選択外の quality も実行します。選択外で失敗したファイルは `選択外で失敗:` に表示します。たとえば子プロセスで読む入力が依存記録にないときは、変更と失敗の関係を確認してから `.rein.json` の `dependencies` に対応を足してください。どちらのグループの失敗でも終了コードは非ゼロです。結果を読み取れない場合や中断時はそこで停止します。
+
+診断は依存記録と全件検査の確認記録を更新しません。`REIN_FULL=1` とは併用できません。通常選択が全件なら比較対象はありません。失敗が出なかった場合も、別の変更での選択や skip されたテストの結果は分かりません。
+
+main checkout で実行すると、ほかの worktree で使える記録を作れます。`REIN_FULL=1`を付けた`check:affected`は、変更が無くても全 quality を実行し、成功すると依存記録を保存します。npm や pnpm の repo では、`bun run`をその package manager の`run`に置き換えます。
 
 ```sh
 REIN_FULL=1 bun run check:affected
 ```
 
-次のどれかに当たったら、main checkout で同じコマンドを流し直します。依存記録は自動では作り直されません。
+次の変更後に新しい worktree で全 quality の実行が続くときは、main checkout で同じコマンドを実行して記録を更新できます。
 
 - `package.json`、`.rein.json`、`bunfig.toml`、lockfile、`scripts/rein/`のどれかを変えた
 - Bun か Node の版を変えた
-- worktree で全 quality の実行が続く
+
+### テストを軽くした後も同じ故障を拾えるか確かめる
+
+`/improve-tests speed` では、エージェントが時間のかかる1ファイルを調べ、繰り返す準備を共通化するか、独立したケースを並列に実行します。編集前後の所要時間を各3回測り、テスト名と結果、選択外の失敗、以前検出できた故障を確認します。確かめられない場合や短縮が明確でない場合は、今回の編集を戻す手順です。作業中の差分を使えます。PR は作成しません。
+
+`bun scripts/rein/runtime.mjs improve start speed` はこの手順を表示します。エージェントは編集と取り消しを担当します。複数のテストで同じ CLI の起動が遅ければ、起動だけを測ります。本体側に原因があれば、実装を変更する前に根拠と改善案を報告して止めます。
+
+#### 1ファイルの新旧を交互に測る
+
+未コミットの変更も含め、編集直前のテストを退避します。
+
+```sh
+work=$(mktemp -d "${TMPDIR:-/tmp}/rein-speed-XXXXXX")
+cp test/example.test.ts "$work/before.ts"
+```
+
+そのファイルだけを編集してから、次を実行します。
+
+```sh
+bun scripts/rein/runtime.mjs improve measure test/example.test.ts --before "$work/before.ts"
+```
+
+並列数を増やす場合は、同時に動くプロセスの負荷と上限を利用者に確認します。たとえば Git の状態を変える検査なら、最初は別々の一時リポジトリで2組を実行します。片方が失敗しても、両方の後片付けが終わってから失敗を返します。
+
+毎回、現在の作業ツリーの一時コピーに対象テストを置き、旧→新、新→旧、旧→新の順で単独実行します。コピー作成と設定の `prepare` は計測外です。起動とテスト内の準備を含む経過時間をミリ秒で `runs` に、中央値を `beforeMs` と `afterMs` に、全回で一致したテスト名を `tests` に出します。失敗、skip、実行0件、名前の重複や不一致があれば停止します。
+
+中央値と各組の差を確認します。短縮が明確でなければ同じ条件でもう一度だけ計測し、最初の3組も含めた全6組で判断します。それでも負荷のばらつきと区別できなければ、変更を戻します。
+
+実装や共通 fixture は全回で現在の版を使います。複数ファイルを変更した効果はこの方法では比較できません。計測の成功だけで高速化や検出力の維持は判定できないため、各回のばらつきと故障の検出結果も確認します。
+
+#### 子プロセスの起動を減らすとき
+
+例えば、履歴の正常な状態と破損後の状態をどちらも `history show` で読み出すテストでは、片方の検査だけが残ってもテストは失敗します。`improve probe` は通常実行で呼び出し元を見つけ、1か所ずつ故障を入れて、どのテストが検出したかを記録します。ソースは書き換えません。
+
+編集前にテストファイルと子スクリプトを指定します。`--filter` でテスト名を、子スクリプトの後の引数でコマンドの先頭部分を絞れます。
+
+```sh
+dir=$(mktemp -d "${TMPDIR:-/tmp}/rein-before-XXXXXX")
+bun scripts/rein/runtime.mjs improve probe test/run-history-interface.test.ts \
+  --filter '原記録の' -- test/fixtures/history-cli.ts history show > "$dir/before.json"
+```
+
+編集後は `--compare` を追加します。行番号が変わっても、呼び出し元を最初に観測した順に照合します。
+
+```sh
+bun scripts/rein/runtime.mjs improve probe test/run-history-interface.test.ts \
+  --filter '原記録の' --compare "$dir/before.json" -- test/fixtures/history-cli.ts history show
+```
+
+- `repeat` は、同じ呼び出し元から選択範囲全体で2回以上起動するとき、2回目以降を終了コード1で失敗させます。
+- `copy` はコピー先を使う起動を終了コード1で失敗させ、落ちたテストを単独でも照合します。Node の `fs.cp`、`copyFile` とその同期版はコピーが正常に完了した場合だけ対象になります。直接起動した `cp` も成功した場合だけ対象です。macOS・Linux では、シェルが `PATH` から探した `cp` も成功時に最後の引数をコピー先として記録します。子の作業ディレクトリ、パス区切りを含む引数、追加・変更した環境変数の絶対パスから判定します。
+- `output` は子スクリプトを実行し、標準出力の先頭に `!rein-invalid!` を混ぜます。終了コードは子に委ねます。
+- `value` は JSON のキー、配列の長さ、型、`null` を保ち、文字列・数値・真偽値を一度に変えます。値ごとの検出は保証しません。`console.log` の単一引数と `process.stdout.write` の文字列・UTF-8 バイト列が対象です。分割した出力をつなぎ、対話中は改行で区切った JSON を1件ずつ処理します。改行のない数値は子の終了まで待ちます。
+
+`value` で対話型の子を調べるときは、標準出力に1行1件の JSON を出し、ログは標準エラーに分けてください。`[info] ready` のように `[` や `{` で始まるログは、書き込み途中の JSON と区別できません。後続の JSON も保留され、故障を入れられない場合があります。
+
+macOS・Linux でテストが直接 `sh -c` や `sh file.sh` を起動する場合、単純な命令の先頭にある `/bin/cp` と `/usr/bin/cp` も追跡します。例えば `cd "$1" && /bin/cp "$2" copy.txt` では、コピー成功後に実際のコピー先を記録します。外部ファイルは64 KiB未満を対象とし、検査用の命令を `sh -c` で実行します。元ファイルは変更しません。パイプ、リダイレクト、コマンド置換などを含む場合は絶対パスの追跡を行いません。
+
+検査を絞るには `--fault output` などを指定します。さらに `--at 320` などでテストファイル内の行を指定する場合だけ、編集後の行番号に合わせてください。
+
+対象は `process.execPath` で直接起動する Bun スクリプトです。対象を特定できない、故障でテストが落ちない、検査する故障の並びや実行・失敗したテスト名が変わる場合は非ゼロで終了します。故障を入れた回数（`hits`）は参考値です。自動検査は最初に確認できなかった箇所で止まります。例えば JSON を出さない子では `value` を確認できないので、対象の故障を `--fault` で個別に指定してください。
+
+#### 実装を壊して確かめるとき
+
+`--explain` で時間のかかるテストを見つけたら、そのテストが守るモジュールを選びます。`mutation` を導入した repo で、テストを編集する前に次を実行します。
+
+```sh
+bun run mutation src/history.ts &&
+  cp .rein-records/mutator/report/mutation.json .rein-records/history-before.json
+```
+
+次の実行で報告が上書きされるので、比較元は `report` の外に残します。テストだけを編集し、同じ環境と同じテスト範囲で比較します。`--with-assurance` を使う場合は両方に付けます。
+
+```sh
+bun run mutation src/history.ts --compare .rein-records/history-before.json
+```
+
+変更前にテストが検出した故障（`Killed`）を1件ずつ照合します。`comparison.retained` は再び検出した件数、`lost` は見逃した壊し方、`uncertain` は時間切れや子プロセスの影響などで判定できなかった壊し方です。後者2つのいずれかに項目があれば非ゼロで終了します。実装が違う、同じ故障を作れない、比較元に検出例がない場合も比較は成立しません。
+
+対象モジュールの内容が比較元と違えば、準備や報告の上書きより先に停止します。生成したモジュールを比べる場合は、事前に生成を済ませてください。
+
+比較は mutator の報告に基づきます。通常の一覧で型エラーを理由に省かれる故障も、以前テストが検出していれば比較します。mutator が返す `Timeout` と `RuntimeError` は判定不能です。テスト側の時間切れを mutator が `Killed` と報告した場合は、検査での検出と区別できません。
+
+比較できるのは報告にある故障だけです。子プロセスでしか動かない処理は、`--key` で個別に確認するか、次の手順で導入先が決めた故障を比べます。`--audit` は変更に対するテストの選択漏れを調べるときに使います。
+
+#### 子プロセス内の実装に固有の故障を比べるとき
+
+Bun で子プロセス内の実装が `mutation` で全件未到達の場合、導入先で故障を定義しておけば、`/improve-tests speed` はその定義で検出力を比べられます。たとえば変更行を1行ずらしたときに、比較境界のテストが落ちるかを調べます。
+
+```json
+{
+  "test": "test/diff-mutation-command.test.ts",
+  "module": "scripts/mutate-diff.ts",
+  "faults": [
+    { "from": "lines.add(line);", "to": "lines.add(line+1);", "filter": "変更行の比較境界" }
+  ]
+}
+```
+
+この例を `faults.json` に保存し、Git のコミットがある package で実行します。`filter` はテスト名に対する正規表現で、省略すると指定ファイル全体を実行します。
+
+```sh
+dir=$(mktemp -d "${TMPDIR:-/tmp}/rein-faults-XXXXXX")
+bun scripts/rein/runtime.mjs improve faults faults.json > "$dir/before.json"
+# テストの準備を変更した後
+bun scripts/rein/runtime.mjs improve faults faults.json --compare "$dir/before.json"
+```
+
+rein は故障ごとに正常版と故障版を別々の一時コピーで準備し、故障版だけで `from` と一致する唯一の箇所を `to` に置き換えます。定義に未知のキーがある場合、正常版の失敗、実行0件、Bun が時間切れ（`TimeoutError`）を報告した場合、故障を入れても失敗0件の場合は停止します。比較時は実装の内容、故障定義と順序、準備・テスト引数、実行したテスト名と失敗したテスト名の一致を求めます。結果は定義順の `results` に入ります。
+
+確認できるのは指定した故障とテストの組だけです。失敗理由までは照合しません。初回は意図した理由で失敗したかログを確認してください。標準検査で未到達だった件数は別に報告します。
 
 ### `check:feedback`の実行が漏れるとき
 

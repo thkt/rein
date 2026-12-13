@@ -1,9 +1,195 @@
 import assert from 'node:assert/strict';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
-import { dirname, join, resolve } from 'node:path';
-import { gitOutput, gitText } from './git.ts';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { dirname, join, posix, resolve } from 'node:path';
+import { changesWithStatus, gitOutput, gitText } from './git.ts';
 import { replace } from './improve-files.ts';
-import { assertObject, nonblank, sha256 } from './values.ts';
+import { assertObject, isRecord, nonblank, readObject, sha256 } from './values.ts';
+import { spawnSync } from 'node:child_process';
+import { isDeepStrictEqual } from 'node:util';
+import { matchesAny, mutantsRecordFile, readConfig } from './config.ts';
+import { comparisonBase } from './changes.ts';
+import { packageScripts } from './inspect.ts';
+import type { PackageManager } from './installed.ts';
+import { lockfileNames } from './lockfiles.ts';
+
+const astGrepPackage = '@ast-grep/cli';
+
+const astGrepConfig = 'sgconfig.yml';
+
+const astGrepDirectories = {
+  ruleDirectory: 'ast-grep/rules',
+  testDirectory: 'ast-grep/rule-tests',
+};
+
+const astGrepScanBeforeFeedback = 'ast-grep scan && ';
+
+export const lintCommands = {
+  npm: {
+    checkFeedback: 'npm run check:feedback',
+    astGrep: 'npx ast-grep',
+    install: ['install', '--save-dev', '--save-exact', astGrepPackage],
+  },
+  pnpm: {
+    checkFeedback: 'pnpm check:feedback',
+    astGrep: 'pnpm exec ast-grep',
+    install: [
+      'add',
+      '--save-dev',
+      '--save-exact',
+      `--allow-build=${astGrepPackage}`,
+      astGrepPackage,
+    ],
+  },
+  bun: {
+    checkFeedback: 'bun run check:feedback',
+    astGrep: 'bun x ast-grep',
+    install: ['add', '--dev', '--exact', '--trust', astGrepPackage],
+  },
+} satisfies Record<PackageManager, unknown>;
+
+export function initAstGrep(root: string, manager: PackageManager) {
+  if (existsSync(join(root, astGrepConfig))) {
+    return { created: false };
+  }
+  const feedback = packageScripts(root)['check:feedback'];
+  assert(typeof feedback === 'string', 'package.jsonのscriptsにcheck:feedbackがありません');
+  const installed = spawnSync(manager, lintCommands[manager].install, {
+    cwd: root,
+    stdio: ['ignore', 2, 2],
+  });
+  assert(installed.status === 0, `${astGrepPackage}を入れられません。何も足していません`);
+  const packagePath = join(root, 'package.json');
+  const pkg = readObject(packagePath);
+  const scripts = {
+    ...(isRecord(pkg.scripts) ? pkg.scripts : {}),
+    'check:feedback': astGrepScanBeforeFeedback + feedback,
+  };
+  writeFileSync(packagePath, `${JSON.stringify({ ...pkg, scripts }, null, 2)}\n`);
+  const { ruleDirectory, testDirectory } = astGrepDirectories;
+  mkdirSync(join(root, ruleDirectory), { recursive: true });
+  mkdirSync(join(root, testDirectory), { recursive: true });
+  writeFileSync(
+    join(root, astGrepConfig),
+    `ruleDirs:\n  - ${ruleDirectory}\ntestConfigs:\n  - testDir: ${testDirectory}\n`,
+  );
+  return { created: true, ...astGrepDirectories };
+}
+
+function withoutAstGrepSetup(pkg: Record<string, unknown>, feedbackAtHead: string) {
+  const devDependencies = Object.fromEntries(
+    Object.entries(isRecord(pkg.devDependencies) ? pkg.devDependencies : {}).filter(
+      ([name]) => name !== astGrepPackage,
+    ),
+  );
+  const scripts = isRecord(pkg.scripts) ? pkg.scripts : {};
+  const trusted: unknown[] = Array.isArray(pkg.trustedDependencies) ? pkg.trustedDependencies : [];
+  return {
+    ...pkg,
+    devDependencies,
+    scripts: {
+      ...scripts,
+      'check:feedback':
+        scripts['check:feedback'] === astGrepScanBeforeFeedback + feedbackAtHead
+          ? feedbackAtHead
+          : scripts['check:feedback'],
+    },
+    trustedDependencies: trusted
+      .filter((name) => name !== astGrepPackage)
+      .map(String)
+      .sort(),
+  };
+}
+
+function lintChangesOutsideDeclared(root: string, changed: string[], paths: string[]) {
+  let installedAstGrep = false;
+  if (changed.includes('package.json')) {
+    const atHead: unknown = JSON.parse(gitText(root, ['show', 'HEAD:./package.json']));
+    assertObject(atHead);
+    const now = readObject(join(root, 'package.json'));
+    const feedbackAtHead = isRecord(atHead.scripts) ? atHead.scripts['check:feedback'] : undefined;
+    assert(
+      typeof feedbackAtHead === 'string',
+      'HEADのpackage.jsonのscriptsにcheck:feedbackがありません',
+    );
+    assert(
+      isDeepStrictEqual(
+        withoutAstGrepSetup(atHead, feedbackAtHead),
+        withoutAstGrepSetup(now, feedbackAtHead),
+      ),
+      `package.jsonに、${astGrepPackage}の追加とcheck:feedbackの先頭の「${astGrepScanBeforeFeedback.trim()}」のほかの変更があります`,
+    );
+    const has = (pkg: Record<string, unknown>) =>
+      isRecord(pkg.devDependencies) && astGrepPackage in pkg.devDependencies;
+    installedAstGrep = has(now) && !has(atHead);
+  }
+  const installFiles = new Set([...lockfileNames, 'pnpm-workspace.yaml']);
+  const declared = new Set(paths);
+  return changed.filter(
+    (path) =>
+      !declared.has(path) &&
+      path !== 'package.json' &&
+      path !== astGrepConfig &&
+      !path.startsWith('ast-grep/') &&
+      !(installedAstGrep && installFiles.has(posix.basename(path))),
+  );
+}
+
+async function checkTestChanges(root: string) {
+  const config = readConfig(root);
+  const changes = await changesWithStatus(root, comparisonBase(root, config));
+  const outside = changes.flatMap(({ status, path }) => {
+    if (path.startsWith('../')) {
+      return [`${path}（package.jsonのディレクトリの外の変更）`];
+    }
+    if (path.startsWith('.github/')) {
+      return [`${path}（.github/の下の変更）`];
+    }
+    if (status === 'A') {
+      return [];
+    }
+    if (status === 'D') {
+      return [`${path}（比較元にあるファイルの削除）`];
+    }
+    const editable =
+      status === 'M' && (path === mutantsRecordFile || matchesAny(path, config.testGlobs));
+    return editable ? [] : [`${path}（テストのファイルと${mutantsRecordFile}の外の変更）`];
+  });
+  assert(
+    outside.length === 0,
+    `改善の処理が変えてよいファイルの外の変更があります: ${outside.join(', ')}`,
+  );
+}
+
+const codeFile = /\.(?:[cm]?[jt]s|[jt]sx)$/;
+const configFile = /(?:^|\/)(?:\.[^/]+|[^/]+\.config\.[^/]+)$/;
+
+export async function checkPullRequest(
+  root: string,
+  kind: 'tests' | 'lint',
+  manager: PackageManager,
+  paths: string[],
+) {
+  const feedback = spawnSync(manager, ['run', 'check:feedback'], {
+    cwd: root,
+    stdio: ['ignore', 2, 2],
+  });
+  assert(feedback.status === 0, 'check:feedbackが通りません。PRを作りません');
+  if (kind === 'tests') {
+    await checkTestChanges(root);
+  }
+  const changed = (await changesWithStatus(root, 'HEAD')).map(({ path }) => path);
+  assert(changed.length > 0, '作業ツリーに変更がありません。PRを作りません');
+  if (kind === 'lint') {
+    const normalized = paths.map((path) => posix.normalize(path));
+    const code = normalized.filter((path) => codeFile.test(path) && !configFile.test(path));
+    assert(
+      code.length === 0,
+      `--pathに、linterの設定でないコードのファイルがあります: ${code.join(', ')}`,
+    );
+    const undeclared = lintChangesOutsideDeclared(root, changed, normalized);
+    assert(undeclared.length === 0, `--pathに無い変更があります: ${undeclared.join(', ')}`);
+  }
+}
 
 export function pendingPath(root: string) {
   return resolve(root, gitText(root, ['rev-parse', '--git-dir']).trim(), 'rein/pending-pr.json');

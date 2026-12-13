@@ -40,8 +40,7 @@ theorem plain_runs_agree
     effectiveBunTimeout a placed = effectiveBunTimeout b placed := by
   obtain ⟨fa, oa⟩ := ha
   obtain ⟨fb, ob⟩ := hb
-  cases hfile : placed.file <;> cases htest : placed.test <;>
-    simp [effectiveBunTimeout, visibleProcessDefault, fa, oa, fb, ob, hfile, htest]
+  simp [effectiveBunTimeout, visibleProcessDefault, fa, oa, fb, ob]
 
 theorem script_timeout_flag_differs_from_direct_run :
     effectiveBunTimeout ⟨some 300000, none, true, true⟩ ⟨none, none⟩ = 300000 ∧

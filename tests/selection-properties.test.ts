@@ -125,14 +125,11 @@ function expectedOf(generated: Input) {
     verified.includes(path);
   const unreached = changed.filter((path) => reachedQuality(path).length === 0);
   const chosen = new Set([...changed.flatMap(reachedQuality), ...always, ...failing]);
-  return {
-    mustRunAll:
-      fullRunKnown ||
-      generated.fullRunReason !== undefined ||
-      unreached.some((path) => !exempt(path)),
-    allowed: quality.filter((file) => chosen.has(file)),
-    unreachedNotExempt: unreached.filter((path) => !exempt(path)),
-  };
+  const all =
+    fullRunKnown ||
+    generated.fullRunReason !== undefined ||
+    unreached.some((path) => !exempt(path));
+  return { all, files: all ? quality : quality.filter((file) => chosen.has(file)) };
 }
 
 test('変更が届くqualityはすべて選ばれ、届く先の分からない変更があれば全件が選ばれる', async () => {
@@ -157,6 +154,7 @@ test('変更が届くqualityはすべて選ばれ、届く先の分からない�
             },
             quality,
             changes: {
+              gitRootPath: root,
               mergeBaseCommit: 'base',
               changedInRootAndAncestorLockfiles: generated.changed,
               otherChangedOutsideRoot: generated.outside,
@@ -186,16 +184,8 @@ test('変更が届くqualityはすべて選ばれ、届く先の分からない�
         );
         const expected = expectedOf(generated);
         const files = 'files' in selected ? selected.files : [];
-        if (selected.kind === 'all') {
-          expect(files, '全件の結果はqualityの全部を選ぶ').toEqual(quality);
-        } else {
-          expect(files, '一部の結果は届いたqualityだけを選ぶ').toEqual(expected.allowed);
-          expect(expected.mustRunAll, '全件の理由があれば全件を選ぶ').toBe(false);
-          expect(
-            expected.unreachedNotExempt,
-            '全件でない結果では、qualityに届かない変更がどれも例外に当たる',
-          ).toEqual([]);
-        }
+        expect(selected.kind === 'all').toBe(expected.all);
+        expect(files).toEqual(expected.files);
       }),
       { numRuns: 20_000 },
     );

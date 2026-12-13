@@ -4,7 +4,7 @@ import { existsSync } from 'node:fs';
 import { join } from 'node:path';
 import { fullVariable, type AffectedChanges } from './changes.ts';
 import type { Run } from './command.ts';
-import { matchesAny, isAssurance, mappedTests, mutantsRecordFile } from './config.ts';
+import { matchesAny, isAssurance, mutantsRecordFile } from './config.ts';
 import type { FeedbackConfig } from './config.ts';
 
 export type QualityRunInput = {
@@ -17,7 +17,12 @@ export type QualityRunInput = {
   fullRunRequested: boolean;
 };
 
-type Change = { path: string; targets: string[] };
+export type Change = {
+  path: string;
+  targets: string[];
+  traceImports: boolean;
+  rules: FeedbackConfig['dependencies'];
+};
 type Reachability = {
   reached?: Map<string, string[]>;
   alwaysSelected?: string[];
@@ -34,32 +39,36 @@ type Selection = Awaited<ReturnType<typeof selectQuality>>;
 
 async function classifyInputs(ctx: QualityRunInput, source: Source) {
   const { root, quality, changes, config, verified, fullRunRequested } = ctx;
-  const declared = new Set<string>();
+  const tests = new Set(quality);
+  const globals = [...fullRunGlobs, ...config.globalChanges];
   const inputs: string[] = [];
   const deleted: string[] = [];
   const paths = fullRunRequested ? [] : changes.changedInRootAndAncestorLockfiles;
   const requests = paths.map((path) => {
-    const mapped = mappedTests(path, config);
+    const rules = config.dependencies.filter((rule) => matchesAny(path, rule.inputs));
+    const mapped = rules.flatMap((rule) => rule.tests);
     const ignored = matchesAny(path, config.ignoredChanges);
-    const targets = quality.includes(path) ? [path, ...mapped] : mapped;
-    if (isFullRunInput(path, changes, config)) {
-      if (!verified.has(path)) {
-        inputs.push(path);
-      }
-    } else if (!targets.length && (ignored || path === mutantsRecordFile)) {
-      declared.add(path);
-    } else if (config.runner === 'vitest' && !existsSync(join(root, path)) && !verified.has(path)) {
-      deleted.push(path);
+    const test = tests.has(path);
+    const global = changes.changedAncestorLockfiles.includes(path) || matchesAny(path, globals);
+    const declared = !global && !test && !mapped.length && (ignored || path === mutantsRecordFile);
+    const full =
+      !verified.has(path) &&
+      (global || (!declared && config.runner === 'vitest' && !existsSync(join(root, path))));
+    if (full) {
+      (global ? inputs : deleted).push(path);
     }
     return {
       path,
       ignored,
-      mapped: mapped.length > 0,
-      targets: targets.filter((test) => quality.includes(test)),
+      declared,
+      full,
+      traceImports: !test && !global,
+      rules,
+      targets: (test ? [path, ...mapped] : mapped).filter((file) => tests.has(file)),
     };
   });
-  const fullRun = new Set([...inputs, ...deleted]);
-  const reach = fullRunRequested ? undefined : await source.reach(requests, fullRun.size > 0);
+  const fullRun = inputs.length + deleted.length > 0;
+  const reach = fullRunRequested ? undefined : await source.reach(requests, fullRun);
   const record = fullRunRequested ? `${fullVariable}の指定` : source.fullRunReason;
   const reasons = {
     inputs,
@@ -70,12 +79,12 @@ async function classifyInputs(ctx: QualityRunInput, source: Source) {
     reachConfirmed:
       record === undefined && reach !== undefined && (reach.unrecorded?.length ?? 0) === 0,
   };
-  return { requests, reasons, declared, fullRun, reach };
+  return { requests, reasons, fullRun, reach };
 }
 
 export async function selectQuality(ctx: QualityRunInput, source: Source) {
   const { config, quality, changes: affected, verified } = ctx;
-  const { requests, reasons, declared, fullRun, reach } = await classifyInputs(ctx, source);
+  const { requests, reasons, fullRun, reach } = await classifyInputs(ctx, source);
   const exemptWhenUnreached = {
     ignored: new Array<string>(),
     mutantsRecord: new Array<string>(),
@@ -92,16 +101,16 @@ export async function selectQuality(ctx: QualityRunInput, source: Source) {
   const selected = new Set([...alwaysSelected, ...(source.failing ?? [])]);
   const ignoredButUsed: string[] = [];
   const untracked = new Set(affected.untracked);
-  const reasonOf = (path: string, mapped: boolean) => {
-    if (!mapped && isAssurance(path, config)) {
+  const reasonOf = ({ path, rules, declared }: (typeof requests)[number]) => {
+    if (!rules.length && isAssurance(path, config)) {
       return exemptWhenUnreached.assurance;
     }
-    if (declared.has(path)) {
+    if (declared) {
       return path === mutantsRecordFile
         ? exemptWhenUnreached.mutantsRecord
         : exemptWhenUnreached.ignored;
     }
-    if (!mapped && reachingOnlyAssurance?.has(path) === true) {
+    if (!rules.length && reachingOnlyAssurance?.has(path) === true) {
       return exemptWhenUnreached.assuranceReach;
     }
     if (verified.has(path)) {
@@ -109,10 +118,11 @@ export async function selectQuality(ctx: QualityRunInput, source: Source) {
     }
     return untracked.has(path) ? reasons.untracked : reasons.unreached;
   };
-  for (const { path, targets, mapped, ignored } of requests) {
+  for (const request of requests) {
+    const { path, targets, ignored, full } = request;
     const files = [...targets, ...(reached?.get(path) ?? [])];
-    if (files.length === 0 && reach !== undefined && !fullRun.has(path)) {
-      reasonOf(path, mapped).push(path);
+    if (files.length === 0 && reach !== undefined && !full) {
+      reasonOf(request).push(path);
     }
     if (ignored && files.length > 0) {
       ignoredButUsed.push(path);
@@ -122,7 +132,8 @@ export async function selectQuality(ctx: QualityRunInput, source: Source) {
   const { assuranceReach, verified: unchanged } = exemptWhenUnreached;
   const details = { assuranceReach, verified: unchanged, ignoredButUsed };
   if (
-    fullRun.size + reasons.unreached.length + reasons.untracked.length > 0 ||
+    fullRun ||
+    reasons.unreached.length + reasons.untracked.length > 0 ||
     reasons.record !== undefined
   ) {
     return { kind: 'all' as const, reasons, files: quality, ...details };
@@ -144,18 +155,7 @@ const fullRunGlobs = [
   `${installedDirectory}/**`,
 ];
 
-export function isFullRunInput(
-  path: string,
-  { changedAncestorLockfiles }: AffectedChanges,
-  config: FeedbackConfig,
-) {
-  return (
-    changedAncestorLockfiles.includes(path) ||
-    matchesAny(path, [...fullRunGlobs, ...config.globalChanges])
-  );
-}
-
-function shownPath(path: string) {
+export function shownPath(path: string) {
   return /[,;"\p{Cc}]|^\s|\s$/u.test(path) ? JSON.stringify(path) : path;
 }
 

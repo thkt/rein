@@ -1,6 +1,6 @@
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
-import { existingText } from './values.ts';
+import { existingText, sha256 } from './values.ts';
 
 export const packageManagers = ['bun', 'npm', 'pnpm'] as const;
 export type PackageManager = (typeof packageManagers)[number];
@@ -8,6 +8,14 @@ export type PackageManager = (typeof packageManagers)[number];
 export const installedDirectory = 'scripts/rein';
 
 export const runtimePath = `${installedDirectory}/runtime.mjs`;
+
+export function verificationPath(
+  directory: string,
+  root: string,
+  operation: 'classification' | 'affected',
+) {
+  return join(directory, sha256(root), operation);
+}
 
 export const recorderPath = `${installedDirectory}/record-modules.ts`;
 

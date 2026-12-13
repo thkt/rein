@@ -1,7 +1,6 @@
 import { expect, test } from 'bun:test';
 import assert from 'node:assert/strict';
-import { spawnSync } from 'node:child_process';
-import { existsSync, readFileSync, readdirSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { rm, unlink, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import {
@@ -17,19 +16,20 @@ import type { Fixture } from './support/rein-batch.ts';
 import { isRecord } from './support/json.ts';
 import {
   baselineFailureGuide,
+  baselineFile,
+  copiesLeft,
+  mutationCommands,
   keyOf,
   leavingTest,
   leftLocations,
   leftLog,
   listed,
   narrowingItem,
-  parseReport,
   prepareCount,
   temporaryEntries,
   withoutKeys,
 } from './support/mutator.ts';
-import { alive, waitFor } from './support/rein-cancellation.ts';
-import { baseEnv, commitFixture, git } from './support/runner-affected.ts';
+import { commitFixture, git } from './support/runner-affected.ts';
 import { vitestConfig, vitestHeader } from './support/vitest.ts';
 import { expectFailure, expectSuccess } from './support/command-exit.ts';
 import { useGeneratedSkill } from './support/rein-skill.ts';
@@ -87,22 +87,7 @@ test('adult', () => expect(isAdult(30)).toBe(true));
   'other/excluded.test.ts': importsAndFails,
 };
 
-function mutation(f: Fixture, args: string[], env: NodeJS.ProcessEnv = {}) {
-  const result = spawnSync('node', ['scripts/rein/runtime.mjs', 'mutation', ...args], {
-    cwd: f.repo,
-    encoding: 'utf8',
-    timeout: 120000,
-    env: { ...baseEnv(f), PREPARE_LOG: join(f.signalsOutsideRepo, 'prepare.log'), ...env },
-  });
-  expect(result.error).toBeUndefined();
-  return {
-    code: result.status,
-    output: result.stdout + result.stderr,
-    stdout: result.stdout,
-    stderr: result.stderr,
-    report: parseReport(result.stdout),
-  };
-}
+const { mutation, keyReport, expectChildTimeout } = mutationCommands('node');
 
 const sumItem = {
   path: 'src/rules.ts',
@@ -442,26 +427,6 @@ console.log(JSON.stringify([isAdult(age), isChild(age)]));
   'test/cli.test.ts': cliTest,
 };
 
-function baselineFile(f: Fixture) {
-  return join(f.repo, '.rein-records/mutator/copy-baseline.json');
-}
-
-function copiesLeft(f: Fixture) {
-  return readdirSync(f.runnerTmpdirOutsideRepo).filter((name) => name.startsWith('rein-mutation-'));
-}
-
-function keyReport(
-  f: Fixture,
-  module: string,
-  key: string,
-  env: NodeJS.ProcessEnv = {},
-  extra: string[] = [],
-) {
-  const result = mutation(f, [module, '--key', key, ...extra], env);
-  assert(isRecord(result.report), result.output);
-  return { ...result, report: result.report };
-}
-
 function ageKeys(f: Fixture) {
   const list = expectSuccess(mutation(f, ['src/age.ts']));
   const items = [...listed(list.report, 'survived'), ...listed(list.report, 'uncovered')];
@@ -608,47 +573,5 @@ test('count', () => {
 }, 600000);
 
 test('Vitestの導入先で、壊したコードの子が終わらず、テストが子を同期で待つと、--keyは時間の上限でテストのプロセスと子を止め、unobservedを付けて終わる', async () => {
-  await installedFixtureWithModules(
-    {
-      ...vitestFiles,
-      'src/countdown.ts':
-        'export function countdown(n: number) {\n  while (n > 0) {\n    n--;\n  }\n  return n;\n}\n',
-      'src/cli.ts': `import { appendFileSync, writeFileSync } from 'node:fs';
-import { countdown } from './countdown.ts';
-appendFileSync(process.env.PID_LOG ?? '/dev/null', \`\${process.pid}\\n\`);
-writeFileSync(process.argv[2] ?? '', String(countdown(3)));
-`,
-      'test/cli.test.ts': `${vitestHeader}import { spawn } from 'node:child_process';
-import { appendFileSync, existsSync, readFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
-test('cli', () => {
-  appendFileSync(process.env.PID_LOG ?? '/dev/null', \`\${process.pid}\\n\`);
-  const done = join(tmpdir(), \`done-\${process.pid}\`);
-  spawn(process.execPath, ['--experimental-strip-types', 'src/cli.ts', done]);
-  let written = '';
-  while (written === '') {
-    written = existsSync(done) ? readFileSync(done, 'utf8') : '';
-  }
-  expect(written).toBe('0');
-});
-`,
-    },
-    async (f) => {
-      const pidLog = join(f.signalsOutsideRepo, 'pids.log');
-      const list = expectSuccess(mutation(f, ['src/countdown.ts']));
-      const items = [...listed(list.report, 'survived'), ...listed(list.report, 'uncovered')];
-      const loop = keyOf(items, 'n--', 'n++');
-      await rm(pidLog, { force: true });
-      const result = expectFailure(keyReport(f, 'src/countdown.ts', loop, { PID_LOG: pidLog }));
-      expect(String(result.report.unobserved)).toContain('時間の上限');
-      const pids = readFileSync(pidLog, 'utf8').split('\n').filter(Boolean).map(Number);
-      expect(pids.length).toBeGreaterThanOrEqual(4);
-      await waitFor(
-        () => pids.every((pid) => !alive(pid)),
-        () => `時間の上限の後も動いているプロセス: ${pids.filter(alive).join(', ')}`,
-      );
-      expect(copiesLeft(f)).toEqual([]);
-    },
-  );
+  await expectChildTimeout(vitestFiles);
 }, 600000);

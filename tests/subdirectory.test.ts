@@ -288,9 +288,10 @@ function inspected(f: Fixture, directory = 'workspace') {
   return value;
 }
 
+const noManagerFiles = { ...cliFiles, 'package.json': packageJsonWithoutPackageManager };
+
 test('packageにlockfileもpackageManagerもなければ、祖先のlockfileからpackage managerを判定して、判定に使ったlockfileを返し、packageのpackage.jsonへpackageManagerを足さずに導入できる', async () => {
-  const files = { ...cliFiles, 'package.json': packageJsonWithoutPackageManager };
-  await fixture({ ...underScriptlessGitRoot(files), 'bun.lock': '{}\n' }, async (f) => {
+  await fixture({ ...underScriptlessGitRoot(noManagerFiles), 'bun.lock': '{}\n' }, async (f) => {
     expect(inspected(f)).toMatchObject({
       packageManager: 'bun',
       packageManagerFrom: ['../bun.lock'],
@@ -304,10 +305,9 @@ test('packageにlockfileもpackageManagerもなければ、祖先のlockfileか�
 });
 
 test('Gitのルートより近い祖先にもlockfileがあれば、近い方からpackage managerを判定し、判定に使ったlockfileを設定ファイルとしても返す', async () => {
-  const files = { ...cliFiles, 'package.json': packageJsonWithoutPackageManager };
   await fixture(
     {
-      ...underScriptlessGitRoot(files, 'apps/web'),
+      ...underScriptlessGitRoot(noManagerFiles, 'apps/web'),
       'bun.lock': '{}\n',
       'apps/pnpm-lock.yaml': "lockfileVersion: '9.0'\n",
     },
@@ -323,72 +323,52 @@ test('Gitのルートより近い祖先にもlockfileがあれば、近い方か
   );
 });
 
-test('packageにruntimeの指定がなければ、判定に使った祖先のpackage.jsonのpackageManagerをruntimeとして返す', async () => {
-  const files = { ...cliFiles, 'package.json': packageJsonWithoutPackageManager };
-  await fixture(
+for (const [name, rootFiles, expected] of [
+  [
+    'packageにruntimeの指定がなければ、判定に使った祖先のpackage.jsonのpackageManagerをruntimeとして返す',
+    { 'package.json': '{"private":true,"packageManager":"pnpm@9.12.0"}\n' },
+    { packageManager: 'pnpm', runtime: 'pnpm@9.12.0' },
+  ],
+  [
+    '祖先のlockfileの指定が競合すれば、競合する指定を診断に表示して判定しない',
+    { 'package-lock.json': '{}\n' },
     {
-      ...underScriptlessGitRoot(files),
-      'package.json': '{"private":true,"packageManager":"pnpm@9.12.0"}\n',
-      'pnpm-lock.yaml': "lockfileVersion: '9.0'\n",
+      packageManager: null,
+      diagnostics: ['package managerの指定が競合しています: npm, pnpm（..で判定）'],
     },
-    async (f) => {
-      expect(inspected(f)).toMatchObject({ packageManager: 'pnpm', runtime: 'pnpm@9.12.0' });
-    },
-  );
-});
-
-test('祖先のlockfileの指定が競合すれば、競合する指定を診断に表示して判定しない', async () => {
-  const files = { ...cliFiles, 'package.json': packageJsonWithoutPackageManager };
-  await fixture(
+  ],
+  [
+    '祖先のpackage.jsonのpackageManagerが同じディレクトリのlockfileと競合すれば、競合する指定を診断に表示して判定しない',
+    { 'package.json': '{"private":true,"packageManager":"npm@11.0.0"}\n' },
     {
-      ...underScriptlessGitRoot(files),
-      'pnpm-lock.yaml': "lockfileVersion: '9.0'\n",
-      'package-lock.json': '{}\n',
+      packageManager: null,
+      diagnostics: ['package managerの指定が競合しています: npm, pnpm（..で判定）'],
     },
-    async (f) => {
-      expect(inspected(f)).toMatchObject({
-        packageManager: null,
-        diagnostics: ['package managerの指定が競合しています: npm, pnpm（..で判定）'],
-      });
-    },
-  );
-});
-
-test('祖先のpackage.jsonのpackageManagerが同じディレクトリのlockfileと競合すれば、競合する指定を診断に表示して判定しない', async () => {
-  const files = { ...cliFiles, 'package.json': packageJsonWithoutPackageManager };
-  await fixture(
+  ],
+  [
+    '祖先のpackage.jsonのpackageManagerから名前を読めなければ、同じディレクトリのlockfileだけで決めずに診断する',
+    { 'package.json': '{"private":true,"packageManager":"@9.0.0"}\n' },
     {
-      ...underScriptlessGitRoot(files),
-      'package.json': '{"private":true,"packageManager":"npm@11.0.0"}\n',
-      'pnpm-lock.yaml': "lockfileVersion: '9.0'\n",
+      packageManager: null,
+      diagnostics: [
+        '../package.jsonのpackageManagerの値「@9.0.0」からpackage managerを読み取れません',
+      ],
     },
-    async (f) => {
-      expect(inspected(f)).toMatchObject({
-        packageManager: null,
-        diagnostics: ['package managerの指定が競合しています: npm, pnpm（..で判定）'],
-      });
-    },
-  );
-});
-
-test('祖先のpackage.jsonのpackageManagerから名前を読めなければ、同じディレクトリのlockfileだけで決めずに診断する', async () => {
-  const files = { ...cliFiles, 'package.json': packageJsonWithoutPackageManager };
-  await fixture(
-    {
-      ...underScriptlessGitRoot(files),
-      'package.json': '{"private":true,"packageManager":"@9.0.0"}\n',
-      'pnpm-lock.yaml': "lockfileVersion: '9.0'\n",
-    },
-    async (f) => {
-      expect(inspected(f)).toMatchObject({
-        packageManager: null,
-        diagnostics: [
-          '../package.jsonのpackageManagerの値「@9.0.0」からpackage managerを読み取れません',
-        ],
-      });
-    },
-  );
-});
+  ],
+] as const) {
+  test(name, async () => {
+    await fixture(
+      {
+        ...underScriptlessGitRoot(noManagerFiles),
+        'pnpm-lock.yaml': "lockfileVersion: '9.0'\n",
+        ...rootFiles,
+      },
+      async (f) => {
+        expect(inspected(f)).toMatchObject(expected);
+      },
+    );
+  });
+}
 
 test('packageにpackageManagerかlockfileがあれば、祖先のlockfileを判定に使わない', async () => {
   await fixture(
@@ -505,8 +485,7 @@ test('導入時に判定したpackage managerと違うlockfileが祖先にあっ
 });
 
 test('.gitがディレクトリではなくファイルであるworktreeでも、祖先のlockfileから判定し、その変更で全qualityを実行する', async () => {
-  const files = { ...cliFiles, 'package.json': packageJsonWithoutPackageManager };
-  await fixture({ ...underScriptlessGitRoot(files), 'bun.lock': '{}\n' }, async (f) => {
+  await fixture({ ...underScriptlessGitRoot(noManagerFiles), 'bun.lock': '{}\n' }, async (f) => {
     configuredWorkspace(f, 'bun');
     const tree = join(f.repo, '..', 'tree');
     git(f.repo, 'worktree', 'add', '-q', '-b', 'tree', tree);

@@ -365,11 +365,10 @@ theorem failure_reaches_every_host (host : Host) (layer : Layer) (f : Findings)
 theorem refuses_only_failure (host : Host) (layer : Layer) (found : Option Findings)
     (result : Option Text) (h : refuses (output host layer found result) = true) :
     hasFailure found = true := by
-  rcases found with _ | ⟨failed, noticed, reason, notice⟩
-  · cases host <;> cases layer <;>
-      simp [output, claudeFront, claudeBack, agyFront, agyBack, refuses] at h
-  · cases host <;> cases layer <;> cases failed <;> cases noticed <;> cases result <;>
-      simp_all [output, claudeFront, claudeBack, agyFront, agyBack, refuses, hasFailure]
+  rcases found with _ | ⟨failed, noticed, reason, notice⟩ <;>
+    cases host <;> cases layer <;>
+    simp_all [output, claudeFront, claudeBack, agyFront, agyBack, hasFailure] <;>
+    grind [refuses]
 
 theorem agy_front_writes_iff_failure (found : Option Findings) (result : Option Text) :
     writesBytes (output .agy .front found result) = hasFailure found := by
@@ -379,9 +378,7 @@ theorem agy_front_writes_iff_failure (found : Option Findings) (result : Option 
 
 theorem agy_back_always_writes (found : Option Findings) (result : Option Text) :
     writesBytes (output .agy .back found result) = true := by
-  rcases found with _ | ⟨failed, noticed, reason, notice⟩
-  · rfl
-  · cases failed <;> cases noticed <;> cases result <;> simp [output, agyBack, writesBytes]
+  cases found <;> simp [output, agyBack, writesBytes] <;> grind
 
 theorem agy_back_overwrite_starts_with_result (found : Option Findings) (given text : Text)
     (h : output .agy .back found (some given) = .overwrite text) : given <+: text := by
@@ -392,16 +389,11 @@ theorem agy_back_overwrite_starts_with_result (found : Option Findings) (given t
 
 theorem agy_back_overwrites_without_result_only_on_failure (found : Option Findings) (text : Text)
     (h : output .agy .back found none = .overwrite text) : hasFailure found = true := by
-  rcases found with _ | ⟨failed, noticed, reason, notice⟩
-  · simp [output, agyBack] at h
-  · cases failed <;> cases noticed <;> simp_all [output, agyBack, hasFailure]
+  cases found <;> simp_all [output, agyBack, hasFailure] <;> grind
 
 theorem agy_writes_no_bare_notice (layer : Layer) (found : Option Findings) (result : Option Text)
     (text : Text) : output .agy layer found result ≠ .notice text := by
-  rcases found with _ | ⟨failed, noticed, reason, notice⟩
-  · cases layer <;> simp [output, agyFront, agyBack]
-  · cases layer <;> cases failed <;> cases noticed <;> cases result <;>
-      simp [output, agyFront, agyBack]
+  cases layer <;> cases found <;> simp [output, agyFront, agyBack] <;> grind
 
 end CommitGate
 

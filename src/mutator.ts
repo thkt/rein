@@ -1,9 +1,16 @@
 import assert from 'node:assert/strict';
 import type { MteReport } from '@mizchi/mutator';
-import { existsSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import {
+  existsSync,
+  mkdtempSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs';
 import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
-import { dirname, join } from 'node:path';
+import { dirname, join, resolve, sep } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { classification, mutationTestFiles } from './classification.ts';
 import type { Run } from './command.ts';
@@ -13,7 +20,7 @@ import type { FeedbackConfig } from './config.ts';
 import { mutationPreloadPath, writePlaced } from './installed.ts';
 import { judgeInCopy, withTemporaryDirectory, withoutGitLocation } from './mutation-copy.ts';
 import { vitestRunnerArgs } from './mutator-vitest.ts';
-import { recordsDirectory } from './records.ts';
+import { recordsDirectory, recordsDirectoryName } from './records.ts';
 import {
   nearestFile,
   optionValues,
@@ -24,12 +31,16 @@ import {
   isRecord,
 } from './values.ts';
 
-export type MutationRequest = { module: string; key: string | undefined; withAssurance: boolean };
+export type MutationRequest = {
+  module: string;
+  withAssurance: boolean;
+} & ({ key: string | undefined; compare?: never } | { compare: string; key?: never });
 
 type Judged = ReturnType<typeof readJudged>[number];
 type Item = Judged['item'];
 
 export type MutationReport = Record<'survived' | 'uncovered' | 'timedOut', Item[]> & {
+  comparison?: ReturnType<typeof compareDetections>;
   errors: (Item & { reason: string })[];
 };
 export type KeyReport = ReturnType<typeof singleVerdict> & { unobserved?: string };
@@ -178,8 +189,7 @@ function offset(lineStarts: number[], { line, column }: { line: number; column: 
   return start + column - 1;
 }
 
-function readJudged(directory: string, path: string) {
-  const file = join(directory, 'mutation.json');
+function readJudged(file: string, path: string) {
   assert(
     existsSync(file),
     'mutatorが報告を書かずに終わりました。標準エラーのmutatorの診断を確かめてください（壊す前のテストの失敗など）',
@@ -216,11 +226,72 @@ function readJudged(directory: string, path: string) {
       },
       range,
       source,
+      status: mutant.status,
       outcome: verdicts.get(mutant.status) ?? {
         reason: `mutatorが判定を返しませんでした（${mutant.status}${typeof mutant.statusReason === 'string' ? `: ${mutant.statusReason}` : ''}）`,
       },
     };
   });
+}
+
+function previousDetections(root: string, path: string, file: string | undefined) {
+  if (file === undefined) {
+    return undefined;
+  }
+  const input = resolve(root, file);
+  assert(isFile(input), `比較元のmutation.jsonを読めません: ${file}`);
+  const saved = realpathSync(input);
+  const output = join(root, recordsDirectoryName, 'mutator', 'report');
+  assert(
+    !existsSync(output) || !saved.startsWith(realpathSync(output) + sep),
+    '比較元をmutatorの出力先から別の場所にコピーしてください',
+  );
+  const entries = readJudged(saved, path);
+  assert(
+    new Set(entries.map(({ item }) => item.key)).size === entries.length,
+    '比較元の壊し方の鍵が重複しています',
+  );
+  const before = entries.filter(({ status }) => status === 'Killed');
+  assert(before.length > 0, `比較元に${path}で検出した壊し方がありません`);
+  assert(
+    before[0]?.source === readFileSync(join(root, path), 'utf8'),
+    `比較元と実装が異なります: ${path}`,
+  );
+  return before;
+}
+
+function compareDetections(before: Judged[], after: Judged[]) {
+  assert(
+    before[0]?.source === after[0]?.source,
+    `比較元と実装が異なります: ${before[0]?.item.path}`,
+  );
+  const current = new Map(after.map((entry) => [entry.item.key, entry]));
+  assert(current.size === after.length, '比較先の壊し方の鍵が重複しています');
+  const lost: Item[] = [];
+  const uncertain: (Item & { status: string })[] = [];
+  let retained = 0;
+  for (const { item, range } of before) {
+    const next = current.get(item.key);
+    assert(
+      next &&
+        next.range.start === range.start &&
+        next.range.end === range.end &&
+        next.item.replacement === item.replacement &&
+        next.item.rule === item.rule,
+      `比較先に同じ壊し方がありません: ${item.key}`,
+    );
+    if (next.status === 'Killed') {
+      retained++;
+    } else if (
+      !next.item.childProcess &&
+      (next.outcome === 'survived' || next.outcome === 'uncovered')
+    ) {
+      lost.push(next.item);
+    } else {
+      uncertain.push({ ...next.item, status: next.status });
+    }
+  }
+  return { retained, lost, uncertain };
 }
 
 function assertMteMutants(mutants: unknown[]): asserts mutants is MteMutant[] {
@@ -319,6 +390,7 @@ export async function mutation(
     isFile(join(root, path)),
     `対象のモジュールがrepoの中のファイルではありません: ${request.module}`,
   );
+  const before = previousDetections(root, path, request.compare);
   const bun = config.runner === 'bun';
   const env = bun ? bunTestEnvironment(root, config) : undefined;
   const entry = resolveMutator(root);
@@ -385,7 +457,7 @@ export async function mutation(
     !bun || exit.code !== baselineFailureExitCode,
     '壊す前の実行で、テストが落ちました。落ちたテストは、標準エラーのmutatorの表示（tests fail without mutants）にあります。mutationを使わずに同じテストを実行すると、通常の実行でも落ちるかを確認できます。通常は通っても、計測で処理が遅くなり、時間切れになることがあります。mutationは、テストのファイルに書いたタイムアウトを伸ばしません。',
   );
-  const judged = readJudged(files.report, path);
+  const judged = readJudged(join(files.report, 'mutation.json'), path);
   const found = judged.find(({ item }) => item.key === request.key);
   assert(
     request.key === undefined || found,
@@ -395,6 +467,7 @@ export async function mutation(
     path,
     found,
     judged,
+    before,
     bun ? (candidates) => typeErrors(root, entry, candidates) : undefined,
   );
   return copyVerdict(report, found, path, { root, config, run, tests });
@@ -465,9 +538,11 @@ async function mutationReport(
   path: string,
   found: Judged | undefined,
   judged: Judged[],
+  before: Judged[] | undefined,
   checkTypes?: (candidates: Judged[]) => Promise<Map<string, string>>,
 ): Promise<KeyReport | MutationReport> {
   if (judged.length === 0) {
+    assert(!before, `比較先に壊し方がありません: ${path}`);
     console.error(
       `mutatorは${path}から壊し方を作りませんでした。mutatorが対象にしないファイルか、壊せるコードが無いファイルです`,
     );
@@ -480,6 +555,9 @@ async function mutationReport(
     return singleVerdict(found, errors?.get(found.item.key));
   }
   const report: MutationReport = { survived: [], uncovered: [], timedOut: [], errors: [] };
+  if (before) {
+    report.comparison = compareDetections(before, judged);
+  }
   for (const { item, outcome } of judged) {
     if (errors?.has(item.key) === true) {
       continue;

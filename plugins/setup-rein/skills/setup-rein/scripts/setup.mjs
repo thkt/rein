@@ -1,4 +1,4 @@
-export const reinVersion = '0.7.1';
+export const reinVersion = '0.8.0';
 import assert11 from "assert/strict";
 import { spawnSync as spawnSync5 } from "child_process";
 import { existsSync as existsSync6, mkdtempSync, rmSync as rmSync2, readFileSync as readFileSync3, realpathSync as realpathSync5 } from "fs";
@@ -6,6 +6,7 @@ import { tmpdir as tmpdir3 } from "os";
 import { isAbsolute as isAbsolute5, join as join13 } from "path";
 import { join as join2 } from "path";
 import assert from "assert/strict";
+import { createHash } from "crypto";
 import { existsSync, readFileSync } from "fs";
 import { dirname, isAbsolute, join } from "path";
 function isRecord(value) {
@@ -69,6 +70,9 @@ function errorMessage(error) {
 function hasErrorCode(error, code) {
   return error instanceof Error && "code" in error && error.code === code;
 }
+function sha256(body) {
+  return createHash("sha256").update(body).digest("hex");
+}
 function parseVersion(text) {
   return /^(\d+)\.(\d+)\.(\d+)/.exec(text ?? "")?.slice(1).map(Number);
 }
@@ -115,23 +119,24 @@ function gitOutput(root, args, env) {
   return result.status === 0 && result.error === void 0 ? result.stdout.trimEnd() : void 0;
 }
 function defaultBase(root) {
-  const verified = (ref) => gitOutput(root, ["rev-parse", "--verify", "--quiet", ref]), remoteHead = gitOutput(root, [
-    "symbolic-ref",
-    "--quiet",
-    "--short",
-    "refs/remotes/origin/HEAD"
-  ]);
+  const remoteHead = gitOutput(root, ["symbolic-ref", "--quiet", "refs/remotes/origin/HEAD"]);
   if (remoteHead !== void 0 && remoteHead !== "") {
-    const commit = verified(`refs/remotes/${remoteHead}`);
-    return commit !== void 0 && commit !== "" ? { base: remoteHead, commit } : { base: null, reason: `origin/HEAD\u306E\u6307\u3059\u5148\u306E${remoteHead}\u304C\u3042\u308A\u307E\u305B\u3093` };
+    const base = remoteHead.replace(/^refs\/remotes\//, ""), commit = gitOutput(root, ["rev-parse", "--verify", "--quiet", remoteHead]);
+    return commit !== void 0 && commit !== "" ? { base, commit } : { base: null, reason: `origin/HEAD\u306E\u6307\u3059\u5148\u306E${base}\u304C\u3042\u308A\u307E\u305B\u3093` };
   }
-  for (const [prefix, label] of [
+  const names = ["main", "master"], groups = [
     ["refs/remotes/origin/", "origin/"],
     ["refs/heads/", ""]
-  ]) {
-    const found = ["main", "master"].flatMap((name) => {
-      const commit = verified(`${prefix}${name}`);
-      return commit !== void 0 && commit !== "" ? [{ base: `${label}${name}`, commit }] : [];
+  ], refs = gitText(root, [
+    "for-each-ref",
+    "--format=%(refname) %(objectname)",
+    ...groups.flatMap(([prefix]) => names.map((name) => prefix + name))
+  ]).split(`
+`);
+  for (const [prefix, label] of groups) {
+    const found = names.flatMap((name) => {
+      const ref = prefix + name + " ", commit = refs.find((line) => line.startsWith(ref))?.slice(ref.length);
+      return commit === void 0 ? [] : [{ base: label + name, commit }];
     });
     if (found.length === 1 && found[0])
       return found[0];
@@ -144,7 +149,11 @@ import { existsSync as existsSync2 } from "fs";
 import { dirname as dirname3, join as join4, relative, sep } from "path";
 import { mkdirSync, writeFileSync } from "fs";
 import { dirname as dirname2, join as join3 } from "path";
-var packageManagers = ["bun", "npm", "pnpm"], installedDirectory = "scripts/rein", runtimePath = `${installedDirectory}/runtime.mjs`, recorderPath = `${installedDirectory}/record-modules.ts`, mutationPreloadPath = `${installedDirectory}/mutation-preload.ts`, packageManagerToken = "__REIN_TARGET_PACKAGE_MANAGER__";
+var packageManagers = ["bun", "npm", "pnpm"], installedDirectory = "scripts/rein", runtimePath = `${installedDirectory}/runtime.mjs`;
+function verificationPath(directory, root, operation) {
+  return join3(directory, sha256(root), operation);
+}
+var recorderPath = `${installedDirectory}/record-modules.ts`, mutationPreloadPath = `${installedDirectory}/mutation-preload.ts`, packageManagerToken = "__REIN_TARGET_PACKAGE_MANAGER__";
 function generatedVersion(body) {
   const [first = "", second = ""] = body.split(`
 `, 2);
@@ -205,11 +214,16 @@ function legacyConfigDiagnostic(root) {
     return;
   return ".feedback-loop.json\u306F\u65E7\u540Dfeedback-loop\u306E\u8A2D\u5B9A\u3067\u3001rein\u306F\u8AAD\u307F\u307E\u305B\u3093\u3002https://github.com/thkt/rein/blob/main/CHANGELOG.md#060 \u306E\u300C\u66F4\u65B0\u306E\u3068\u304D\u306B\u78BA\u8A8D\u3059\u308B\u70B9\u300D\u306B\u5F93\u3063\u3066\u79FB\u3057\u3066\u304F\u3060\u3055\u3044";
 }
+var configExample = `Bun\u3067 **/*.test.ts \u3092\u5B9F\u884C\u3057\u3001mutation\u3092\u4F7F\u308F\u306A\u3044\u5834\u5408\u306E\u8A2D\u5B9A\u4F8B\u3067\u3059\u3002runner\uFF08bun \u307E\u305F\u306F vitest\uFF09\u3068testGlobs\u306F\u901A\u5E38\u306E\u30C6\u30B9\u30C8\u306B\u5408\u308F\u305B\u3066\u304F\u3060\u3055\u3044\u3002
+{"runner":"bun","testGlobs":["**/*.test.ts"],"mutation":false}`;
 function readConfig(root) {
   const legacy = legacyConfigDiagnostic(root);
   if (legacy !== void 0)
     assert2.fail(legacy);
-  const value = readObject(join5(root, ".rein.json")), {
+  const path = join5(root, ".rein.json");
+  assert2(existsSync3(path), `${path}\u304C\u3042\u308A\u307E\u305B\u3093\u3002\u6B21\u306E\u4F8B\u3092\u53C2\u8003\u306B\u4F5C\u6210\u3057\u3066\u304F\u3060\u3055\u3044\u3002
+${configExample}`);
+  const value = readObject(path), {
     runner,
     base,
     collect,
@@ -1145,8 +1159,12 @@ function update(root, inspected) {
   reportLegacyInstructions(root);
   console.log(updates.size === 0 ? `\u751F\u6210\u7269\u306F\u6700\u65B0\u3067\u3059\uFF08${version}\uFF09\u3002\u5909\u66F4\u3057\u307E\u305B\u3093` : "\u751F\u6210\u7269\u3092\u66F4\u65B0\u3057\u307E\u3057\u305F\u3002check:classification\u3068check:feedback\u3092\u5B9F\u884C\u3057\u3066\u78BA\u8A8D\u3057\u3066\u304F\u3060\u3055\u3044");
 }
+function feedbackExample(manager) {
+  return `\u81EA\u52D5\u4FEE\u6B63\u3057\u306A\u3044\u9759\u7684\u691C\u67FB\u306E\u5F8C\u306Bcheck:affected\u3092\u5B9F\u884C\u3057\u307E\u3059\u3002\u9759\u7684\u691C\u67FB\u304C\u306A\u3044\u5834\u5408\u306E\u4F8B: --feedback-command '${manager} run check:affected'`;
+}
 async function apply(root, inspected, feedback) {
-  assert11(feedback, "--feedback-command\u306B\u8A3A\u65AD\u7528\u30B3\u30DE\u30F3\u30C9\u3092\u6307\u5B9A\u3057\u3066\u304F\u3060\u3055\u3044");
+  assert11(feedback, `--feedback-command\u306B\u8A3A\u65AD\u7528\u30B3\u30DE\u30F3\u30C9\u3092\u6307\u5B9A\u3057\u3066\u304F\u3060\u3055\u3044\u3002
+${feedbackExample(inspected.packageManager)}`);
   const config = readConfig(root);
   assert11(!(config.runner === "bun" && config.mutation && bunfigHasSettingsOutsideInstall(root)), "bunfig.toml\u304C[install]\u306E\u307B\u304B\u306E\u8A2D\u5B9A\u3092\u6301\u3064\u305F\u3081\u3001mutation\u3092\u63A5\u7D9A\u3067\u304D\u307E\u305B\u3093\u3002mutation\u306F[install]\u3060\u3051\u306Ebunfig.toml\u3067\u52D5\u304D\u307E\u3059\u3002\u30C6\u30B9\u30C8\u304C\u983C\u308Bpreload\u306F\u3001bunfig.toml\u306E[test]\u304B\u3089.rein.json\u306EbunArgs\u3078\u3001--preload=./<\u6839\u304B\u3089\u306E\u76F8\u5BFE\u30D1\u30B9>\u306E\u5F62\u3067\u79FB\u3057\u3066\u304F\u3060\u3055\u3044\u3002\u79FB\u305B\u306A\u3051\u308C\u3070\u3001.rein.json\u306Emutation\u3092false\u306B\u3057\u3066\u304F\u3060\u3055\u3044");
   const retryCommand = [
@@ -1214,6 +1232,7 @@ var usage = `\u4F7F\u3044\u65B9: bun setup.mjs <\u64CD\u4F5C> --repo <package.js
   apply     .rein.json\u3092\u8AAD\u307F\u3001\u88DC\u52A9\u30D5\u30A1\u30A4\u30EB\u3068package scripts\u3092\u914D\u7F6E\u3057\u307E\u3059
             mutation\u3092\u63A5\u7D9A\u3059\u308B\u3068\u304D\u3001@mizchi/mutator\u3092\u56FA\u5B9A\u30D0\u30FC\u30B8\u30E7\u30F3\u3067\u5C0E\u5165\u3057\u307E\u3059
             --feedback-command <check:feedback\u306B\u8A2D\u5B9A\u3059\u308B\u8A3A\u65AD\u7528\u30B3\u30DE\u30F3\u30C9>
+            ${feedbackExample("bun")}
             --update  \u5C0E\u5165\u6E08\u307F\u306E\u751F\u6210\u7269\u3092\u66F4\u65B0\u3057\u307E\u3059\u3002--feedback-command\u3068\u306F\u4F75\u7528\u3057\u307E\u305B\u3093
 
   compare-tests  \u901A\u5E38check\u306EBun\u5B9F\u884C\u3068\u5206\u985E\u306E\u4E00\u89A7\u3092\u7167\u5408\u3057\u307E\u3059
@@ -1227,9 +1246,12 @@ var usage = `\u4F7F\u3044\u65B9: bun setup.mjs <\u64CD\u4F5C> --repo <package.js
   tools  registry\u306E\u516C\u958B\u65E5\u6642\u304B\u3089\u63A1\u7528\u3067\u304D\u308B\u5B89\u5B9A\u7248\u306E\u5019\u88DC\u3092\u65B0\u3057\u3044\u7248\u304B\u3089\u8868\u793A\u3057\u307E\u3059
          --published <\u7248\u3092\u30AD\u30FC\u3001\u516C\u958B\u65E5\u6642\u3092\u5024\u3068\u3059\u308BJSON\u30D5\u30A1\u30A4\u30EB> --before <\u5F85\u6A5F\u671F\u9593\u3092\u5F15\u3044\u305F\u65E5\u6642\u3002UTC\u304B\u6642\u5DEE\u4ED8\u304D\u3001\u5F53\u8A72\u65E5\u6642\u3092\u542B\u3080>
 
-  verify  \u5206\u985E\u30FB\u5168quality\u30FBfeedback\u3092\u9806\u306B\u5B9F\u884C\u3057\u3001\u672A\u89B3\u6E2C\u306E\u5165\u529B\u3092JSON\u3067\u8868\u793A\u3057\u307E\u3059\u3002\u30C6\u30B9\u30C8\u306E\u4F9D\u5B58\u8A18\u9332\u3092\u66F4\u65B0\u3057\u307E\u3059
+  verify  \u5206\u985E\u3092\u5B9F\u884C\u3057\u3001check:affected\u3068check:feedback\u306E\u4E21\u65B9\u3067\u5168quality\u306E\u6210\u529F\u3092\u78BA\u8A8D\u3057\u3066\u3001\u672A\u89B3\u6E2C\u306E\u5165\u529B\u3092JSON\u3067\u8868\u793A\u3057\u307E\u3059\u3002\u30C6\u30B9\u30C8\u306E\u4F9D\u5B58\u8A18\u9332\u3092\u66F4\u65B0\u3057\u307E\u3059
 
   unread-inputs  Git\u304C\u6301\u3064\u30D5\u30A1\u30A4\u30EB\u3068\u672A\u8FFD\u8DE1\u306E\u30D5\u30A1\u30A4\u30EB\u306E\u3046\u3061\u3001\u3069\u306E\u30C6\u30B9\u30C8\u3082\u8AAD\u307E\u305A\u3001\u8A2D\u5B9A\u306B\u3082\u5F53\u305F\u3089\u306A\u3044\u3082\u306E\u3092JSON\u3067\u8868\u793A\u3057\u307E\u3059\u3002\u30D5\u30A1\u30A4\u30EB\u306F\u5909\u66F4\u3057\u307E\u305B\u3093
+
+\u5C0E\u5165\u524D\u306Bpackage.json\u3068\u540C\u3058\u5834\u6240\u306B.rein.json\u3092\u4F5C\u6210\u3057\u3066\u304F\u3060\u3055\u3044\u3002
+${configExample}
 
 \u5171\u901A:
   --repo <\u30D1\u30B9>   Git checkout\u306E\u4E2D\u3067\u3001\u5BFE\u8C61\u306Epackage.json\u304C\u3042\u308B\u30C7\u30A3\u30EC\u30AF\u30C8\u30EA\u306E\u7D76\u5BFE\u30D1\u30B9
@@ -1282,20 +1304,30 @@ async function setup(argv) {
     tools: setupOperation(() => toolVersions(published, before), "--published", "--before"),
     verify: setupOperation(async (repo) => {
       const { packageManager } = inspectManaged(repo), run = setupRunner("setup.mjs verify\u3092\u540C\u3058\u5F15\u6570\u3067\u518D\u5B9F\u884C");
-      async function check(script, env = process.env) {
-        const { code, stdout } = await run([packageManager, "run", script], {
-          cwd: repo,
-          stdout: "capture",
-          allowFailure: !0,
-          env
-        });
-        assert11(code === 0, `${script}\u304C\u5931\u6557\u3057\u307E\u3057\u305F
+      async function check(script) {
+        const operation = script === "check:classification" ? "classification" : "affected", directory = mkdtempSync(join13(tmpdir3(), "rein-verify-"));
+        try {
+          const { code, stdout } = await run([packageManager, "run", script], {
+            cwd: repo,
+            stdout: "capture",
+            allowFailure: !0,
+            env: {
+              ...process.env,
+              REIN_VERIFY_DIR: directory,
+              ...operation === "affected" ? { [fullVariable]: "1" } : {}
+            }
+          });
+          assert11(code === 0, `${script}\u304C\u5931\u6557\u3057\u307E\u3057\u305F
 ${stdout}`);
+          const expected = operation === "classification" ? "\u5206\u985E" : "check:affected\u306B\u3088\u308B\u5168quality\u306E\u5B9F\u884C";
+          assert11(existsSync6(verificationPath(directory, repo, operation)), `${script}\u306F\u7D42\u4E860\u3067\u3057\u305F\u304C\u3001\u3053\u306Epackage\u3067${expected}\u3092\u78BA\u8A8D\u3067\u304D\u307E\u305B\u3093\u3002package.json\u306Escripts\u3068\u74B0\u5883\u5909\u6570\u306E\u5F15\u304D\u7D99\u304E\u3092\u78BA\u8A8D\u3057\u3066\u304F\u3060\u3055\u3044\u3002\u53E4\u3044\u5B9F\u884C\u90E8\u306Fapply --update\u3067\u66F4\u65B0\u3057\u3066\u304F\u3060\u3055\u3044`);
+        } finally {
+          rmSync2(directory, { recursive: !0, force: !0 });
+        }
       }
       await check("check:classification");
-      const full = { ...process.env, [fullVariable]: "1" };
-      await check("check:affected", full);
-      await check("check:feedback", full);
+      await check("check:affected");
+      await check("check:feedback");
       console.log(JSON.stringify({ unreadInputs: await unreadInputs(repo, run) }, null, 2));
     }),
     "unread-inputs": setupOperation(async (repo) => {

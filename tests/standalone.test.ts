@@ -16,7 +16,7 @@ import {
 import { applyFeedback, files, fixture, run } from './support/rein-batch.ts';
 import { envWithoutOuterRecorder, commitFixture, git } from './support/runner-affected.ts';
 import type { Fixture } from './support/runner-affected.ts';
-import { expectSuccess } from './support/command-exit.ts';
+import { expectFailure, expectSuccess } from './support/command-exit.ts';
 import { useDefaultTimeout } from './support/default-timeout.ts';
 
 useDefaultTimeout();
@@ -117,6 +117,7 @@ test('プラグインのhooks.jsonは、Bashの前と後と失敗の後にhooks/
 
 test('improve-testsスキルの開始コマンドは未導入なら何も書かずに失敗する', async () => {
   const body = await readFile(join(pluginSkills, 'improve-tests/SKILL.md'), 'utf8');
+  expect(body).toContain('bun scripts/rein/runtime.mjs improve start speed');
   const command = /`node ([^`]+)`/.exec(body)?.[1];
   assert(command === 'scripts/rein/runtime.mjs improve start tests');
   await fixture(files, async (f) => {
@@ -156,7 +157,7 @@ test('SKILL.md・README・CHANGELOGの相対リンクは、実在するファイ
   }
 });
 
-test('mutationは一覧と鍵指定の使い方を表示する', async () => {
+test('mutationは一覧・鍵指定・比較の使い方を表示する', async () => {
   const usage = spawnSync(process.execPath, [join(setup, '../runtime.mjs'), 'mutation'], {
     cwd: tmpdir(),
     encoding: 'utf8',
@@ -169,6 +170,7 @@ test('mutationは一覧と鍵指定の使い方を表示する', async () => {
   expect(forms, usage.stderr).toEqual([
     'mutation <モジュール> [--with-assurance]',
     'mutation <モジュール> --key <鍵> [--with-assurance]',
+    'mutation <モジュール> --compare <変更前のmutation.json> [--with-assurance]',
   ]);
 });
 
@@ -239,6 +241,39 @@ test('Node.jsで起動すると、必要なバージョンと現在のバージ�
   });
 });
 
+test('applyの案内だけで導入し、check:feedbackで失敗と修正を確認できる', async () => {
+  const { '.rein.json': _config, ...initial } = files;
+  await fixture(initial, async (f) => {
+    const missing = expectFailure(run(f, [setup, 'apply', '--repo', f.repo]));
+    const feedback = /--feedback-command '([^']+)'/.exec(missing.stderr)?.[1];
+    assert(feedback !== undefined, missing.stderr);
+    const result = expectFailure(applyFeedback(f, feedback));
+    expect(result.output).toContain('.rein.json');
+    expect(result.output).not.toContain('ENOENT');
+    expect(git(f.repo, 'status', '--porcelain')).toBe('');
+    const example = result.output.split('\n').find((line) => line.startsWith('{'));
+    assert(example !== undefined);
+    expect(JSON.parse(example)).toEqual({
+      runner: 'bun',
+      testGlobs: ['**/*.test.ts'],
+      mutation: false,
+    });
+    await writeFile(join(f.repo, '.rein.json'), example);
+    expectSuccess(applyFeedback(f, feedback));
+    const classified = expectSuccess(run(f, ['run', 'check:classification', '--json']));
+    expect(JSON.parse(classified.stdout)).toMatchObject({
+      quality: ['test/a.test.ts', 'test/b.test.ts'],
+    });
+    commitFixture(f.repo, 'rein');
+    await writeFile(join(f.repo, 'src/input.ts'), 'export const value = 0;\n');
+    const failed = expectFailure(run(f, ['run', 'check:feedback']));
+    expect(failed.output).toContain('(fail) a');
+    await writeFile(join(f.repo, 'src/input.ts'), 'export const value = 2;\n');
+    const fixed = expectSuccess(run(f, ['run', 'check:feedback']));
+    expect(fixed.output).toContain('(pass) a');
+  });
+});
+
 for (const args of [['--help'], ['-h'], ['apply', '--help']]) {
   test(`「${args.join(' ')}」は操作と引数の一覧を表示して終了0になり、repoを要求しない`, async () => {
     const result = spawnSync(process.execPath, [setup, ...args], { encoding: 'utf8' });
@@ -282,6 +317,8 @@ test('inspectは比較元の候補を既定ブランチから示し、決めら�
     });
     git(f.repo, 'update-ref', 'refs/remotes/origin/trunk', 'HEAD');
     git(f.repo, 'symbolic-ref', 'refs/remotes/origin/HEAD', 'refs/remotes/origin/trunk');
+    expect(inspect()).toMatchObject({ base: 'origin/trunk', diagnostics: [] });
+    git(f.repo, 'branch', 'origin/trunk');
     expect(inspect()).toMatchObject({ base: 'origin/trunk', diagnostics: [] });
     git(f.repo, 'update-ref', '-d', 'refs/remotes/origin/trunk');
     expect(inspect()).toMatchObject({
@@ -482,25 +519,22 @@ test('compare-testsは、比較のコマンドがシグナルで終わってJUni
   });
 });
 
-async function withWorkingTreeCopyThatBuildMayRewrite(body: (root: string) => Promise<void>) {
+async function withBuildCheckout(body: (root: string) => Promise<void>) {
   const root = await realpath(await mkdtemp(join(tmpdir(), 'rein-build-')));
   try {
-    const unignoredFilesStillInWorkingTree = git(
+    const paths = git(
       repoRoot,
       'ls-files',
       '-z',
       '--cached',
       '--others',
       '--exclude-standard',
+      '--',
+      ':!tests/',
     )
       .split('\0')
-      .filter((path) => {
-        const stillInWorkingTree = existsSync(join(repoRoot, path));
-        return path !== '' && !path.endsWith('/') && stillInWorkingTree;
-      });
-    await Promise.all(
-      unignoredFilesStillInWorkingTree.map((path) => cp(join(repoRoot, path), join(root, path))),
-    );
+      .filter((path) => path !== '' && !path.endsWith('/') && existsSync(join(repoRoot, path)));
+    await Promise.all(paths.map((path) => cp(join(repoRoot, path), join(root, path))));
     git(root, 'init', '-b', 'main');
     commitFixture(root, 'copy');
     await body(root);
@@ -526,7 +560,7 @@ function buildGenerated(root: string) {
 const skillPath = 'plugins/setup-rein/skills/setup-rein';
 
 test('並行ビルドの成功・失敗は呼出し元の作業ディレクトリと相対パスの解決を変えない', async () => {
-  await withWorkingTreeCopyThatBuildMayRewrite(async (root) => {
+  await withBuildCheckout(async (root) => {
     const probe = `
       import assert from 'node:assert/strict';
       import { readFileSync, writeFileSync, mkdirSync, realpathSync } from 'node:fs';
@@ -580,7 +614,7 @@ test('並行ビルドの成功・失敗は呼出し元の作業ディレクト�
 });
 
 test('ビルドの未対応引数は生成前に診断だけを出して終了1になる', async () => {
-  await withWorkingTreeCopyThatBuildMayRewrite(async (root) => {
+  await withBuildCheckout(async (root) => {
     const stale = join(root, skillPath, 'scripts/runtime.mjs');
     await writeFile(stale, 'stale');
     for (const args of [
@@ -600,7 +634,7 @@ test('ビルドの未対応引数は生成前に診断だけを出して終了1�
 });
 
 test('生成物が正本と食い違うと、checkは書き換えずに食い違いと余分なファイルを示して失敗する', async () => {
-  await withWorkingTreeCopyThatBuildMayRewrite(async (root) => {
+  await withBuildCheckout(async (root) => {
     buildGenerated(root);
     expect(build(root, '--check')).toEqual({ code: 0, stderr: '' });
 
@@ -631,7 +665,7 @@ test('生成物が正本と食い違うと、checkは書き換えずに食い違
 });
 
 test('導入版が生成物と食い違うと、checkは導入版を書かずに、食い違うパスと再生成のコマンドを示して失敗する', async () => {
-  await withWorkingTreeCopyThatBuildMayRewrite(async (root) => {
+  await withBuildCheckout(async (root) => {
     buildGenerated(root);
     await writeFile(join(root, 'scripts/rein/runtime.mjs'), '// 手で編集した\n');
     await rm(join(root, 'scripts/rein/record-modules.ts'));
@@ -649,7 +683,7 @@ test('導入版が生成物と食い違うと、checkは導入版を書かずに
 });
 
 test('生成物に無い導入版のファイルを、checkなしの再生成は消さずに残す', async () => {
-  await withWorkingTreeCopyThatBuildMayRewrite(async (root) => {
+  await withBuildCheckout(async (root) => {
     buildGenerated(root);
     const extra = join(root, 'scripts/rein/extra.mjs');
     await writeFile(extra, '// 生成物に無い\n');
@@ -661,7 +695,7 @@ test('生成物に無い導入版のファイルを、checkなしの再生成は
 });
 
 test('checkなしの再生成は、食い違う導入版と消えた導入版を生成物から書き、続くcheckは成功する', async () => {
-  await withWorkingTreeCopyThatBuildMayRewrite(async (root) => {
+  await withBuildCheckout(async (root) => {
     buildGenerated(root);
     const runtime = join(root, 'scripts/rein/runtime.mjs');
     const recordModules = join(root, 'scripts/rein/record-modules.ts');
@@ -682,7 +716,7 @@ test('checkなしの再生成は、食い違う導入版と消えた導入版を
 });
 
 test('導入版に未commitの変更があっても、checkなしの再生成は止まらずに生成物の中身で書く', async () => {
-  await withWorkingTreeCopyThatBuildMayRewrite(async (root) => {
+  await withBuildCheckout(async (root) => {
     buildGenerated(root);
     const runtime = join(root, 'scripts/rein/runtime.mjs');
     const expectedRuntime = await readFile(runtime, 'utf8');

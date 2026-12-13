@@ -40,10 +40,7 @@ theorem write_delete_disjoint {α} (settled : Bool) (s : State α) (a : α)
 
 theorem cache_eq {α β} (old : Option β) (encode : α → Option β) (settled : Bool) (s : State α) :
     applyCacheUpdate old encode settled s = writeThenDelete old encode settled s := by
-  cases settled <;> cases s <;>
-    simp_all [applyCacheUpdate, writeThenDelete, update, failed, ran, excluded, modules]
-  rename_i payload
-  cases payload <;> rfl
+  cases s <;> simp [applyCacheUpdate, writeThenDelete, update, failed, ran, excluded, modules] <;> grind
 
 theorem whole_cache_eq {Key α β : Type} (prior : Key → Option β) (states : Key → Option (State α))
     (encode : Key → α → Option β) (settled : Bool) :

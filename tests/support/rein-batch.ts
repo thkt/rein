@@ -45,8 +45,14 @@ export function writeConfig(f: Fixture, value: unknown) {
   return writeFile(join(f.repo, '.rein.json'), JSON.stringify(value));
 }
 
-export function run(f: Fixture, args: string[], env: NodeJS.ProcessEnv = {}, timeoutMs = 15000) {
-  const result = spawnSync(process.execPath, args, {
+export function run(
+  f: Fixture,
+  args: string[],
+  env: NodeJS.ProcessEnv = {},
+  timeoutMs = 15000,
+  executable = process.execPath,
+) {
+  const result = spawnSync(executable, args, {
     cwd: f.repo,
     encoding: 'utf8',
     timeout: timeoutMs,
