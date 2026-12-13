@@ -1,4 +1,4 @@
-export const reinVersion = '0.8.0';
+export const reinVersion = '0.9.0';
 import { plugin } from 'bun';
 import { afterAll, mock } from 'bun:test';
 import * as fs from 'node:fs';

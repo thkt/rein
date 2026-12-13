@@ -2,9 +2,18 @@
 
 [更新手順](README.md#更新する) · [リリース日と関連PR](https://github.com/thkt/rein/releases) · [過去の検証条件と詳細](https://github.com/thkt/feedback-loop/blob/b10493236f1932f00203186eccad25c50c53d45f/CHANGELOG.md)
 
-**未リリースの変更**
+## 0.9.0
 
-プラグイン名を `setup-rein` から `rein` に変更しました。hook の二重実行を防ぐため、旧プラグインを無効化または削除してから、[更新手順](README.md#更新する)に沿って新しいプラグインを追加してください。導入用スキルの名前は `setup-rein` のままです。
+### 更新のときに確認する点
+
+- プラグイン名を `setup-rein` から `rein` に変更しました。hook の二重実行を防ぐため、旧プラグインを無効化または削除してから、[更新手順](README.md#更新する)に沿って新しいプラグインを追加してください。Claude Code と Codex でのインストール名は `rein@rein` です。
+- Git 2.36 以上が必要です。導入用スキルの名前は `setup-rein` のままです。Claude Code では `/rein:setup-rein`、Codex では `$setup-rein` を使い、導入先ごとに実行部を更新してください。
+
+### 修正
+
+- 作業ツリーのパスの末尾に空白がある場合も正しいディレクトリを参照します。改行を含むパスの worktree からも依存記録を補えるようになりました。
+- `apply --update` は、配置先に Git が無視する未追跡ファイルがある場合、上書きせずに停止します。
+- macOS で子プロセスの終了処理を検査の失敗と誤判定する問題を修正しました。
 
 ## 0.8.0
 
