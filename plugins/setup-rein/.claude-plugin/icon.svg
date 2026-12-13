@@ -1,10 +1,28 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 256 256">
-  <rect width="256" height="256" rx="56" fill="#101D30"/>
-  <g transform="translate(4 5)">
-    <path fill="#52E2BE" d="M28 144C29 96 68 50 128 44L112 60Q56 82 28 144Z"/>
-    <path fill="#FFF6DE" d="M47 165C57 118 86 81 127 67L154 34L154 68L175 86L179 102L214 135Q220 142 214 151L204 165Q199 172 191 168L181 163L195 146L160 128L115 164L98 148L125 121Q84 133 60 176Z"/>
-    <path fill="#101D30" d="M141 89L166 94L155 104Q145 106 141 89Z"/>
-    <circle cx="202" cy="139" r="5" fill="#101D30"/>
-    <path fill="#52E2BE" d="M70 171L86 152L114 178L163 141L184 151L114 215Z"/>
+  <defs>
+    <linearGradient id="tile" y2="1" x2="0">
+      <stop stop-color="#35caff"/>
+      <stop offset="1" stop-color="#1552f3"/>
+    </linearGradient>
+    <linearGradient id="face" y2="1" x2="0">
+      <stop stop-color="#fff"/>
+      <stop offset="1" stop-color="#d9f3ff"/>
+    </linearGradient>
+    <linearGradient id="hair" gradientUnits="userSpaceOnUse" y1="35" y2="215" x2="0">
+      <stop stop-color="#21215e"/>
+      <stop offset="1" stop-color="#10102d"/>
+    </linearGradient>
+    <filter id="depth" x="-30%" y="-30%" width="160%" height="170%">
+      <feDropShadow dx="0" dy="5" stdDeviation="4" flood-color="#120320" flood-opacity=".25"/>
+    </filter>
+  </defs>
+  <rect width="256" height="256" fill="url(#tile)"/>
+  <g filter="url(#depth)">
+    <path d="M39 123C24 74 72 32 125 55L150 95L99 200C81 223 46 224 31 201Q25 193 34 191Q49 188 54 175Q24 175 19 151Q17 145 25 144Q38 143 39 123Z" fill="url(#hair)"/>
+    <path d="M53 194C95 167 41 68 125 55Q139 32 159 29Q168 27 167 39L161 69C185 80 179 100 199 114L218 129C249 156 217 201 183 185L155 172Q144 207 106 217Q73 223 53 209Q44 201 53 194Z" fill="url(#face)"/>
+    <path d="M125 55C118 86 99 106 63 109L54 87L67 58L100 49Z" fill="url(#hair)"/>
+    <ellipse cx="148" cy="102" rx="13.5" ry="18" fill="#10102d" transform="rotate(10 148 102)"/>
+    <ellipse cx="144.5" cy="94.5" rx="3.6" ry="4.8" fill="white" transform="rotate(25 144.5 94.5)"/>
+    <ellipse cx="211" cy="148" rx="5.5" ry="8" fill="#10102d" transform="rotate(-32 211 148)"/>
   </g>
 </svg>
