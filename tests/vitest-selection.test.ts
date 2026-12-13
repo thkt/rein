@@ -1,3 +1,4 @@
+import { fullReason, fullReasonLine, fullRunCases } from './support/quality-records.ts';
 import { expect, test } from 'bun:test';
 import { spawnSync } from 'node:child_process';
 import { appendFile, mkdir, readdir, rename, rm, symlink, writeFile } from 'node:fs/promises';
@@ -1079,12 +1080,6 @@ test('Vitestはpackage.jsonを変えた全件の実行が失敗したら、同�
   });
 }, 120000);
 
-const fullReason = 'quality全件の理由: REIN_FULLの指定';
-
-function fullReasonLine(output: string) {
-  return output.split('\n').find((line) => line.startsWith('quality全件の理由:'));
-}
-
 function fullEnv(f: Fixture) {
   return { ...baseEnv(f), REIN_FULL: '1' };
 }
@@ -1110,28 +1105,7 @@ test('env', () => {
   );
 }, 120000);
 
-for (const { name, change } of [
-  { name: '変更が無い', change: async () => {} },
-  {
-    name: 'ignoredChangesに当たる変更だけの',
-    change: async (repo: string) => {
-      await mkdir(join(repo, 'docs'));
-      await writeFile(join(repo, 'docs/note.md'), 'memo\n');
-    },
-  },
-  {
-    name: '壊し方の記録ファイルだけの',
-    change: (repo: string) =>
-      writeFile(
-        join(repo, 'mutator.accepted.json'),
-        JSON.stringify({ k1x2y3: { reason: '理由' } }),
-      ),
-  },
-  {
-    name: 'assuranceのテストファイルだけの',
-    change: (repo: string) => appendFile(join(repo, 'test/assurance.test.ts'), '\n'),
-  },
-]) {
+for (const { name, change } of fullRunCases) {
   test(`Vitestは${name}ときも、REIN_FULL=1なら全qualityを実行して終了0になる`, async () => {
     await configuredFixture(withConfig({ ignoredChanges: ['docs/**'] }), async (f) => {
       await change(f.repo);

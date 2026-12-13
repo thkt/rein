@@ -1,7 +1,5 @@
 {
   "runner": "bun",
-  "bunWorkers": 4,
-  "allowSkipped": true,
   "testGlobs": ["tests/*.test.ts"],
   "globalChanges": ["src/**"],
   "dependencies": [

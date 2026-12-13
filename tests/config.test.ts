@@ -299,74 +299,28 @@ test('未知のキーは導入・分類検査・関連実行のどれでも、�
   });
 });
 
-for (const { name, changed, diagnostic } of [
-  {
-    name: 'runnerがない',
-    changed: { ...requiredOnlyConfig, runner: undefined },
-    diagnostic: 'runnerはbunまたはvitestです',
-  },
-  {
-    name: 'baseが空',
-    changed: { ...requiredOnlyConfig, base: '' },
-    diagnostic: '比較元baseが必要です',
-  },
-  {
-    name: 'baseが文字列でない',
-    changed: { ...requiredOnlyConfig, base: 1 },
-    diagnostic: '比較元baseが必要です',
-  },
-  {
-    name: 'testGlobsがない',
-    changed: { ...requiredOnlyConfig, testGlobs: undefined },
-    diagnostic: 'testGlobsは空でない文字列の配列で指定してください',
-  },
-  {
-    name: 'collectが空',
-    changed: { ...requiredOnlyConfig, collect: [] },
-    diagnostic: '収集コマンドは空にできません',
-  },
-  {
-    name: 'testGlobsが空',
-    changed: { ...requiredOnlyConfig, testGlobs: [] },
-    diagnostic: 'テストglobは必須です',
-  },
-  {
-    name: 'mutationが文字列',
-    changed: { ...requiredOnlyConfig, mutation: 'false' },
-    diagnostic: 'mutationはbooleanです',
-  },
-  {
-    name: 'mutationがnull',
-    changed: { ...requiredOnlyConfig, mutation: null },
-    diagnostic: 'mutationはbooleanです',
-  },
-  {
-    name: 'commitHookが文字列',
-    changed: { ...requiredOnlyConfig, commitHook: 'false' },
-    diagnostic: 'commitHookはbooleanです',
-  },
-  {
-    name: 'commitHookがnull',
-    changed: { ...requiredOnlyConfig, commitHook: null },
-    diagnostic: 'commitHookはbooleanです',
-  },
-  {
-    name: 'ignoredChangesが配列でない',
-    changed: { ...requiredOnlyConfig, ignoredChanges: 'docs/**' },
-    diagnostic: 'ignoredChangesは空でない文字列の配列で指定してください',
-  },
-  {
-    name: 'ignoredChangesがrepoの外を指す',
-    changed: { ...requiredOnlyConfig, ignoredChanges: ['../docs/**'] },
-    diagnostic: 'repo相対パスが必要です: ../docs/**',
-  },
-]) {
-  test(`${name}設定は分類検査で拒否する`, async () => {
-    await fixture(files, async (f) => {
-      applyUncommitted(f);
-      await writeConfig(f, changed);
-      const result = expectFailure(run(f, ['run', 'check:classification']));
-      expect(result.output).toContain(`rein未完了: ${diagnostic}`);
-    });
+test('不正な設定は分類検査で拒否する', async () => {
+  await fixture(files, async (f) => {
+    applyUncommitted(f);
+    for (const [key, value, diagnostic] of [
+      ['runner', undefined, 'runnerはbunまたはvitestです'],
+      ['base', '', '比較元baseが必要です'],
+      ['base', 1, '比較元baseが必要です'],
+      ['testGlobs', undefined, 'testGlobsは空でない文字列の配列で指定してください'],
+      ['collect', [], '収集コマンドは空にできません'],
+      ['testGlobs', [], 'テストglobは必須です'],
+      ['mutation', 'false', 'mutationはbooleanです'],
+      ['mutation', null, 'mutationはbooleanです'],
+      ['commitHook', 'false', 'commitHookはbooleanです'],
+      ['commitHook', null, 'commitHookはbooleanです'],
+      ['ignoredChanges', 'docs/**', 'ignoredChangesは空でない文字列の配列で指定してください'],
+      ['ignoredChanges', ['../docs/**'], 'repo相対パスが必要です: ../docs/**'],
+    ] as const) {
+      const input = `${key}=${JSON.stringify(value)}`;
+      await writeConfig(f, { ...requiredOnlyConfig, [key]: value });
+      const result = run(f, ['run', 'check:classification']);
+      expect(result.code, `${input}\n${result.output}`).toBe(1);
+      expect(result.output, input).toContain(`rein未完了: ${diagnostic}`);
+    }
   });
-}
+});

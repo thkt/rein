@@ -56,12 +56,7 @@ def sharedState (loaded allowSkip : Bool) (r : Result) : State :=
 theorem success_state_eq (loaded allowSkip : Bool) (r : Result)
     (h : validJUnitSuccess loaded allowSkip r = true) :
     sharedState loaded allowSkip r = originalSuccess r := by
-  cases r with
-  | completed pass skip =>
-    cases loaded <;> cases allowSkip <;> cases pass <;> cases skip <;>
-      simp_all [validJUnitSuccess, sharedState, originalSuccess]
-  | absent => cases loaded <;> simp_all [validJUnitSuccess, sharedState, originalSuccess]
-  | failed => simp [validJUnitSuccess] at h
+  cases r <;> decide +revert
 
 end BunBatch
 
@@ -119,8 +114,7 @@ theorem all_iff (forced record inputs unknown selected exempt : Bool) :
     unified forced record inputs unknown selected exempt = .all ↔
     forced ∨ record ∨ inputs ∨ unknown := by
   rw [selection_eq]
-  cases forced <;> cases record <;> cases inputs <;> cases unknown <;>
-    cases selected <;> cases exempt <;> decide
+  decide +revert
 
 theorem selected_iff {T : Type} (quality : List T) (chosen : T → Bool) (file : T) :
     file ∈ quality.filter chosen ↔ file ∈ quality ∧ chosen file = true := List.mem_filter

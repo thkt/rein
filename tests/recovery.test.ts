@@ -206,7 +206,8 @@ test('選んだqualityが失敗したら、Bunの--changedが外したqualityの
         'test/b.test.ts',
         'test/c.test.ts',
       ]);
-      const retried = expectSuccess(run(f, ['run', 'check:affected']));
+      const retried = expectSuccess(run(f, ['run', 'check:affected', '--explain']));
+      expectOutputToContain(retried, '選択理由: test/a.test.ts ← Bun --changed; 前回失敗');
       expectPartialQuality(
         retried,
         1,
@@ -374,6 +375,12 @@ const filesSkippingAWhenSkipAIsSet = {
     "import { value } from '../src/input.ts'; (process.env.SKIP_A ? test.skip : test)('a', () => expect(value).toBeGreaterThan(0));\n",
 };
 
+function expectBothSelectedAfterSkip(f: Fixture) {
+  const result = expectSuccess(run(f, ['run', 'check:affected', '--explain']));
+  expectOutputToContain(result, '選択理由: test/a.test.ts ← 依存記録なし');
+  expectPartialQuality(result, 2, [bunPassedLine('a'), bunPassedLine('b')], []);
+}
+
 test('選んだqualityがすべてskipなら失敗にし、skipだったqualityの記録を外す', async () => {
   await seededFixture(filesSkippingAWhenSkipAIsSet, async (f) => {
     await writeFile(join(f.repo, 'src/input.ts'), 'export const value = 1;\n\n');
@@ -386,15 +393,7 @@ test('選んだqualityがすべてskipなら失敗にし、skipだったquality�
     );
     await writeFile(join(f.repo, 'src/input.ts'), 'export const value = 1;\n');
     await writeFile(join(f.repo, 'test/b.test.ts'), files['test/b.test.ts'] + '\n');
-    const selectingAAsUnrecordedDespiteRestoredInput = expectSuccess(
-      run(f, ['run', 'check:affected']),
-    );
-    expectPartialQuality(
-      selectingAAsUnrecordedDespiteRestoredInput,
-      2,
-      [bunPassedLine('a'), bunPassedLine('b')],
-      [],
-    );
+    expectBothSelectedAfterSkip(f);
   });
 });
 
@@ -405,15 +404,7 @@ test('他のqualityが成功しても、skipだったqualityの記録を外す',
     expect(result.output).toContain('quality選択: 2');
     expect(result.output).toContain(bunPassedLine('b'));
     await writeFile(join(f.repo, 'src/input.ts'), 'export const value = 1;\n');
-    const selectingAAsUnrecordedDespiteRestoredInput = expectSuccess(
-      run(f, ['run', 'check:affected']),
-    );
-    expectPartialQuality(
-      selectingAAsUnrecordedDespiteRestoredInput,
-      2,
-      [bunPassedLine('a'), bunPassedLine('b')],
-      [],
-    );
+    expectBothSelectedAfterSkip(f);
   });
 });
 
@@ -757,6 +748,109 @@ test('ignoredChangesに当たる導入版のファイルは、どのテストに
       const verified = expectSuccess(run(f, ['run', 'check:affected']));
       expect(verified.output).toContain('全件で確かめた中身のままのため');
       expectOutputNotToContain(verified, 'ignoredChangesの指定を見直してください');
+    },
+  );
+});
+
+test('Bunの--auditは通常の選択外で失敗したファイルを示し、選択の記録を変えない', async () => {
+  await seededFixture(
+    {
+      ...files,
+      'test/b.test.ts': header + "test('b', () => expect(process.env.FAIL_B).toBeUndefined());\n",
+      'test/c.test.ts': header + "test('c', () => expect(true).toBe(true));\n",
+    },
+    async (f) => {
+      const before = await readFile(internalRecordFile(f.repo), 'utf8');
+      const check = ['run', 'check:affected'];
+      const audit = [...check, '--audit'];
+      const fail = { FAIL_B: 'yes' };
+      expectSuccess(run(f, check, fail));
+      const missed = expectFailure(run(f, audit, fail));
+      expectOutputToContain(
+        missed,
+        '選択外で失敗: test/b.test.ts',
+        '--audit でテストが失敗しました',
+        bunPassedLine('c'),
+      );
+      expectOutputNotToContain(missed, '選択外で失敗: test/c.test.ts');
+      const clean = expectSuccess(run(f, audit));
+      expectOutputToContain(clean, '通常選択: 1ファイル、選択外: 2ファイル');
+      await writeFile(join(f.repo, 'src/input.ts'), 'export const value = 0;\n');
+      const selected = expectFailure(run(f, audit));
+      expectOutputToContain(selected, bunFailedLine('a'), bunPassedLine('b'));
+      expectOutputNotToContain(selected, '選択外で失敗:');
+      const both = expectFailure(run(f, audit, fail));
+      expectOutputToContain(both, bunFailedLine('a'), '選択外で失敗: test/b.test.ts');
+      expectOutputNotToContain(both, '選択外で失敗: test/a.test.ts');
+      expect(await readFile(internalRecordFile(f.repo), 'utf8')).toBe(before);
+    },
+  );
+});
+
+test('Bunの--auditは無視する変更だけでも子プロセスが読む入力の失敗を拾う', async () => {
+  await seededFixture(
+    {
+      ...files,
+      '.rein.json': JSON.stringify({ ...config, ignoredChanges: ['hidden.txt'] }),
+      'hidden.txt': 'ok',
+      'test/b.test.ts':
+        header +
+        `import { execFileSync } from 'node:child_process';
+test('b', () => expect(execFileSync(process.execPath, ['-e', 'process.stdout.write(require("node:fs").readFileSync("hidden.txt"))'], {env:{}, encoding:'utf8'})).toBe('ok'));\n`,
+    },
+    async (f) => {
+      await writeFile(join(f.repo, 'src/input.ts'), files['src/input.ts']);
+      await writeFile(join(f.repo, 'hidden.txt'), 'bad');
+      const check = ['run', 'check:affected'];
+      expectOutputNotToContain(expectSuccess(run(f, check)), bunFailedLine('b'));
+      const result = expectFailure(run(f, [...check, '--audit']));
+      expectOutputToContain(
+        result,
+        '通常選択: 0ファイル、選択外: 2ファイル',
+        '選択外で失敗: test/b.test.ts',
+      );
+    },
+  );
+});
+
+test('Bunの--explainは実際の選択に重なった理由を示し、監査で追加したファイルを含めない', async () => {
+  await seededFixture(
+    {
+      ...files,
+      '.rein.json': JSON.stringify({
+        ...config,
+        dependencies: [
+          { inputs: ['src/input.ts'], tests: ['test/a.test.ts'] },
+          { inputs: ['docs/**', 'src/**'], tests: ['test/b.test.ts'] },
+          { inputs: ['src/*.ts'], tests: ['test/b.test.ts'] },
+        ],
+      }),
+      'test/c.test.ts': header + "test('c', () => expect(true).toBe(true));\n",
+    },
+    async (f) => {
+      const check = ['run', 'check:affected'];
+      const normal = expectSuccess(run(f, check));
+      expectOutputNotToContain(normal, '選択理由:', bunPassedLine('c'));
+      const explained = expectSuccess(run(f, [...check, '--explain', '--audit']));
+      expectOutputToContain(
+        explained,
+        '選択理由: test/a.test.ts ← Bun --changed; 設定 src/input.ts; 依存記録 src/input.ts',
+        '選択理由: test/b.test.ts ← 設定 src/input.ts（src/**, src/*.ts）',
+        bunPassedLine('c'),
+      );
+      expectOutputNotToContain(explained, '選択理由: test/c.test.ts');
+      await writeFile(join(f.repo, 'src/input.ts'), files['src/input.ts']);
+      await writeFile(join(f.repo, 'test/b.test.ts'), files['test/b.test.ts'] + '\n');
+      const direct = expectSuccess(run(f, [...check, '--explain']));
+      expectOutputToContain(direct, 'テスト自身の変更');
+      expectOutputToContain(direct, '選択理由: test/a.test.ts ← 依存記録が古い');
+      expectOutputNotToContain(direct, '選択理由: test/c.test.ts', '依存記録 test/b.test.ts');
+      const full = expectSuccess(run(f, [...check, '--explain'], { REIN_FULL: '1' }));
+      expectOutputToContain(full, 'quality全件の理由: REIN_FULLの指定');
+      expectOutputNotToContain(full, '選択理由:');
+      await writeFile(join(f.repo, 'test/b.test.ts'), "throw new Error('broken module');\n");
+      const broken = expectFailure(run(f, [...check, '--explain']));
+      expectOutputToContain(broken, 'Bun --changed の実行結果を確認できません');
     },
   );
 });

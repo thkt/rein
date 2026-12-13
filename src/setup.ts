@@ -6,7 +6,7 @@ import { isAbsolute, join } from 'node:path';
 import { bunfigHasSettingsOutsideInstall } from './bunfig.ts';
 import { fullVariable } from './changes.ts';
 import { classification } from './classification.ts';
-import { readConfig } from './config.ts';
+import { configExample, readConfig } from './config.ts';
 import type { FeedbackConfig } from './config.ts';
 import { reportLegacyInstructions } from './agents.ts';
 import { gitOutput } from './git.ts';
@@ -17,6 +17,7 @@ import {
   installedFiles,
   changedPlacements,
   runtimePath,
+  verificationPath,
   writePlaced,
 } from './installed.ts';
 import type { PackageManager } from './installed.ts';
@@ -274,8 +275,15 @@ function update(root: string, inspected: ManagedInspection) {
   );
 }
 
+function feedbackExample(manager: PackageManager) {
+  return `自動修正しない静的検査の後にcheck:affectedを実行します。静的検査がない場合の例: --feedback-command '${manager} run check:affected'`;
+}
+
 async function apply(root: string, inspected: ManagedInspection, feedback: string) {
-  assert(feedback, '--feedback-commandに診断用コマンドを指定してください');
+  assert(
+    feedback,
+    `--feedback-commandに診断用コマンドを指定してください。\n${feedbackExample(inspected.packageManager)}`,
+  );
   const config = readConfig(root);
   assert(
     !(config.runner === 'bun' && config.mutation && bunfigHasSettingsOutsideInstall(root)),
@@ -370,6 +378,7 @@ const usage = `使い方: bun setup.mjs <操作> --repo <package.jsonがある�
   apply     .rein.jsonを読み、補助ファイルとpackage scriptsを配置します
             mutationを接続するとき、@mizchi/mutatorを固定バージョンで導入します
             --feedback-command <check:feedbackに設定する診断用コマンド>
+            ${feedbackExample('bun')}
             --update  導入済みの生成物を更新します。--feedback-commandとは併用しません
 
   compare-tests  通常checkのBun実行と分類の一覧を照合します
@@ -383,9 +392,12 @@ const usage = `使い方: bun setup.mjs <操作> --repo <package.jsonがある�
   tools  registryの公開日時から採用できる安定版の候補を新しい版から表示します
          --published <版をキー、公開日時を値とするJSONファイル> --before <待機期間を引いた日時。UTCか時差付き、当該日時を含む>
 
-  verify  分類・全quality・feedbackを順に実行し、未観測の入力をJSONで表示します。テストの依存記録を更新します
+  verify  分類を実行し、check:affectedとcheck:feedbackの両方で全qualityの成功を確認して、未観測の入力をJSONで表示します。テストの依存記録を更新します
 
   unread-inputs  Gitが持つファイルと未追跡のファイルのうち、どのテストも読まず、設定にも当たらないものをJSONで表示します。ファイルは変更しません
+
+導入前にpackage.jsonと同じ場所に.rein.jsonを作成してください。
+${configExample}
 
 共通:
   --repo <パス>   Git checkoutの中で、対象のpackage.jsonがあるディレクトリの絶対パス
@@ -464,19 +476,34 @@ async function setup(argv: string[]) {
     verify: setupOperation(async (repo) => {
       const { packageManager } = inspectManaged(repo);
       const run = setupRunner('setup.mjs verifyを同じ引数で再実行');
-      async function check(script: string, env = process.env) {
-        const { code, stdout } = await run([packageManager, 'run', script], {
-          cwd: repo,
-          stdout: 'capture',
-          allowFailure: true,
-          env,
-        });
-        assert(code === 0, `${script}が失敗しました\n${stdout}`);
+      async function check(script: 'check:classification' | 'check:affected' | 'check:feedback') {
+        const operation = script === 'check:classification' ? 'classification' : 'affected';
+        const directory = mkdtempSync(join(tmpdir(), 'rein-verify-'));
+        try {
+          const { code, stdout } = await run([packageManager, 'run', script], {
+            cwd: repo,
+            stdout: 'capture',
+            allowFailure: true,
+            env: {
+              ...process.env,
+              REIN_VERIFY_DIR: directory,
+              ...(operation === 'affected' ? { [fullVariable]: '1' } : {}),
+            },
+          });
+          assert(code === 0, `${script}が失敗しました\n${stdout}`);
+          const expected =
+            operation === 'classification' ? '分類' : 'check:affectedによる全qualityの実行';
+          assert(
+            existsSync(verificationPath(directory, repo, operation)),
+            `${script}は終了0でしたが、このpackageで${expected}を確認できません。package.jsonのscriptsと環境変数の引き継ぎを確認してください。古い実行部はapply --updateで更新してください`,
+          );
+        } finally {
+          rmSync(directory, { recursive: true, force: true });
+        }
       }
       await check('check:classification');
-      const full = { ...process.env, [fullVariable]: '1' };
-      await check('check:affected', full);
-      await check('check:feedback', full);
+      await check('check:affected');
+      await check('check:feedback');
       console.log(JSON.stringify({ unreadInputs: await unreadInputs(repo, run) }, null, 2));
     }),
     'unread-inputs': setupOperation(async (repo) => {

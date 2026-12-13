@@ -3,7 +3,7 @@ import { createHash } from 'node:crypto';
 import { readFile, readdir, rm, writeFile } from 'node:fs/promises';
 import { join, relative, resolve } from 'node:path';
 import { isRecord } from './support/json.ts';
-import releasePinsKeptApartFromBuilds from './fixtures/distribution-0.7.1.json';
+import expectedDigests from './fixtures/distribution.json';
 import { files, header, installedFixture, run } from './support/rein-batch.ts';
 import {
   bunFailedLine,
@@ -19,7 +19,7 @@ useGeneratedSkill();
 
 const runtime = 'scripts/rein/runtime.mjs';
 
-test('配布物と導入版のスクリプトが0.7.1のSHA-256と一致する', async () => {
+test('配布物と導入版のスクリプトの一覧とSHA-256がビルドとは別に記録した値に一致する', async () => {
   const root = resolve(import.meta.dir, '..');
   const plugin = 'plugins/setup-rein';
   const skill = join(plugin, 'skills/setup-rein');
@@ -45,7 +45,7 @@ test('配布物と導入版のスクリプトが0.7.1のSHA-256と一致する',
       ),
     ),
   );
-  expect(actual).toEqual(releasePinsKeptApartFromBuilds);
+  expect(actual).toEqual(expectedDigests);
 });
 
 test('同じ依存記録作成手順とリリース変更で、配布物へのコメント追記だけを検出する', async () => {
@@ -54,7 +54,7 @@ test('同じ依存記録作成手順とリリース変更で、配布物への�
       ...files,
       '.gitignore': 'scripts/rein/\n',
       'release-mode': 'off',
-      'expected.sha256': releasePinsKeptApartFromBuilds[runtime],
+      'expected.sha256': expectedDigests[runtime],
       'test/a.test.ts':
         header +
         `

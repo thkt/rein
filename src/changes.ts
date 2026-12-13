@@ -101,6 +101,7 @@ export async function affectedChanges(root: string, base: ComparisonBase, manage
   const existingAncestorLockfiles =
     lockfile !== undefined && existsSync(join(root, lockfile)) ? [lockfile] : [];
   return {
+    gitRootPath,
     mergeBaseCommit,
     changedInRootAndAncestorLockfiles: [...changedInRoot, ...changedAncestorLockfiles],
     otherChangedOutsideRoot: changedOutsideRoot.filter(

@@ -48,6 +48,18 @@ cp.spawn = function(command, args, options) {
         text = text.replace(root, root.replace(/tests="(\\d+)"/, (_, total) => 'tests="' + (Number(total) + 1) + '"'));
         text = text.replace(suite, suite.replace(/tests="(\\d+)"/, (_, total) => 'tests="' + (Number(total) + 1) + '"'));
       }
+      if (mode === 'timing') {
+        text = text.replace(/<testcase [^>]*>/g, tag => {
+          if (tag.includes('name="missing-time"')) return tag.replace(/time="[^"]*"/, '');
+          if (tag.includes('name="missing-line"')) return tag.replace(/line="[^"]*"/, '');
+          const time = tag.includes('name="solo"') ? '0.45' : tag.includes('name="skip"') ? '5' : '0.3';
+          return tag.replace(/time="[^"]*"/, 'time="' + time + '"');
+        });
+        text = text.replace(/<testsuite [^>]*>/g, tag => {
+          const time = tag.includes('a.test.ts') ? '0.025' : tag.includes('b.test.ts') ? '1.25' : tag.includes('d.test.ts') ? '0.001' : '-1';
+          return tag.replace(/time="[^"]*"/, 'time="' + time + '"');
+        });
+      }
       if (mode === 'foreign') text = text.replace(suite, suite.replace(/file="[^"]+"/g, 'file="test/outside.test.ts"'));
       if (mode === 'failure') text = text.replace(suite, suite.replace('failures="0"', 'failures="1"'));
       fs.writeFileSync(path, text);
@@ -209,6 +221,52 @@ test('describeの中のskipとtodoも、allowSkippedがfalseなら拒否する',
       await writeFile(join(f.repo, 'src/input.ts'), 'export const value = 2;\n');
       const result = expectFailure(run(f, ['run', 'check:affected']));
       expect(result.output).toContain('許可されていないskipがあります');
+    },
+  );
+});
+
+test('Bunの--explainは通常選択の2回分をファイルの所要時間順にまとめ、時間不明を末尾に置く', async () => {
+  await seededFixture(
+    {
+      ...files,
+      'scripts/report-fault.cjs': reportFault,
+      '.rein.json': JSON.stringify({
+        ...config,
+        dependencies: [{ inputs: ['src/input.ts'], tests: ['test/b.test.ts'] }],
+      }),
+      'test/b.test.ts': `${header}import { describe } from 'bun:test';
+test('solo', () => {});
+describe('group', () => {
+  for (const name of ['first', 'second']) test(name, () => {});
+  test.skip('skip', () => {});
+});
+`,
+      'test/c.test.ts': header + "test('c', () => {});\ntest('missing-time', () => {});\n",
+      'test/d.test.ts': header + "test('d', () => {});\ntest('missing-line', () => {});\n",
+    },
+    async (f) => {
+      const args = [
+        '--preload',
+        './scripts/report-fault.cjs',
+        ...bunArgsOfGeneratedAffected,
+        '--explain',
+      ];
+      const env = {
+        REPORT_FAULT: 'timing',
+        REPORT_FAULT_MARKER: join(f.signalsOutsideRepo, 'timing.log'),
+      };
+      const partial = expectSuccess(run(f, [...args, '--audit'], env));
+      expect(partial.stdout.split('\n').filter((line) => line.startsWith('選択理由:'))).toEqual([
+        '選択理由: test/b.test.ts ← 設定 src/input.ts（1250 ms） 最長: 5行目の2件で600 ms',
+        '選択理由: test/a.test.ts ← Bun --changed; 依存記録 src/input.ts（25 ms）',
+      ]);
+      const full = expectSuccess(run(f, args, { ...env, REIN_FULL: '1' }));
+      expect(full.stdout.split('\n').filter((line) => line.startsWith('全件実行:'))).toEqual([
+        '全件実行: test/b.test.ts（1250 ms） 最長: 5行目の2件で600 ms',
+        '全件実行: test/a.test.ts（25 ms）',
+        '全件実行: test/d.test.ts（1 ms）',
+        '全件実行: test/c.test.ts（時間不明）',
+      ]);
     },
   );
 });

@@ -44,6 +44,7 @@ test('記録と明示対応の和集合、記録のない候補、全件へ広�
           config,
           quality,
           changes: {
+            gitRootPath: root,
             mergeBaseCommit: 'base',
             changedInRootAndAncestorLockfiles: paths,
             otherChangedOutsideRoot: [],

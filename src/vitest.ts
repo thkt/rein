@@ -8,7 +8,7 @@ import { pathToFileURL } from 'node:url';
 import { readObject, assertObject, versionAtLeast } from './values.ts';
 import { isAssurance, repoPath, type FeedbackConfig } from './config.ts';
 import { runtimePath } from './installed.ts';
-import { runSelection, isFullRunInput, selectQuality, type QualityRunInput } from './selection.ts';
+import { runSelection, selectQuality, type QualityRunInput } from './selection.ts';
 import type { Run } from './command.ts';
 
 type VitestAPI = {
@@ -96,15 +96,13 @@ async function reachByImportGraphAndRecords(
 }
 
 async function selectVitest(ctx: QualityRunInput, apiPath: string) {
-  const { config, quality } = ctx;
+  const { config } = ctx;
   return selectQuality(ctx, {
     async reach(changes, fullRunKnown) {
       if (fullRunKnown) {
         return undefined;
       }
-      const inside = changes
-        .map(({ path }) => path)
-        .filter((path) => !quality.includes(path) && !isFullRunInput(path, ctx.changes, config));
+      const inside = changes.filter(({ traceImports }) => traceImports).map(({ path }) => path);
       const pending = [...inside, ...ctx.changes.otherChangedOutsideRoot];
       if (pending.length === 0) {
         return {};

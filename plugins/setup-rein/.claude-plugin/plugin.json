@@ -1,6 +1,6 @@
 {
   "name": "setup-rein",
-  "version": "0.7.1",
+  "version": "0.8.0",
   "description": "JavaScript／TypeScriptのrepoへ静的検査と関連qualityテストの反復コマンドを導入するスキル",
   "author": {
     "name": "thkt"

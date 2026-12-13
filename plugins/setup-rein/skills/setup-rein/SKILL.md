@@ -3,12 +3,12 @@ name: setup-rein
 description: JS／TSのpackageにreinの静的検査と関連テストを導入・更新する。
 ---
 
-対象ごとに指示・差分と通常check・CIを確認し、`bun ${CLAUDE_SKILL_DIR}/scripts/setup.mjs inspect --repo /absolute/project`を実行する。変数がなければスキルの絶対パスを使う。以下も同じCLIの`--help`を参照。
+対象ごとに指示・差分・通常check・CIを確認し、`bun ${CLAUDE_SKILL_DIR}/scripts/setup.mjs inspect --repo /absolute/project`を実行する。変数がなければスキルの絶対パスを使う。各操作は同じCLIの`--help`を参照。
 
 - 既存のlint・型検査・coverage・build・収集範囲を保つ。workspaceと比較元を確認し、不明なら尋ねる。依存追加は相談し、公開待機期間を守って`tools`で選び`install`する。
-- 通常のrunner・引数・準備に合わせて`.rein.json`を作る。既存の`assurance`は保つ。独自収集だけ`collect`、Bunでは`compare-tests`で照合する。テスト改善が不要なら`mutation: false`。
-- 必要な環境変数は実行部を呼ぶ各scriptで読み込む。preloadを移す場合は直接実行への影響を伝え、通常のテストにも反映する。
-- `apply`の`--feedback-command`は自動修正なしの静的検査と`check:affected`を順につなぐ。変更ファイルへの限定はファイル内で完結する検査だけ。全体checkとCIには`check:classification`と全テストを接続し、feedbackとaffectedは外す。衝突は差分を示して相談する。
+- `.rein.json`は通常のrunner・引数・準備に合わせ、既存の`assurance`を保つ。独自収集だけ`collect`、Bunでは`compare-tests`で照合する。テスト改善が不要なら`mutation: false`。
+- 実行部を呼ぶ各scriptで必要な環境変数を読む。preload移行時は直接実行への影響を伝え、通常のテストにも反映する。
+- `apply --feedback-command`で静的検査（修正なし）→`check:affected`の順につなぐ。ファイル内で完結する検査だけ変更ファイルに絞る。全体checkとCIには`check:classification`と全テストを接続し、feedbackとaffectedは外す。衝突は差分を示して相談する。
 
 ## 導入済みのファイルを更新する
 
@@ -18,7 +18,7 @@ description: JS／TSのpackageにreinの静的検査と関連テストを導入�
 
 `verify`の未観測入力は子プロセス・動的読込・準備処理まで調べる。全体に関わる入力はglobalChanges、特定のqualityにはdependencies、未使用と確認できたものだけignoredChangesに入れる。変更後に再検証する。
 
-`apply`の案内に従う。`test-targets`で検査漏れを確認する。比較元を固定し、ソースの変更で関連qualityだけが選ばれることと、既知の違反でfeedbackが失敗することを確かめる。確認用差分だけ戻し、全段通す。
+`apply`の案内に従い、`test-targets`で検査漏れを確認する。比較元を固定し、ソース変更で関連qualityだけが選ばれ、既知の違反でfeedbackが失敗することを確かめる。確認用差分だけ戻し、全段通す。
 
 ## エージェントへの指示と引き継ぎ
 

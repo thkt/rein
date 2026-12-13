@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test';
-import { chmod, writeFile } from 'node:fs/promises';
+import { chmod, stat, utimes, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { commitFixture, git, internalRecordFile } from './support/runner-affected.ts';
 import { files, header, installedFixture, run, type Fixture } from './support/rein-batch.ts';
@@ -32,6 +32,29 @@ function expectBothRanAndBoundedFailed(result: ReturnType<typeof run>) {
   expect(result.output).toContain('B_RAN');
   expect(result.code, result.output).toBe(1);
 }
+
+test('同じ入力を再検査しても、内容が同じ記録とGitの除外設定は書き直さない', async () => {
+  await installedFixture(files, async (f) => {
+    await write(f, 'src/input.ts', 'export const value = 2;\n');
+    const full = () => expectSuccess(run(f, ['run', 'check:affected'], { REIN_FULL: '1' }));
+    full();
+    const records = ['records.json', 'verified.json', '.gitignore'].map((file) =>
+      join(f.repo, '.rein-records', file),
+    );
+    const stamp = new Date('2020-01-01T00:00:00Z');
+    for (const path of records) {
+      await utimes(path, stamp, stamp);
+    }
+    expect(full().output).toContain('quality選択: 2件');
+    expect(expectSuccess(affected(f)).output).toContain('quality選択: 1件');
+    for (const path of records) {
+      expect((await stat(path)).mtimeMs, path).toBe(stamp.getTime());
+    }
+    await write(f, 'src/input.ts', 'export const value = 3;\n');
+    full();
+    expect((await stat(internalRecordFile(f.repo))).mtimeMs).toBeGreaterThan(stamp.getTime());
+  });
+});
 
 test('Gitのディレクトリへ書けない環境でも、記録を更新して関連選択へ戻り、記録はgitの変更に現れない', async () => {
   await installedFixture(files, async (f) => {

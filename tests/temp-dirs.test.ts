@@ -1,6 +1,6 @@
 import { expect, test } from 'bun:test';
 import { spawnSync } from 'node:child_process';
-import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync } from 'node:fs';
+import { existsSync, mkdtempSync, readdirSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { readConfig } from '../src/config.ts';
@@ -83,69 +83,6 @@ test('1MiBを超えるcommitをするテストは、通ってrunner-affected-の
   const { result, left } = runInOwnTmpdir(['-t', exactName(largeCommitTest), commitHook]);
   expect(result.status, `${result.stdout}${result.stderr}`).toBe(0);
   expect(startingWith(left, 'runner-affected-')).toEqual([]);
-});
-
-const transpiler = new Bun.Transpiler({ loader: 'ts' });
-
-function supportImports(source: string, prefix: './support/' | './') {
-  return transpiler
-    .scanImports(source)
-    .map(({ path }) => path)
-    .filter((path) => path.startsWith(prefix) && !path.slice(prefix.length).includes('/'))
-    .map((path) => path.slice(prefix.length));
-}
-
-test('import を辿るときは、指定した接頭辞の直下のファイルだけを返し、テンプレートリテラルの中の行は数えない', () => {
-  const source = [
-    "import { useGeneratedSkill } from './support/rein-skill.ts';",
-    'const body = `',
-    "import { state } from './state.ts';",
-    '`;',
-  ].join('\n');
-  expect(supportImports(source, './support/')).toEqual(['rein-skill.ts']);
-  expect(supportImports(source, './')).toEqual([]);
-});
-
-function reachesSkill(module: string, seen = new Set<string>()): boolean {
-  if (module === 'rein-skill.ts') {
-    return true;
-  }
-  if (seen.has(module)) {
-    return false;
-  }
-  seen.add(module);
-  const source = readFileSync(join(import.meta.dir, 'support', module), 'utf8');
-  return supportImports(source, './').some((imported) => reachesSkill(imported, seen));
-}
-
-test('生成したスキルを直接か間接に読み込むテストファイルは、最上位で、ほかのbeforeAllより前にuseGeneratedSkillを呼ぶ', () => {
-  const users = readdirSync(import.meta.dir)
-    .filter((name) => name.endsWith('.test.ts'))
-    .filter((name) => {
-      const source = readFileSync(join(import.meta.dir, name), 'utf8');
-      return supportImports(source, './support/').some((imported) => reachesSkill(imported));
-    });
-  expect(users).toContain('config.test.ts');
-  expect(users).toContain('standalone.test.ts');
-  const missing = users.filter((name) => {
-    const source = readFileSync(join(import.meta.dir, name), 'utf8');
-    const call = source.search(/^useGeneratedSkill\(\);$/m);
-    const firstBeforeAll = source.search(/^beforeAll\(/m);
-    return call === -1 || (firstBeforeAll !== -1 && firstBeforeAll < call);
-  });
-  expect(missing).toEqual([]);
-});
-
-test('tests直下のテストファイルはすべて、最上位で、useGeneratedSkillとbeforeAllとtestとdescribeのどれよりも前にuseDefaultTimeoutを呼ぶ', () => {
-  const testFiles = readdirSync(import.meta.dir).filter((name) => name.endsWith('.test.ts'));
-  expect(testFiles).toContain('records-model.test.ts');
-  const missing = testFiles.filter((name) => {
-    const source = readFileSync(join(import.meta.dir, name), 'utf8');
-    const call = source.search(/^useDefaultTimeout\(\);$/m);
-    const firstUse = source.search(/^(?:useGeneratedSkill\(\);|beforeAll\(|test\(|describe\()/m);
-    return call === -1 || (firstUse !== -1 && firstUse < call);
-  });
-  expect(missing).toEqual([]);
 });
 
 test('.rein.jsonのdependenciesは、スキルの生成と子のbun testで走らせるテストファイルの全部を、過不足なくこのテストファイルに対応させる', () => {

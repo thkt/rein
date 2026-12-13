@@ -108,6 +108,7 @@ for (const { workers, limit } of [
         expect(selected.output).toContain(` --parallel=${limit} `);
         expect(await drainExecutedNames(f), selected.output).toEqual(['a', 'b', 'c', 'd']);
         expect(selected.output).toContain('quality候補: 5');
+        expect(selected.output).not.toContain('test/e.test.ts');
         expect(selected.output).toContain('quality選択: 4');
         expect(selected.output).not.toContain('quality全件の理由:');
       },
@@ -124,6 +125,28 @@ test('bunArgsのnullは配置前に拒否する', async () => {
     expect(existsSync(join(f.repo, 'scripts/rein'))).toBe(false);
     expect(await readFile(join(f.repo, 'package.json'), 'utf8')).toBe(originalPackage);
   });
+});
+
+test('明示依存だけで全qualityが対象なら、該当なしの表示を挟まず全件を実行する', async () => {
+  await installedFixture(
+    {
+      ...files,
+      'docs/input.md': 'before',
+      '.rein.json': JSON.stringify({
+        ...config,
+        dependencies: [{ inputs: ['docs/input.md'], tests: ['test/a.test.ts', 'test/b.test.ts'] }],
+      }),
+    },
+    async (f) => {
+      await writeFile(join(f.repo, 'docs/input.md'), 'after');
+      const affected = () => expectSuccess(run(f, ['run', 'check:affected']));
+      affected();
+      const { output } = affected();
+      expect(output).toContain('quality選択: 2件');
+      expect(output).not.toContain('quality全件の理由:');
+      expect(output).not.toContain('no test files are affected');
+    },
+  );
 });
 
 const notPositiveInteger = 'bunWorkersは正の安全な整数で指定してください';

@@ -55,6 +55,60 @@ test('元のworktreeで記録を作った後、同じcommitから作った2つ�
   });
 }, 60000);
 
+test('古い記録を別のworktreeから補うとき、直接読んだGit除外ファイルが違えば失敗を検出する', async () => {
+  await installedFixture(
+    {
+      ...worktreeFiles,
+      '.gitignore': 'local.txt\n',
+      'test/c.test.ts': `${header}import { readFileSync } from 'node:fs';
+test('c', () => { console.log('C_RAN'); expect(readFileSync('local.txt', 'utf8')).toBe('ok'); });\n`,
+    },
+    async (f) => {
+      await writeFile(join(f.repo, 'local.txt'), 'ok');
+      await recordEveryQuality(f, 'quality選択: 3件');
+      const second = addWorktree(f);
+      const local = join(second.repo, 'local.txt');
+      await writeFile(local, 'ok');
+      const manifest = join(second.repo, 'package.json');
+      const original = await readFile(manifest, 'utf8');
+      await writeFile(manifest, original + '\n');
+      expectSuccess(affected(second));
+      await writeFile(manifest, original);
+      await writeFile(local, 'bad');
+      await writeFile(join(second.repo, 'src/input.ts'), 'export const value = 2;\n');
+      const result = affected(second);
+      expect(result.code, result.output).toBe(1);
+      expect(result.output).toContain('C_RAN');
+      expectOutputNotToContain(result, 'B_RAN', 'quality全件の理由:');
+    },
+  );
+}, 60000);
+
+test('手元の実行環境が変わっても、今の環境で確かめた別のworktreeの記録を使い、手元で失敗したテストは再実行する', async () => {
+  await installedFixture(
+    {
+      ...worktreeFiles,
+      'test/c.test.ts': `${header}test('c', () => { console.log('C_RAN'); expect(process.env.FAIL_C).not.toBe('1'); });\n`,
+    },
+    async (f) => {
+      await recordEveryQuality(f, 'quality選択: 3件');
+      const second = addWorktree(f);
+      const manifest = join(second.repo, 'package.json');
+      const original = await readFile(manifest, 'utf8');
+      await writeFile(manifest, original + '\n');
+      const failed = run(second, ['run', 'check:affected'], { REIN_FULL: '1', FAIL_C: '1' });
+      expect(failed.code, failed.output).toBe(1);
+      expect(failed.output).toContain('C_RAN');
+      await writeFile(manifest, original);
+      await writeFile(join(second.repo, 'src/input.ts'), 'export const value = 2;\n');
+      const result = expectSuccess(affected(second));
+      expectOutputToContain(result, 'A_RAN', 'C_RAN', 'quality選択: 2件');
+      expectOutputNotToContain(result, 'B_RAN', 'quality全件の理由:');
+      expectOnlyA(affected(second));
+    },
+  );
+}, 60000);
+
 test('2つ目のworktreeがほかのworktreeから採った記録は自分の記録のファイルに残り、元のworktreeの記録のファイルを消しても、次の実行はそのテストを記録なしとして選ばない', async () => {
   await installedFixture(worktreeFiles, async (f) => {
     await recordEveryQuality(f, 'quality選択: 3件');

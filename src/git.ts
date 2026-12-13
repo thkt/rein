@@ -48,26 +48,29 @@ export function resolveCommit(root: string, ref: string, diagnosticSubject: stri
 type DefaultBase = { base: string; commit: string } | { base: null; reason: string };
 
 export function defaultBase(root: string): DefaultBase {
-  const verified = (ref: string) => gitOutput(root, ['rev-parse', '--verify', '--quiet', ref]);
-  const remoteHead = gitOutput(root, [
-    'symbolic-ref',
-    '--quiet',
-    '--short',
-    'refs/remotes/origin/HEAD',
-  ]);
+  const remoteHead = gitOutput(root, ['symbolic-ref', '--quiet', 'refs/remotes/origin/HEAD']);
   if (remoteHead !== undefined && remoteHead !== '') {
-    const commit = verified(`refs/remotes/${remoteHead}`);
+    const base = remoteHead.replace(/^refs\/remotes\//, '');
+    const commit = gitOutput(root, ['rev-parse', '--verify', '--quiet', remoteHead]);
     return commit !== undefined && commit !== ''
-      ? { base: remoteHead, commit }
-      : { base: null, reason: `origin/HEADの指す先の${remoteHead}がありません` };
+      ? { base, commit }
+      : { base: null, reason: `origin/HEADの指す先の${base}がありません` };
   }
-  for (const [prefix, label] of [
+  const names = ['main', 'master'];
+  const groups = [
     ['refs/remotes/origin/', 'origin/'],
     ['refs/heads/', ''],
-  ]) {
-    const found = ['main', 'master'].flatMap((name) => {
-      const commit = verified(`${prefix}${name}`);
-      return commit !== undefined && commit !== '' ? [{ base: `${label}${name}`, commit }] : [];
+  ] as const;
+  const refs = gitText(root, [
+    'for-each-ref',
+    '--format=%(refname) %(objectname)',
+    ...groups.flatMap(([prefix]) => names.map((name) => prefix + name)),
+  ]).split('\n');
+  for (const [prefix, label] of groups) {
+    const found = names.flatMap((name) => {
+      const ref = prefix + name + ' ';
+      const commit = refs.find((line) => line.startsWith(ref))?.slice(ref.length);
+      return commit === undefined ? [] : [{ base: label + name, commit }];
     });
     if (found.length === 1 && found[0]) {
       return found[0];
@@ -168,9 +171,11 @@ export async function changesSince(root: string, base: DiffBase, existingOnly = 
   };
 }
 
-export async function untrackedOutsideRoot(root: string): Promise<string[]> {
-  const [prefix, untracked] = await Promise.all([prefixOf(root), untrackedPaths(root, wholeTree)]);
-  return outsideRoot(prefix, untracked);
+export async function untrackedOutsideRoot(root: string, top: string): Promise<string[]> {
+  if (root === top) {
+    return [];
+  }
+  return outsideRoot(posix.relative(top, root) + '/', await untrackedPaths(root, wholeTree));
 }
 
 export async function changesWithStatus(root: string, base: DiffBase) {

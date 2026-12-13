@@ -221,6 +221,40 @@ function listedFiles(files: string[] | undefined) {
   return files && files.length > 0 ? `: ${files.join(', ')}` : '';
 }
 
+export function projectCopies(
+  root: string,
+  env: NodeJS.ProcessEnv,
+  report: string,
+  assertNotCancelled?: () => void,
+) {
+  const head = readHead(root, env);
+  const relativeRoot = relative(head.top, realpathSync(root));
+  async function withCopy<T>(body: (copy: Copy) => Promise<T>) {
+    const temp = realpathSync(mkdtempSync(join(tmpdir(), 'rein-mutation-')));
+    try {
+      const copyTop = join(temp, 'repo');
+      try {
+        makeCopy(head, copyTop, env);
+      } catch (error) {
+        assertNotCancelled?.();
+        throw new Unobserved(`写しを作れません（${errorMessage(error)}）`);
+      }
+      assertNotCancelled?.();
+      const temporary = join(temp, 'tmp');
+      mkdirSync(temporary);
+      return await body({
+        root: join(copyTop, relativeRoot),
+        report: join(temp, report),
+        env: withTemporaryDirectory(env, temporary),
+      });
+    } finally {
+      rmSync(temp, { recursive: true, force: true });
+    }
+  }
+
+  return { withCopy, commit: head.commit };
+}
+
 export async function judgeInCopy(request: CopyRequest): Promise<CopyJudgment> {
   const { root, config, run, env } = request;
   const runner =
@@ -242,31 +276,7 @@ export async function judgeInCopy(request: CopyRequest): Promise<CopyJudgment> {
     process.on(signal, onSignal);
   }
   try {
-    const head = readHead(root, env);
-    const relativeRoot = relative(head.top, realpathSync(root));
-
-    const withCopy = async <T>(body: (copy: Copy) => Promise<T>) => {
-      const temp = realpathSync(mkdtempSync(join(tmpdir(), 'rein-mutation-')));
-      try {
-        const copyTop = join(temp, 'repo');
-        try {
-          makeCopy(head, copyTop, env);
-        } catch (error) {
-          assertNotCancelled();
-          throw new Unobserved(`写しを作れません（${errorMessage(error)}）`);
-        }
-        assertNotCancelled();
-        const temporary = join(temp, 'tmp');
-        mkdirSync(temporary);
-        return await body({
-          root: join(copyTop, relativeRoot),
-          report: join(temp, runner.report.file),
-          env: withTemporaryDirectory(env, temporary),
-        });
-      } finally {
-        rmSync(temp, { recursive: true, force: true });
-      }
-    };
+    const { withCopy, commit } = projectCopies(root, env, runner.report.file, assertNotCancelled);
 
     const runTests = async (copy: Copy, files: string[], timeoutMs?: number) => {
       assertNotCancelled();
@@ -295,7 +305,7 @@ export async function judgeInCopy(request: CopyRequest): Promise<CopyJudgment> {
 
     const baselineFile = join(recordsDirectory(root), 'mutator', 'copy-baseline.json');
     const expected = {
-      head: head.commit,
+      head: commit,
       prepare: config.prepare,
       command: runner.baselineCommand,
     };

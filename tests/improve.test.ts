@@ -31,17 +31,14 @@ const defaultBranchIsMain = { 'repo view --json defaultBranchRef': 'main\n' };
 const pullRequestUrl = 'https://github.com/owner/repo/pull/7';
 
 async function fakeGh(f: Fixture, responses: Responses) {
-  const bin = join(f.signalsOutsideRepo, 'bin');
-  await mkdir(bin, { recursive: true });
   const calls = join(f.signalsOutsideRepo, 'gh-calls.log');
   const answers = join(f.signalsOutsideRepo, 'gh-responses.json');
   await writeFile(calls, '');
   await writeFile(answers, JSON.stringify(responses));
-  const command = join(bin, 'gh');
-  await writeFile(
-    command,
-    `#!${process.execPath}
-import { appendFileSync, readFileSync } from 'node:fs';
+  const PATH = await fakeCommand(
+    f,
+    'gh',
+    `import { appendFileSync, readFileSync } from 'node:fs';
 const args = process.argv.slice(2).join(' ');
 appendFileSync(${JSON.stringify(calls)}, args + '\\n');
 const responses = JSON.parse(readFileSync(${JSON.stringify(answers)}, 'utf8'));
@@ -61,10 +58,9 @@ if (typeof response === 'string') {
 }
 `,
   );
-  await chmod(command, 0o755);
   return {
     env: {
-      PATH: `${bin}:${baseEnv(f).PATH}`,
+      PATH,
       GIT_AUTHOR_NAME: 'test',
       GIT_AUTHOR_EMAIL: 'test@example.com',
       GIT_COMMITTER_NAME: 'test',
@@ -271,6 +267,482 @@ for (const [manager, checkFeedback, astGrep] of managers) {
   });
 }
 
+test('improve measureは空白でつなぐと同名になる別のdescribeを区別する', async () => {
+  const file = 'test/a.test.ts';
+  const nested =
+    header + "import { describe } from 'bun:test'; describe('g', () => test('a', () => {}));";
+  await installedFixture({ ...files, [file]: nested }, async (f) => {
+    const saved = join(f.signalsOutsideRepo, 'before.ts');
+    await writeFile(saved, header + "test('g a', () => {});");
+    const result = improve(f, ['measure', file, '--before', saved], {});
+    expect(expectFailure(result).stderr).toContain('テスト名');
+  });
+});
+
+test('improve measureは作業中のテストと退避版を交互に測り、結果の違いを拒否する', async () => {
+  await installedFixture(files, async (f) => {
+    const file = 'test/a.test.ts';
+    const saved = join(f.signalsOutsideRepo, 'before.ts');
+    const changed = header + "test('a', () => expect(2).toBe(2));";
+    await writeFile(join(f.repo, file), changed);
+    await writeFile(saved, files[file]);
+    const measure = () => improve(f, ['measure', file, '--before', saved], {});
+    const { tests, runs, beforeMs, afterMs } = parsed(expectSuccess(measure()).stdout);
+    expect(tests).toEqual(['a']);
+    assert(Array.isArray(runs));
+    const samples = runs.map((r: unknown) => {
+      assert(isRecord(r) && typeof r.version === 'string' && typeof r.ms === 'number' && r.ms > 0);
+      return { version: r.version, ms: r.ms };
+    });
+    expect(samples.map((r) => r.version)).toEqual([
+      'before',
+      'after',
+      'after',
+      'before',
+      'before',
+      'after',
+    ]);
+    const median = (version: string) =>
+      samples
+        .filter((r) => r.version === version)
+        .map((r) => r.ms)
+        .toSorted((a, b) => a - b)[1];
+    expect(beforeMs).toBe(median('before'));
+    expect(afterMs).toBe(median('after'));
+    expect(await readFile(saved, 'utf8')).toBe(files[file]);
+    await writeFile(saved, header + "test('removed', () => {});");
+    expect(expectFailure(measure()).stderr).toContain('テスト名');
+    await writeFile(saved, header + "test('a', () => {}); test.skip('other', () => {});");
+    expect(expectFailure(measure()).stderr).toContain('skip');
+    await writeFile(saved, header + "test('a', () => expect(1).toBe(2));");
+    expectFailure(measure());
+    expect(await readFile(join(f.repo, file), 'utf8')).toBe(changed);
+  });
+});
+
+test('improve faultsは子の実装だけを写しで壊し、検出するテストが減ると拒否する', async () => {
+  const file = 'test/a.test.ts';
+  const child = 'scripts/price.ts';
+  const source = 'console.log(42);';
+  const original =
+    header +
+    `
+for (const name of ['a','b']) test(name, () => {
+  const value = Number(Bun.spawnSync([process.execPath, 'scripts/price.ts']).stdout.toString());
+  expect(value).toBe(42);
+});
+`;
+  await installedFixture({ ...files, [child]: source, [file]: original }, async (f) => {
+    const plan = join(f.signalsOutsideRepo, 'faults.json');
+    const saved = join(f.signalsOutsideRepo, 'before.json');
+    const define = (from: string, to: string) =>
+      writeFile(plan, JSON.stringify({ test: file, module: child, faults: [{ from, to }] }));
+    const check = (...args: string[]) => improve(f, ['faults', plan, ...args], {});
+    await define('42', '43');
+    const result = expectSuccess(check()).stdout;
+    expect(parsed(result).results).toEqual([{ tests: ['a', 'b'], failed: ['a', 'b'] }]);
+    await writeFile(saved, result);
+    const compare = () => check('--compare', saved);
+    await writeFile(join(f.repo, file), '\n' + original);
+    expectSuccess(compare());
+    await writeFile(
+      join(f.repo, file),
+      original.replace('expect(value)', "if(name==='a') expect(value)"),
+    );
+    expect(expectFailure(compare()).stderr).toContain('検出結果が変わりました');
+    await writeFile(join(f.repo, file), original.replace('toBe(42)', 'toBe(43)'));
+    expect(expectFailure(check()).stderr).toContain('通常実行で失敗');
+    await writeFile(join(f.repo, file), original);
+    await writeFile(join(f.repo, child), source + '\n');
+    expect(expectFailure(compare()).stderr).toContain('実装が異なります');
+    await writeFile(join(f.repo, child), source);
+    await define('42', '41');
+    expect(expectFailure(compare()).stderr).toContain('検査条件');
+    await define('42', '40+2');
+    expect(expectFailure(check()).stderr).toContain('故障を入れても');
+    await define('o', 'x');
+    expect(expectFailure(check()).stderr).toContain('1か所');
+    expect(await readFile(join(f.repo, child), 'utf8')).toBe(source);
+  });
+});
+
+for (const [extra, diagnostic] of [
+  [{ fliter: 'a' }, '未知のキー'],
+  [{}, '時間切れ'],
+] as const) {
+  test('improve faultsは' + diagnostic + 'を故障の検出に数えない', async () => {
+    const file = 'test/a.test.ts';
+    const child = 'scripts/delay.ts';
+    const body =
+      header +
+      `
+test('a',async()=>{
+  const p=Bun.spawn([process.execPath,'scripts/delay.ts']);
+  await p.exited;
+},300);
+`;
+    await installedFixture(
+      { ...files, [file]: body, [child]: 'await Bun.sleep(1);' },
+      async (f) => {
+        const plan = join(f.signalsOutsideRepo, 'faults.json');
+        await writeFile(
+          plan,
+          JSON.stringify({
+            test: file,
+            module: child,
+            faults: [{ from: 'sleep(1)', to: 'sleep(800)', ...extra }],
+          }),
+        );
+        expect(expectFailure(improve(f, ['faults', plan], {})).stderr).toContain(diagnostic);
+      },
+    );
+  });
+}
+
+test('improve probeは繰り返しとコピー先だけで起きる子プロセスの失敗を照合する', async () => {
+  const child = 'scripts/catalog.ts';
+  const file = 'test/a.test.ts';
+  const original =
+    header +
+    `
+import { cpSync, mkdtempSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+function load(directory) {
+  return Bun.spawnSync([process.execPath, 'scripts/catalog.ts', directory]).exitCode;
+}
+for (const name of ['a', 'b']) test(name, () => {
+  const directory = mkdtempSync(join(tmpdir(), 'case-'));
+  cpSync('src', directory, { recursive: true });
+  expect(load(directory)).toBe(0);
+  expect(load(directory)).toBe(0);
+});
+`;
+  await installedFixture({ ...files, [child]: 'process.exit(0);', [file]: original }, async (f) => {
+    for (const fault of ['repeat', 'copy']) {
+      const saved = join(f.signalsOutsideRepo, fault + '.json');
+      const probe = (line: string, ...options: string[]) =>
+        improve(f, ['probe', file, '--at', line, '--fault', fault, ...options, '--', child], {});
+      const result = expectSuccess(probe('12')).stdout;
+      expect(parsed(result).failed).toEqual(fault === 'repeat' ? ['b'] : ['a', 'b']);
+      expect(parsed(result).isolated).toEqual(fault === 'repeat' ? [] : ['a', 'b']);
+      await writeFile(saved, result);
+      expectSuccess(probe('12', '--compare', saved));
+      if (fault === 'repeat') {
+        await writeFile(join(f.repo, file), original.replace("['a', 'b']", "['b', 'a']"));
+        expect(expectFailure(probe('12', '--compare', saved)).stderr).toContain(
+          '故障の検出結果が変わりました',
+        );
+      }
+      await writeFile(
+        join(f.repo, file),
+        original
+          .replace('for (const name', "const once = load('src'); for (const name")
+          .replace('expect(load(directory))', 'expect(once)'),
+      );
+      expect(expectFailure(probe('9', '--compare', saved)).stderr).toContain(
+        '故障を再現できません',
+      );
+      await writeFile(join(f.repo, file), original);
+    }
+    await writeFile(join(f.repo, child), 'process.exit(1);');
+    expect(
+      expectFailure(improve(f, ['probe', file, '--at', '12', '--fault', 'repeat', '--', child], {}))
+        .stderr,
+    ).toContain('通常実行');
+  });
+});
+
+test('probe copyは親から引き継いだTMPDIRをコピー先とせず、入れ子のテストを単独でも照合する', async () => {
+  const child = 'scripts/catalog.ts';
+  const file = 'test/a.test.ts';
+  const source =
+    header +
+    `
+import {describe} from 'bun:test';
+import {copyFileSync} from 'node:fs';
+import {join} from 'node:path';
+import {tmpdir} from 'node:os';
+describe('outer',()=>describe('inner',()=>test('one [1]',()=>{
+  const target=join(tmpdir(),'input.ts');
+  copyFileSync('src/input.ts',target);
+  expect(Bun.spawnSync([process.execPath,'scripts/catalog.ts','src/input.ts'],{env:{...process.env}}).exitCode).toBe(0);
+})));
+`;
+  await installedFixture({ ...files, [child]: 'process.exit(0);', [file]: source }, async (f) => {
+    const probe = () =>
+      improve(f, ['probe', file, '--at', '10', '--fault', 'copy', '--', child], {});
+    expect(expectFailure(probe()).stderr).toContain('故障を再現できません');
+    const path = join(f.repo, file);
+    await writeFile(
+      path,
+      source.replace("join(tmpdir(),'input.ts')", "join(process.cwd(),'copied.ts')"),
+    );
+    expect(expectFailure(probe()).stderr).toContain('故障を再現できません');
+    const once = source.replace(",'src/input.ts']", ", '--dir='+target]");
+    await writeFile(path, once);
+    const result = expectSuccess(probe()).stdout;
+    expect(parsed(result).isolated).toEqual(['outer inner one [1]']);
+    const saved = join(f.signalsOutsideRepo, 'copy.json');
+    await writeFile(saved, result);
+    await writeFile(
+      path,
+      once
+        .replace('expect(Bun.spawnSync', 'expect([0,1].map(()=>Bun.spawnSync')
+        .replace('.exitCode).toBe(0)', '.exitCode)).toEqual([0,0])'),
+    );
+    const twice = improve(
+      f,
+      ['probe', file, '--at', '10', '--fault', 'copy', '--compare', saved, '--', child],
+      {},
+    );
+    expect(parsed(expectSuccess(twice).stdout).hits).toBe(2);
+  });
+});
+
+test('probeは同じ子の呼び出し元を分け、外部cpと終了0の出力破損を自動で照合する', async () => {
+  const file = 'test/a.test.ts';
+  const child = 'scripts/catalog.ts';
+  const source =
+    header +
+    `
+import {mkdtempSync} from 'node:fs';
+import {join} from 'node:path';
+import {tmpdir} from 'node:os';
+function load(dir) {
+  const result=Bun.spawnSync([process.execPath, 'scripts/catalog.ts', dir]);
+  expect(result.exitCode).toBe(0);
+  return result.stdout.toString();
+}
+for(const name of ['a','b']) test(name,()=>{
+  const dir=mkdtempSync(join(tmpdir(),'case-'));
+  expect(Bun.spawnSync(['cp','src/input.ts',join(dir,'data')]).exitCode).toBe(0);
+  expect(JSON.parse(load(dir))).toBe(1);
+  expect(JSON.parse(load('src'))).toBe(1);
+});
+`;
+  await installedFixture({ ...files, [child]: 'console.log(1);', [file]: source }, async (f) => {
+    const probe = (...options: string[]) =>
+      improve(f, ['probe', file, ...options, '--', child], {});
+    const saved = join(f.signalsOutsideRepo, 'before.json');
+    const result = expectSuccess(probe()).stdout;
+    expect(parsed(result).checks).toMatchObject([
+      { fault: 'repeat', failed: ['b'] },
+      { fault: 'copy', isolated: ['a', 'b'] },
+      { fault: 'output', failed: ['a', 'b'] },
+      { fault: 'value', failed: ['a', 'b'] },
+      { fault: 'repeat', failed: ['b'] },
+      { fault: 'output', failed: ['a', 'b'] },
+      { fault: 'value', failed: ['a', 'b'] },
+    ]);
+    await writeFile(saved, result);
+    await writeFile(join(f.repo, file), '\n' + source);
+    expectSuccess(probe('--compare', saved));
+    await writeFile(join(f.repo, file), source.replace("['a','b']", "['b','a']"));
+    expect(expectFailure(probe('--compare', saved)).stderr).toContain(
+      '故障の検出結果が変わりました',
+    );
+    await writeFile(
+      join(f.repo, file),
+      source.replace('expect(JSON.parse(load(dir))).toBe(1);', 'load(dir);'),
+    );
+    expect(expectFailure(probe('--fault', 'output')).stderr).toContain('故障を再現できません');
+    await writeFile(
+      join(f.repo, file),
+      source.replace('expect(JSON.parse(load(dir))).toBe(1);', ''),
+    );
+    expect(expectFailure(probe('--compare', saved)).stderr).toContain('検査対象:');
+  });
+});
+
+test('probeはシェル内で成功したcpだけを拾い、子が返すJSONの構造を保って値を壊す', async () => {
+  const file = 'test/value.test.ts';
+  const child = 'scripts/values.ts';
+  const source =
+    header +
+    `
+import {mkdtempSync} from 'node:fs';
+import {join} from 'node:path';
+import {tmpdir} from 'node:os';
+test('value',()=>{
+  const dir=mkdtempSync(join(tmpdir(),'copy space-'));
+  const dest=join(dir,'copy.txt');
+  const cp=Bun.spawnSync(['/bin/sh','-c','cd "$1" && cp "$2" copy.txt; exit 0','sh',dir,join(process.cwd(),'src/input.ts')]);
+  expect(cp.exitCode).toBe(0);
+  const result=Bun.spawnSync([process.execPath,'scripts/values.ts',dest]);
+  expect(result.exitCode).toBe(0);
+  const data=JSON.parse(result.stdout.toString());
+  expect(Object.keys(data)).toEqual(['n','true','s']);
+  expect(data.true.map(v=>typeof v)).toEqual(['boolean','object']);
+  expect(typeof data.s).toBe('string');
+  expect(typeof data.n).toBe('number');
+  expect(data.n).toBe(7);
+});
+`;
+  const emit = "JSON.stringify({n:7,true:[false,null],s:'hello'},null,2)";
+  await installedFixture(
+    { ...files, [child]: 'console.log(' + emit + ');', [file]: source },
+    async (f) => {
+      const probe = (fault: string) =>
+        improve(f, ['probe', file, '--fault', fault, '--', child], {});
+      expect(parsed(expectSuccess(probe('copy')).stdout).checks).toMatchObject([
+        { isolated: ['value'] },
+      ]);
+      expect(parsed(expectSuccess(probe('value')).stdout).checks).toMatchObject([
+        { failed: ['value'] },
+      ]);
+      const weak = source.replace('expect(data.n).toBe(7);', '');
+      await writeFile(join(f.repo, file), weak);
+      expect(expectFailure(probe('value')).stderr).toContain('故障を入れてもテストが通りました');
+      for (const check of ["expect(data.s).toBe('hello');", 'expect(data.true[0]).toBe(false);']) {
+        await writeFile(join(f.repo, file), source.replace('expect(data.n).toBe(7);', check));
+        expectSuccess(probe('value'));
+      }
+      await writeFile(join(f.repo, child), 'process.stdout.write(' + emit + ');');
+      await writeFile(
+        join(f.repo, file),
+        source.replace('src/input.ts', 'absent.ts').replace('cd "$1"', 'cd "$1" && touch copy.txt'),
+      );
+      expect(expectFailure(probe('copy')).stderr).toContain('故障を再現できません');
+      expectSuccess(probe('value'));
+    },
+  );
+});
+
+test('probe valueは分割されたキーと数値を保ち、対話中に1行ずつ値だけを変える', async () => {
+  const file = 'test/chat.test.ts';
+  const child = 'scripts/chat.ts';
+  const chat = `
+import {createInterface} from 'node:readline';
+process.stdout.write('name? ');
+for await(const line of createInterface({input:process.stdin})){
+  for(const part of ['{','"n"',':','1','2','3','}', '\\n']) process.stdout.write(part);
+}
+`;
+  const source =
+    header +
+    `
+import {createInterface} from 'node:readline';
+import {spawn} from 'node:child_process';
+test('chat',async()=>{
+  const p=spawn(process.execPath,['scripts/chat.ts']);
+  try {
+    const prompt=await new Promise(resolve=>{
+      const timer=setTimeout(()=>resolve('timeout'),1500);
+      p.stdout.once('data',data=>{clearTimeout(timer);resolve(data.toString())});
+    });
+    expect(prompt).toBe('name? ');
+    const reader=createInterface({input:p.stdout})[Symbol.asyncIterator]();
+    for(let i=0;i<2;i++){
+      p.stdin.write('next\\n');
+      const data=JSON.parse((await reader.next()).value);
+      expect(typeof data.n).toBe('number');
+      if(i===1) expect(data.n).toBe(123);
+    }
+  } finally {p.stdin.end();}
+});
+`;
+  await installedFixture({ ...files, [child]: chat, [file]: source }, async (f) => {
+    const probe = () => improve(f, ['probe', file, '--fault', 'value', '--', child], {});
+    await writeFile(
+      join(f.repo, file),
+      source.replace('expect(data.n).toBe(123);', 'expect(data.n).toBeNumber();'),
+    );
+    expect(expectFailure(probe()).stderr).toContain('故障を入れてもテストが通りました');
+    await writeFile(join(f.repo, file), source);
+    expect(parsed(expectSuccess(probe()).stdout).checks).toMatchObject([
+      { hits: 2, failed: ['chat'] },
+    ]);
+  });
+});
+
+test('probe copyはshの絶対パスのcpを成功時だけ記録し、外部スクリプトを変えない', async () => {
+  const file = 'test/shell.test.ts';
+  const child = 'scripts/child.ts';
+  const script = 'scripts/copy file.sh';
+  const body = '#!/bin/sh\ncd "$1" && /bin/cp "$2" copy.txt; exit 0\n';
+  const source =
+    header +
+    `
+import {mkdtempSync} from 'node:fs';
+import {join} from 'node:path';
+import {tmpdir} from 'node:os';
+test('copy',()=>{
+  const dir=mkdtempSync(join(tmpdir(),'case space-'));
+  const result=Bun.spawnSync(['/bin/sh','scripts/copy file.sh',dir,join(process.cwd(),'src/input.ts')]);
+  expect(result.exitCode).toBe(0);
+  expect(Bun.spawnSync([process.execPath,'scripts/child.ts',join(dir,'copy.txt')]).exitCode).toBe(0);
+});
+`;
+  await installedFixture(
+    { ...files, [file]: source, [child]: 'process.exit(0)', [script]: body },
+    async (f) => {
+      const probe = () => improve(f, ['probe', file, '--fault', 'copy', '--', child], {});
+      const path = join(f.repo, script);
+      for (const cmd of ["'scripts/copy file.sh'", "'-c'," + JSON.stringify(body) + ",'sh'"]) {
+        await writeFile(join(f.repo, file), source.replace("'scripts/copy file.sh'", cmd));
+        expect(parsed(expectSuccess(probe()).stdout).checks).toMatchObject([
+          { isolated: ['copy'] },
+        ]);
+      }
+      expect(await readFile(path, 'utf8')).toBe(body);
+      await writeFile(join(f.repo, file), source);
+      for (const line of [
+        'touch copy.txt; /bin/cp missing copy.txt; exit 0',
+        'touch copy.txt; echo "/bin/cp src copy.txt"',
+      ]) {
+        await writeFile(path, 'cd "$1" && ' + line);
+        expect(expectFailure(probe()).stderr).toContain('対象の起動条件');
+      }
+    },
+  );
+});
+
+test('improve start speedは作業中の差分を保ち、GitHubを使わず計測から検出力の比較まで案内する', async () => {
+  await installedFixture(files, async (f) => {
+    const gh = await fakeGh(f, {});
+    await writeFile(join(f.repo, 'src/input.ts'), 'export const value = 2;\n');
+    const diff = git(f.repo, 'diff');
+    const { steps, proceed } = parsed(expectSuccess(improve(f, ['start', 'speed'], gh.env)).stdout);
+    expect(proceed).toBe(true);
+    assert(isStringArray(steps));
+    const plan = steps.join('\n');
+    expect(plan).toContain('check:affected --explain --audit');
+    expect(plan).toContain('REIN_FULL=1');
+    expect(plan).toContain('mutation.json');
+    expect(plan).toContain('子プロセス');
+    expect(plan).toContain('improve measure');
+    expect(plan).toContain('並列数を増やす前に');
+    expect(plan).toContain('別々の一時領域');
+    expect(plan).toContain('両方の後片付け');
+    expect(plan).toContain('全計測を含めて');
+    expect(plan).toContain('本体を編集せず');
+    expect(plan).toContain('improve probe');
+    expect(plan).toContain('improve faults <定義.json> --compare');
+    expect(plan).toContain('出力破損');
+    expect(plan).toContain('2回目以降');
+    expect(plan).toContain('コピー先');
+    expect(plan).toContain('単独実行');
+    expect(plan).toContain('失敗するテスト名');
+    expect(plan).toContain('--compare');
+    expect(plan).not.toContain('pr tests');
+    expect(git(f.repo, 'diff')).toBe(diff);
+    expect(await gh.calls()).toEqual([]);
+    const startSpeed = () => expectFailure(improve(f, ['start', 'speed'], gh.env)).stderr;
+    const configure = (options: Partial<typeof config> & { mutation?: boolean }) =>
+      writeFile(join(f.repo, '.rein.json'), JSON.stringify({ ...config, ...options }));
+    await configure({ runner: 'vitest', bunArgs: [] });
+    expect(startSpeed()).toContain('Bunの--explain');
+    await configure({ mutation: false });
+    expect(startSpeed()).toContain('mutation');
+    await configure({});
+    await setScript(f, 'check:affected', undefined);
+    expect(startSpeed()).toContain('check:affected');
+    await setScript(f, 'mutation', undefined);
+    expect(startSpeed()).toContain('mutation');
+  });
+});
+
 test('improve start testsは、改善のPRが開いていなければ、scanからfinishまでの手順を返す', async () => {
   await installedFixture(files, async (f) => {
     const gh = await fakeGh(f, { ...authenticated, 'pr list --state open': '[]' });
@@ -389,22 +861,13 @@ test('improve pr testsは、テストでないファイルの変更があると�
     const origin = addOrigin(f);
     await writeFile(join(f.repo, 'test/a.test.ts'), passingTest);
     await writeFile(join(f.repo, 'src/input.ts'), 'export const value = 2;\n');
-    const gh = await fakeGh(f, { ...defaultBranchIsMain, 'pr create': `${pullRequestUrl}\n` });
-
-    const result = expectFailure(
-      improve(
-        f,
-        ['pr', 'tests', '--title', 't', '--body-file', await bodyFile(f, 'tests')],
-        gh.env,
-      ),
-    );
+    const result = await refusedTestsPullRequest(f);
 
     expect(result.stderr).toContain(
       '改善の処理が変えてよいファイルの外の変更があります: src/input.ts',
     );
     expect(branchesOf(origin)).toEqual(['main']);
     expect(git(f.repo, 'branch', '--show-current')).toBe('main');
-    expect(await gh.calls()).toEqual([]);
   });
 });
 
@@ -1389,49 +1852,62 @@ test('improve runは、エージェントのコマンドを起動できないと
   });
 });
 
-for (const args of [
-  [],
-  ['start'],
-  ['run'],
-  ['run', 'tests', '--module', 'src/*.ts'],
-  ['run', 'tests', '--', 'agent'],
-  ['run', 'lint', '--module', 'src/*.ts', '--', 'agent'],
-  ['run', 'tests', '--module', 'src/*.ts', '--title', 't', '--', 'agent'],
-  ['run', 'both', '--', 'agent'],
-  ['start', 'tests', '--', 'agent'],
-  ['start', 'tests', '--module', 'src/*.ts'],
-  ['pr', 'lint', '--title', 't', '--body-file', 'b', '--module', 'src/*.ts'],
-  ['body'],
-  ['body', 'both'],
-  ['body', 'tests', '--title', 't'],
-  ['start', 'both'],
-  ['start', 'tests', '--title', 't'],
-  ['findings', 'lint'],
-  ['ast-grep-init', 'lint'],
-  ['ast-grep-init', '--title', 't'],
-  ['pr', 'tests', '--title', 't'],
-  ['pr', 'tests', '--title', 't', '--body-file', 'b', '--path', 'p'],
-  ['close', 'tests'],
-  ['finish'],
-  ['finish', 'both', '--exit', '0'],
-  ['finish', 'tests'],
-  ['finish', 'tests', '--exit', '2'],
-  ['finish', 'tests', '--exit', '0', '--body-file', 'b'],
-  ['finish', 'lint', '--exit', '0'],
-  ['finish', 'lint', '--exit', '0', '--body-file', ''],
-  ['finish', 'lint', '--exit', '0', '--body-file', 'b', '--title', 't'],
-]) {
-  test(`improveは、「${args.join(' ')}」の形では、ghを呼ばずに使い方を示して終了1で終わる`, async () => {
-    await installedFixture(files, async (f) => {
-      const gh = await fakeGh(f, {});
-
-      const result = expectFailure(improve(f, args, gh.env));
-
-      expect(result.stderr).toContain('improveは「improve start <tests|lint>」か');
-      expect(await gh.calls()).toEqual([]);
-    });
+test('improveは、不正な引数ではghを呼ばずに使い方を示して終了1で終わり、結果を作らない', async () => {
+  await installedFixture(files, async (f) => {
+    const gh = await fakeGh(f, {});
+    for (const args of [
+      [],
+      ['start'],
+      ['run'],
+      ['run', 'tests', '--module', 'src/*.ts'],
+      ['run', 'tests', '--', 'agent'],
+      ['run', 'lint', '--module', 'src/*.ts', '--', 'agent'],
+      ['run', 'tests', '--module', 'src/*.ts', '--title', 't', '--', 'agent'],
+      ['run', 'both', '--', 'agent'],
+      ['start', 'tests', '--', 'agent'],
+      ['start', 'tests', '--module', 'src/*.ts'],
+      ['pr', 'lint', '--title', 't', '--body-file', 'b', '--module', 'src/*.ts'],
+      ['body'],
+      ['body', 'both'],
+      ['body', 'tests', '--title', 't'],
+      ['start', 'both'],
+      ['start', 'tests', '--title', 't'],
+      ['findings', 'lint'],
+      ['ast-grep-init', 'lint'],
+      ['ast-grep-init', '--title', 't'],
+      ['pr', 'tests', '--title', 't'],
+      ['pr', 'tests', '--title', 't', '--body-file', 'b', '--path', 'p'],
+      ['close', 'tests'],
+      ['finish'],
+      ['finish', 'both', '--exit', '0'],
+      ['finish', 'tests'],
+      ['finish', 'tests', '--exit', '2'],
+      ['finish', 'tests', '--exit', '0', '--body-file', 'b'],
+      ['finish', 'lint', '--exit', '0'],
+      ['finish', 'lint', '--exit', '0', '--body-file', ''],
+      ['finish', 'lint', '--exit', '0', '--body-file', 'b', '--title', 't'],
+    ]) {
+      const input = JSON.stringify(args);
+      const result = improve(f, args, gh.env);
+      expect(result.code, input + result.output).toBe(1);
+      const [action, kind] = args;
+      if (action === undefined || action === 'close') {
+        expect(result.stderr, input).toContain('improveは「improve start <tests|lint>」か');
+      } else if ((action === 'run' || action === 'pr') && (kind === 'tests' || kind === 'lint')) {
+        expect(result.stderr, input).toContain(`improveは「improve ${action} ${kind} `);
+        expect(result.stderr, input).not.toContain('」か「');
+        expect(result.stderr.includes(' --module <pathspec> [--module <pathspec>]...'), input).toBe(
+          action === 'run' && kind === 'tests',
+        );
+        expect(result.stderr.includes('[--path '), input).toBe(action === 'pr' && kind === 'lint');
+      } else {
+        expect(result.stderr, input).toContain(`improveは「improve ${action}`);
+      }
+      expect(await gh.calls(), input).toEqual([]);
+      expect(existsSync(resultFile(f)), input).toBe(false);
+    }
   });
-}
+});
 
 function mergedPullRequests(count: number) {
   return Array.from({ length: count }, (_, index) => ({
@@ -2061,3 +2537,37 @@ test('improve prはpush後にPRがなければ同じcommitで作成を再試行�
     expect(existsSync(join(f.repo, '.git/rein/pending-pr.json'))).toBe(false);
   });
 });
+
+for (const call of [
+  'fs.copyFileSync(source, target)',
+  'await fs.promises.cp(source, target)',
+  'await new Promise((done, fail) => fs.copyFile(source, target, err => err ? fail(err) : done()))',
+]) {
+  test('probe copyは成功したコピーだけを対象にする: ' + call, async () => {
+    const file = 'test/a.test.ts';
+    const child = 'scripts/catalog.ts';
+    const source =
+      header +
+      `
+import fs from 'node:fs';
+import {join} from 'node:path';
+import {tmpdir} from 'node:os';
+test('copy', async () => {
+  const target = join(tmpdir(), 'existing');
+  fs.writeFileSync(target, 'old');
+  const source = 'src/input.ts';
+  try { ${call}; } catch (error) { expect(error.code).toBe('ENOENT'); }
+  expect(Bun.spawnSync([process.execPath, 'scripts/catalog.ts', target]).exitCode).toBe(0);
+});
+`;
+    await installedFixture({ ...files, [file]: source, [child]: 'process.exit(0);' }, async (f) => {
+      const args = ['probe', file, '--fault', 'copy'];
+      const saved = join(f.signalsOutsideRepo, 'copy.json');
+      const baseline = expectSuccess(improve(f, [...args, '--', child], {}));
+      await writeFile(saved, baseline.stdout);
+      await writeFile(join(f.repo, file), source.replace('src/input.ts', 'src/absent.ts'));
+      const result = improve(f, [...args, '--compare', saved, '--', child], {});
+      expect(expectFailure(result).stderr).toContain('故障を再現できません');
+    });
+  });
+}

@@ -1,6 +1,7 @@
 import { changesSince } from './git.ts';
 import { packageScripts } from './inspect.ts';
 import assert from 'node:assert/strict';
+import { mkdirSync } from 'node:fs';
 import { basename, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
@@ -15,7 +16,7 @@ import {
 import type { ComparisonBase, RuntimeBase } from './changes.ts';
 import { classification } from './classification.ts';
 import { isAssurance, isFile, readConfig } from './config.ts';
-import { runtimePath } from './installed.ts';
+import { runtimePath, verificationPath } from './installed.ts';
 import type { PackageManager } from './installed.ts';
 import { localFailedQuality } from './records.ts';
 import { runBunTests } from './bun.ts';
@@ -35,6 +36,15 @@ import { errorMessage, optionValues, shellQuote } from './values.ts';
 declare const targetPackageManager: PackageManager;
 
 type Operation = 'affected' | 'classification' | 'changed' | 'mutation';
+
+const verificationDir = process.env.REIN_VERIFY_DIR;
+delete process.env.REIN_VERIFY_DIR;
+
+function confirmVerification(root: string, operation: 'classification' | 'affected') {
+  if (verificationDir !== undefined && verificationDir !== '') {
+    mkdirSync(verificationPath(verificationDir, root, operation), { recursive: true });
+  }
+}
 
 function callsOperation(script: unknown, operation: Operation) {
   return (
@@ -185,11 +195,21 @@ function comparisonRun(
   operation: 'changed' | 'affected',
   option?: string,
   full = false,
+  { audit = false, explain = false } = {},
 ) {
   const specified = runtimeBase(option);
   const options = operation === 'affected' && option !== undefined ? ['--base', option] : [];
+  if (audit) {
+    options.push('--audit');
+  }
+  if (explain) {
+    options.push('--explain');
+  }
   const run = runnerFor(root, operation, options, specified, full);
   const config = readConfig(root);
+  assert(!explain || config.runner === 'bun', '--explainはBun専用です');
+  assert(!audit || config.runner === 'bun', '--auditはBun専用です');
+  assert(!audit || !full, '--auditとREIN_FULLは併用できません');
   return { run, config, base: comparisonBase(root, config, specified) };
 }
 
@@ -231,7 +251,8 @@ function settledValue<T>(result: PromiseSettledResult<T>) {
 async function affected(root: string, args: string[]) {
   const option = baseOverride(args);
   const full = runtimeFull();
-  const { run, config, base } = comparisonRun(root, 'affected', option, full);
+  const flags = { audit: args.includes('--audit'), explain: args.includes('--explain') };
+  const { run, config, base } = comparisonRun(root, 'affected', option, full, flags);
   const [collected, compared] = await Promise.allSettled([
     classification(root, config, run),
     affectedChanges(root, base, targetPackageManager),
@@ -271,11 +292,18 @@ async function affected(root: string, args: string[]) {
       fullRunRequested: full,
     },
     retry,
+    flags,
   );
   assert(outcome.kind !== 'none', '変更なし: テストを実行しません');
+  if (flags.audit) {
+    return;
+  }
   if (outcome.kind === 'ran') {
     if (outcome.full) {
       verified.save();
+      if (full) {
+        confirmVerification(root, 'affected');
+      }
     }
     console.log('選択したqualityが成功しました。全体checkの成功ではありません');
     return;
@@ -292,7 +320,7 @@ async function affected(root: string, args: string[]) {
 }
 
 function mutationRequest(args: string[]): MutationRequest {
-  const usage = `mutationは「mutation <モジュール> [--with-assurance]」か「mutation <モジュール> --key <鍵> [--with-assurance]」の形で呼びます: ${args.join(' ')}`;
+  const usage = `mutationは「mutation <モジュール> [--with-assurance]」か「mutation <モジュール> --key <鍵> [--with-assurance]」か「mutation <モジュール> --compare <変更前のmutation.json> [--with-assurance]」の形で呼びます: ${args.join(' ')}`;
   const given = args.filter((arg) => arg !== '--');
   const [module, ...options] = given;
   const rest = options.filter((option) => option !== '--with-assurance');
@@ -302,11 +330,19 @@ function mutationRequest(args: string[]): MutationRequest {
     usage,
   );
   const [flag, key, ...extra] = rest;
+  if (flag === undefined) {
+    return { module, key: undefined, withAssurance };
+  }
   assert(
-    flag === undefined ||
-      (flag === '--key' && key !== undefined && key !== '' && extra.length === 0),
+    (flag === '--key' || flag === '--compare') &&
+      key !== undefined &&
+      key !== '' &&
+      extra.length === 0,
     usage,
   );
+  if (flag === '--compare') {
+    return { module, compare: key, withAssurance };
+  }
   return { module, key, withAssurance };
 }
 
@@ -325,6 +361,17 @@ function reportMutation(report: MutationReport | KeyReport) {
       assert.fail(`壊し方を判定できませんでした: ${report.reason}`);
     }
     return;
+  }
+  if (report.comparison) {
+    const { lost, uncertain } = report.comparison;
+    assert(
+      lost.length === 0,
+      `以前検出した壊し方を${lost.length}件見逃しました。comparison.lostを確認してください`,
+    );
+    assert(
+      uncertain.length === 0,
+      `以前検出した壊し方のうち${uncertain.length}件は判定できません。comparison.uncertainを確認してください`,
+    );
   }
   assert(
     report.errors.length === 0,
@@ -356,6 +403,7 @@ const operations: Record<Operation | 'improve', (root: string, args: string[]) =
     const json = jsonRequested(args);
     const run = runnerFor(root, 'classification', json ? ['--json'] : []);
     const classes = await classification(root, readConfig(root), run);
+    confirmVerification(root, 'classification');
     console.log(
       json
         ? JSON.stringify(classes, null, 2)

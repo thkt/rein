@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { repoPath } from './config.ts';
+import { type FeedbackConfig, repoPath } from './config.ts';
 
 function elements(node: Bun.XML.Node, name: string): Bun.XML.Node[] {
   return node.children.filter(
@@ -41,6 +41,33 @@ export function readBunSuites(text: string, root: string) {
   return { report, suites };
 }
 
+export function durationMs(time: string | undefined) {
+  if (time === undefined || !/^\d+(?:\.\d+)?$/.test(time)) {
+    return undefined;
+  }
+  const ms = Number(time) * 1000;
+  return Number.isFinite(ms) ? ms : undefined;
+}
+
+function slowestLine(cases: Bun.XML.Node[]) {
+  const lines = new Map<number, { number: number; count: number; ms: number }>();
+  for (const item of cases) {
+    if (elements(item, 'skipped').length) {
+      continue;
+    }
+    const number = Number(item.attributes.line);
+    const ms = durationMs(item.attributes.time);
+    if (!Number.isSafeInteger(number) || number < 1 || ms === undefined) {
+      return undefined;
+    }
+    const line = lines.get(number) ?? { number, count: 0, ms: 0 };
+    line.count++;
+    line.ms += ms;
+    lines.set(number, line);
+  }
+  return [...lines.values()].sort((a, b) => b.ms - a.ms)[0];
+}
+
 function suiteResult(root: string, owner: string, suite: Bun.XML.Node) {
   const file = suite.attributes.file;
   const suiteTests = junitCount(suite, 'tests');
@@ -64,6 +91,9 @@ function suiteResult(root: string, owner: string, suite: Bun.XML.Node) {
   }
   assert(skippedCases === suiteSkipped, `JUnitのskip件数が一致しません: ${file}`);
   return {
+    time: suite.attributes.time,
+    suite,
+    slowestLine: () => (suiteTests - suiteSkipped > 1 ? slowestLine(cases) : undefined),
     tests: suiteTests,
     passed: suiteTests - suiteSkipped - failedCases,
     skipped: suiteSkipped,
@@ -123,4 +153,72 @@ export function failedBunFiles(text: string, root: string) {
         ),
     )
     .map(([owner]) => owner);
+}
+
+export function probeCommand(
+  config: FeedbackConfig,
+  file: string,
+  report: string,
+  preload?: string,
+) {
+  return [
+    process.execPath,
+    ...config.bunArgs,
+    ...(preload === undefined ? [] : ['--preload=' + preload]),
+    'test',
+    './' + file,
+    ...config.testArgs,
+    '--parallel=1',
+    '--reporter=junit',
+    '--reporter-outfile',
+    report,
+  ];
+}
+
+export function probeCases(
+  text: string,
+  root: string,
+  file: string,
+  mode: 'probe' | 'measure' = 'probe',
+) {
+  const result = readBunReport(
+    text,
+    root,
+    new Set([file]),
+    mode === 'measure' ? false : undefined,
+  ).get(file);
+  assert(result, 'JUnitに対象ファイルがありません');
+  const tests: string[] = [];
+  const failed: string[] = [];
+  const label = (name: string) =>
+    mode === 'measure' ? name.replaceAll('\\', '\\\\').replaceAll('>', '\\>') : name;
+  const separator = mode === 'measure' ? ' > ' : ' ';
+  function visit(node: Bun.XML.Node, prefix: string) {
+    for (const child of elements(node, 'testsuite')) {
+      visit(child, prefix + label(child.attributes.name ?? '') + separator);
+    }
+    for (const item of elements(node, 'testcase')) {
+      if (elements(item, 'skipped').length) {
+        continue;
+      }
+      const name = item.attributes.name;
+      assert(name !== undefined && name !== '', 'JUnitにテスト名がありません');
+      tests.push(prefix + label(name));
+      const problems = [...elements(item, 'failure'), ...elements(item, 'error')];
+      assert(
+        !problems.some((problem) => problem.attributes.type === 'TimeoutError'),
+        '時間切れで判定できません: ' + prefix + name,
+      );
+      if (problems.length) {
+        failed.push(prefix + label(name));
+      }
+    }
+  }
+  visit(result.suite, '');
+  assert(
+    tests.length && new Set(tests).size === tests.length,
+    '実行テストが0件かテスト名が重複しています',
+  );
+  assert(result.failed === failed.length > 0, 'ファイルとケースの失敗が一致しません');
+  return { tests: tests.sort(), failed: failed.sort() };
 }

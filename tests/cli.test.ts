@@ -38,64 +38,34 @@ function installedRuntimeBypassingScripts(operation: string) {
   return ['--no-env-file', 'scripts/rein/runtime.mjs', operation];
 }
 
-for (const { operation, args, option, value, trailing } of [
-  {
-    operation: 'inspect',
-    args: ['inspect'],
-    option: '--feedback-command',
-    value: 'x',
-    trailing: [],
-  },
-  {
-    operation: 'inspect',
-    args: ['inspect'],
-    option: '--package',
-    value: 'oxlint@1.89.0',
-    trailing: [],
-  },
-  {
-    operation: 'install',
-    args: ['install', '--package', 'oxlint@1.89.0'],
-    option: '--feedback-command',
-    value: 'x',
-    trailing: [],
-  },
-  {
-    operation: 'apply',
-    args: ['apply', '--feedback-command', 'bun run check:affected'],
-    option: '--package',
-    value: 'oxlint@1.89.0',
-    trailing: [],
-  },
-  {
-    operation: 'apply',
-    args: ['apply', '--feedback-command', 'bun run check:affected'],
-    option: '--check-command',
-    value: 'bun run check',
-    trailing: [],
-  },
-  {
-    operation: 'apply --update',
-    args: ['apply', '--update'],
-    option: '--package',
-    value: 'oxlint@1.89.0',
-    trailing: [],
-  },
-  {
-    operation: 'compare-tests',
-    args: ['compare-tests'],
-    option: '--feedback-command',
-    value: 'x',
-    trailing: ['--', 'bun', 'test', './test'],
-  },
-  {
-    operation: 'compare-tests',
-    args: ['compare-tests'],
-    option: '--package',
-    value: 'oxlint@1.89.0',
-    trailing: ['--', 'bun', 'test', './test'],
-  },
-]) {
+for (const [operation, args, option, value, trailing] of [
+  ['inspect', ['inspect'], '--feedback-command', 'x', []],
+  ['inspect', ['inspect'], '--package', 'oxlint@1.89.0', []],
+  ['install', ['install', '--package', 'oxlint@1.89.0'], '--feedback-command', 'x', []],
+  [
+    'apply',
+    ['apply', '--feedback-command', 'bun run check:affected'],
+    '--package',
+    'oxlint@1.89.0',
+    [],
+  ],
+  [
+    'apply',
+    ['apply', '--feedback-command', 'bun run check:affected'],
+    '--check-command',
+    'bun run check',
+    [],
+  ],
+  ['apply --update', ['apply', '--update'], '--package', 'oxlint@1.89.0', []],
+  ['compare-tests', ['compare-tests'], '--feedback-command', 'x', ['--', 'bun', 'test', './test']],
+  [
+    'compare-tests',
+    ['compare-tests'],
+    '--package',
+    'oxlint@1.89.0',
+    ['--', 'bun', 'test', './test'],
+  ],
+] as const) {
   test(`setupの${operation}は無関係な${option}を変更前に拒否する`, async () => {
     await fixture(
       {
@@ -858,6 +828,38 @@ test('verifyは全qualityとfeedbackが通ったときだけ未観測の入力�
     await writeFile(join(f.repo, 'scripts/probe.ts'), '');
     await writeFile(join(f.repo, 'src/input.ts'), 'export const value = 99;');
     expect(expectFailure(verify()).stdout).toBe('');
+  });
+});
+
+for (const [script, command] of [
+  ['check:classification', 'true'],
+  ['check:affected', 'true'],
+  ['check:feedback', 'touch untracked.txt && REIN_FULL= bun run check:affected'],
+  ['check:feedback', 'git diff --check'],
+  ['check:feedback', 'bun run check:classification'],
+  ['check:feedback', 'REIN_FULL= bun run check:affected'],
+] as const) {
+  test(`verifyは${script}が「${command}」で成功しても必要な検査が完了しなければ拒否する`, async () => {
+    await fixture(files, async (f) => {
+      apply(f);
+      const path = join(f.repo, 'package.json');
+      const pkg = object(await readFile(path, 'utf8'));
+      assert(isRecord(pkg.scripts));
+      pkg.scripts[script] = command;
+      await writeFile(path, JSON.stringify(pkg));
+      commitFixture(f.repo, '導入');
+      await writeFile(join(f.repo, 'src/input.ts'), 'export const value = 2;\n');
+      const result = expectFailure(run(f, [setup, 'verify', '--repo', f.repo]));
+      expect(result.stdout).toBe('');
+      expect(result.stderr).toContain(`${script}は終了0`);
+    });
+  });
+}
+
+test('verifyは出力を捨てる別のscriptを経由しても全qualityの成功を確認できる', async () => {
+  await fixture(files, async (f) => {
+    expectSuccess(applyFeedback(f, 'bun run check:affected > /dev/null'));
+    expectSuccess(run(f, [setup, 'verify', '--repo', f.repo]));
   });
 });
 

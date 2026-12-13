@@ -1,7 +1,7 @@
 import { expect, test } from 'bun:test';
 import assert from 'node:assert/strict';
 import { spawn, spawnSync } from 'node:child_process';
-import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs';
+import { existsSync, readFileSync, statSync } from 'node:fs';
 import { cp, mkdir, rm, symlink, unlink, writeFile } from 'node:fs/promises';
 import { dirname, join, relative } from 'node:path';
 import {
@@ -21,6 +21,9 @@ import { isRecord } from './support/json.ts';
 import { baseEnv, commitFixture, git } from './support/runner-affected.ts';
 import {
   baselineFailureGuide,
+  baselineFile,
+  copiesLeft,
+  mutationCommands,
   keyOf,
   leavingTest,
   leftLocations,
@@ -34,7 +37,6 @@ import {
   temporaryEntries,
   withoutKeys,
 } from './support/mutator.ts';
-import { alive, waitFor } from './support/rein-cancellation.ts';
 import { expectFailure, expectSuccess } from './support/command-exit.ts';
 import { useGeneratedSkill } from './support/rein-skill.ts';
 import { mutationTestFiles } from '../src/classification.ts';
@@ -96,15 +98,57 @@ test('adult', () => expect(isAdult(30)).toBe(true));
   'other/outside.test.ts': failing,
 };
 
-function mutation(f: Fixture, args: string[], env: NodeJS.ProcessEnv = {}) {
-  const result = run(
-    f,
-    ['--no-env-file', 'scripts/rein/runtime.mjs', 'mutation', ...args],
-    { PREPARE_LOG: join(f.signalsOutsideRepo, 'prepare.log'), ...env },
-    120000,
+const { mutation, keyReport, expectChildTimeout } = mutationCommands('bun');
+
+test('mutation --compareは同じ実装で以前拾えた境界だけを見逃すと、壊し方を示して失敗する', async () => {
+  const adult = 'src/adult.ts';
+  const check = (age: number) => `${header}import { adult } from '../${adult}';
+test('adult', () => expect(adult(${age})).toBe(true));`;
+  await installedFixtureWithModules(
+    {
+      ...mutatorFiles,
+      [adult]: 'export const adult = (age: number) => age >= 18;\n',
+      'test/a.test.ts': check(18),
+    },
+    async (f) => {
+      const before = join(f.signalsOutsideRepo, 'before.json');
+      const compare = () => mutation(f, [adult, '--compare', before]);
+      expectSuccess(mutation(f, [adult]));
+      const output = join(f.repo, '.rein-records/mutator/report/mutation.json');
+      expect(expectFailure(mutation(f, [adult, '--compare', output])).stderr).toContain(
+        '別の場所にコピー',
+      );
+      await cp(output, before);
+      const original = readFileSync(before, 'utf8');
+      const same = expectSuccess(compare());
+      expect(same.report).toMatchObject({ comparison: { lost: [], uncertain: [] } });
+      await writeFile(join(f.repo, 'test/a.test.ts'), check(30));
+      const weaker = expectFailure(compare());
+      expect(weaker.report).toMatchObject({
+        comparison: {
+          lost: [expect.objectContaining({ original: 'age >= 18', replacement: 'age > 18' })],
+          uncertain: [],
+        },
+      });
+      expect(weaker.stderr).toContain('以前検出した壊し方を1件見逃しました');
+      expect(readFileSync(before, 'utf8')).toBe(original);
+      await writeFile(join(f.repo, 'test/a.test.ts'), check(18));
+      expectSuccess(compare());
+      await writeFile(before, original.replaceAll('"Killed"', '"Survived"'));
+      expect(expectFailure(compare()).stderr).toContain('検出した壊し方がありません');
+      await writeFile(
+        before,
+        original.replace(/"id":\s*"[^"]+"/g, (id) => id.replace(/"$/, '-other"')),
+      );
+      expect(expectFailure(compare()).stderr).toContain('同じ壊し方がありません');
+      await writeFile(before, original);
+      const lastReport = readFileSync(output, 'utf8');
+      await writeFile(join(f.repo, adult), 'export const adult = (age: number) => age >= 17;\n');
+      expect(expectFailure(compare()).stderr).toContain('比較元と実装が異なります');
+      expect(readFileSync(output, 'utf8')).toBe(lastReport);
+    },
   );
-  return { ...result, report: parseReport(result.stdout) };
-}
+}, 120000);
 
 test('mutation中に別の作業ディレクトリで子Bunを起動しても判定まで完了する', async () => {
   await installedFixtureWithModules(
@@ -779,7 +823,7 @@ test('package.jsonがGitのルートより下にあり、mutatorが親のディ�
 }, 180000);
 
 const usage =
-  'mutationは「mutation <モジュール> [--with-assurance]」か「mutation <モジュール> --key <鍵> [--with-assurance]」の形で呼びます';
+  'mutationは「mutation <モジュール> [--with-assurance]」か「mutation <モジュール> --key <鍵> [--with-assurance]」か「mutation <モジュール> --compare <変更前のmutation.json> [--with-assurance]」の形で呼びます';
 
 const assuranceFiles = {
   ...mutatorFiles,
@@ -839,6 +883,8 @@ test('--with-assuranceを渡すと、assuranceのテストだけが拾う壊し�
 test('使えない呼び方と設定では、mutatorを起こさずに理由を示して非ゼロで終わる', async () => {
   await installedFixtureWithModules(mutationFiles, async (f) => {
     for (const [args, message] of [
+      [['src/rules.ts', '--compare'], usage],
+      [['src/rules.ts', '--key', 'abc', '--compare', 'before.json'], usage],
       [['src/rules.ts', '--tests', 'test/rules.test.ts'], usage],
       [['--key', 'abc'], usage],
       [[], usage],
@@ -1017,6 +1063,49 @@ async function installFakeMutator(f: Fixture, cli: string) {
 }
 
 const pendingLocation = { start: { line: 10, column: 10 }, end: { line: 10, column: 19 } };
+test('mutation --compareは時間切れや実行時エラーを再検出にも見逃しにも数えない', async () => {
+  await fixture(mutationFiles, async (f) => {
+    const module = 'src/rules.ts';
+    const statuses = ['Timeout', 'RuntimeError', 'Killed'];
+    const mutants = statuses.map((status, i) => ({
+      id: String(i),
+      mutatorName: 'EqualityOperator',
+      replacement: ['age > 18', 'age < 18', 'age <= 18'][i],
+      location: pendingLocation,
+      status,
+    }));
+    await installFakeMutator(f, fixedReportMutator({ [module]: { source: rulesSource, mutants } }));
+    installed(f);
+    const before = join(f.signalsOutsideRepo, 'before.json');
+    for (const item of mutants) {
+      item.status = 'Killed';
+    }
+    await writeFile(
+      before,
+      JSON.stringify({ files: { [module]: { source: rulesSource, mutants } } }),
+    );
+    const result = expectFailure(mutation(f, [module, '--compare', before]));
+    expect(result.report).toMatchObject({
+      comparison: {
+        retained: 1,
+        lost: [],
+        uncertain: [
+          expect.objectContaining({ key: '0', status: 'Timeout' }),
+          expect.objectContaining({ key: '1', status: 'RuntimeError' }),
+        ],
+      },
+    });
+    expect(result.stderr).toContain('2件は判定できません');
+    await writeFile(
+      join(f.repo, 'node_modules/@mizchi/mutator/dist/cli.js'),
+      fixedReportMutator({ [module]: { source: rulesSource, mutants: [] } }),
+    );
+    const empty = expectFailure(mutation(f, [module, '--compare', before]));
+    expect(empty.stderr).toContain('比較先に壊し方がありません');
+    expect(empty.stderr).not.toContain('実装が異なります');
+  });
+});
+
 const reportingMutator = fixedReportMutator({
   'src/rules.ts': {
     source: rulesSource,
@@ -1127,26 +1216,6 @@ test('child-only', () => {
   expect(JSON.parse(child.stdout)[1]).toBe(false);
 });
 `;
-
-function baselineFile(f: Fixture) {
-  return join(f.repo, '.rein-records/mutator/copy-baseline.json');
-}
-
-function copiesLeft(f: Fixture) {
-  return readdirSync(f.runnerTmpdirOutsideRepo).filter((name) => name.startsWith('rein-mutation-'));
-}
-
-function keyReport(
-  f: Fixture,
-  module: string,
-  key: string,
-  env: NodeJS.ProcessEnv = {},
-  extra: string[] = [],
-) {
-  const result = mutation(f, [module, '--key', key, ...extra], env);
-  assert(isRecord(result.report), result.output);
-  return { ...result, report: result.report };
-}
 
 function childKeys(f: Fixture, env: NodeJS.ProcessEnv = {}) {
   const list = expectSuccess(mutation(f, ['src/rules.ts'], env));
@@ -1354,49 +1423,7 @@ test('Gitが無視するファイルを読むテストがあると、子プロ�
 }, 600000);
 
 test('壊したコードの子が終わらず、テストが子を同期で待つと、--keyは時間の上限でテストのプロセスと子を止め、unobservedを付けて終わる', async () => {
-  await installedFixtureWithModules(
-    {
-      ...mutatorFiles,
-      'src/countdown.ts':
-        'export function countdown(n: number) {\n  while (n > 0) {\n    n--;\n  }\n  return n;\n}\n',
-      'src/cli.ts': `import { appendFileSync, writeFileSync } from 'node:fs';
-import { countdown } from './countdown.ts';
-appendFileSync(process.env.PID_LOG ?? '/dev/null', \`\${process.pid}\\n\`);
-writeFileSync(process.argv[2] ?? '', String(countdown(3)));
-`,
-      'test/cli.test.ts': `${header}import { appendFileSync, existsSync, readFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
-test('cli', () => {
-  appendFileSync(process.env.PID_LOG ?? '/dev/null', \`\${process.pid}\\n\`);
-  const done = join(tmpdir(), \`done-\${process.pid}\`);
-  Bun.spawn([process.execPath, 'src/cli.ts', done]);
-  let written = '';
-  while (written === '') {
-    // 子が書くまで、イベントループに戻らずに待つ。ファイルができてから中身が入るまでの間は、空として読める
-    written = existsSync(done) ? readFileSync(done, 'utf8') : '';
-  }
-  expect(written).toBe('0');
-});
-`,
-    },
-    async (f) => {
-      const pidLog = join(f.signalsOutsideRepo, 'pids.log');
-      const list = expectSuccess(mutation(f, ['src/countdown.ts']));
-      const items = [...listed(list.report, 'survived'), ...listed(list.report, 'uncovered')];
-      const loop = keyOf(items, 'n--', 'n++');
-      await rm(pidLog, { force: true });
-      const result = expectFailure(keyReport(f, 'src/countdown.ts', loop, { PID_LOG: pidLog }));
-      expect(String(result.report.unobserved)).toContain('時間の上限');
-      const pids = readFileSync(pidLog, 'utf8').split('\n').filter(Boolean).map(Number);
-      expect(pids.length).toBeGreaterThanOrEqual(4);
-      await waitFor(
-        () => pids.every((pid) => !alive(pid)),
-        () => `時間の上限の後も動いているプロセス: ${pids.filter(alive).join(', ')}`,
-      );
-      expect(copiesLeft(f)).toEqual([]);
-    },
-  );
+  await expectChildTimeout(mutatorFiles);
 }, 600000);
 
 test('基準の実行は、同じHEADとprepareとテストのコマンドなら覚えた秒数を使い、HEADが変わるか、--with-assuranceを付けるか、覚えたファイルをJSONとして読めなければ走らせ直す', async () => {

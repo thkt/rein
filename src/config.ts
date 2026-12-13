@@ -19,12 +19,20 @@ export function legacyConfigDiagnostic(root: string) {
   return '.feedback-loop.jsonは旧名feedback-loopの設定で、reinは読みません。https://github.com/thkt/rein/blob/main/CHANGELOG.md#060 の「更新のときに確認する点」に従って移してください';
 }
 
+export const configExample = `Bunで **/*.test.ts を実行し、mutationを使わない場合の設定例です。runner（bun または vitest）とtestGlobsは通常のテストに合わせてください。
+{"runner":"bun","testGlobs":["**/*.test.ts"],"mutation":false}`;
+
 export function readConfig(root: string) {
   const legacy = legacyConfigDiagnostic(root);
   if (legacy !== undefined) {
     assert.fail(legacy);
   }
-  const value = readObject(join(root, '.rein.json'));
+  const path = join(root, '.rein.json');
+  assert(
+    existsSync(path),
+    `${path}がありません。次の例を参考に作成してください。\n${configExample}`,
+  );
+  const value = readObject(path);
   const {
     runner,
     base,
@@ -136,12 +144,6 @@ export const mutantsRecordFile = 'mutator.accepted.json';
 
 export function isAssurance(path: string, config: FeedbackConfig): boolean {
   return config.assurance.includes(path);
-}
-
-export function mappedTests(path: string, config: FeedbackConfig): string[] {
-  return config.dependencies
-    .filter((entry) => matchesAny(path, entry.inputs))
-    .flatMap((entry) => entry.tests);
 }
 
 export function pathStat(path: string, use: 'candidate' | 'record') {

@@ -38,11 +38,11 @@ def reason (rejected usable stale : Bool) : Option RecordReason :=
 
 theorem reason_eq (rejected usable stale : Bool) :
     reason rejected usable stale = oldReason rejected usable stale := by
-  cases rejected <;> cases usable <;> cases stale <;> rfl
+  decide +revert
 
 theorem no_force_iff (rejected usable stale : Bool) :
     reason rejected usable stale = none ↔ rejected = false ∧ usable = true := by
-  cases rejected <;> cases usable <;> cases stale <;> decide
+  decide +revert
 
 def verified (version comparison basis readable sameHash : Bool) :=
   version && comparison && basis && readable && sameHash
@@ -69,8 +69,7 @@ def complete (error cancel timeout failed reportRequired hasReport : Bool) :=
 theorem returns_iff (err cancel timeout failed required reported : Bool) :
     complete err cancel timeout failed required reported = .returned ↔
     ¬err ∧ ¬cancel ∧ ¬timeout ∧ ¬failed ∧ (required → reported) := by
-  cases err <;> cases cancel <;> cases timeout <;> cases failed <;>
-    cases required <;> cases reported <;> decide
+  decide +revert
 
 theorem cancelled_timeout_is_not_a_timeout_result (err fail req report : Bool) :
     complete err true true fail req report ≠ .timedOut := by
@@ -87,7 +86,7 @@ def judge (baseline timeout zero signal evidence control : Bool) :=
 
 theorem killed_iff (b t z s e c : Bool) :
     judge b t z s e c = .killed ↔ b ∧ ¬t ∧ ¬z ∧ ¬s ∧ e ∧ c := by
-  cases b <;> cases t <;> cases z <;> cases s <;> cases e <;> cases c <;> decide
+  decide +revert
 
 theorem nonzero_is_insufficient :
     judge true false false false false true = .unobserved ∧
@@ -102,7 +101,7 @@ def finish (check unchanged zero canRestore : Bool) :=
 
 theorem kept_iff (check unchanged zero canRestore : Bool) :
     finish check unchanged zero canRestore = .kept ↔ check ∧ unchanged ∧ zero := by
-  cases check <;> cases unchanged <;> cases zero <;> cases canRestore <;> decide
+  decide +revert
 
 theorem failed_check_need_not_restore : finish false false false false = .conflict := by decide
 
@@ -147,7 +146,7 @@ def plan (changed present update clean newer : Bool) :=
 
 theorem overwrite_iff (changed update clean newer : Bool) :
     plan changed true update clean newer = .write ↔ changed ∧ update ∧ clean ∧ ¬newer := by
-  cases changed <;> cases update <;> cases clean <;> cases newer <;> decide
+  decide +revert
 
 def allowed (plans : List Plan) := plans.all fun p => p == .write || p == .unchanged
 
