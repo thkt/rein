@@ -7,7 +7,7 @@
       "devDependencies": {
         "@ast-grep/cli": "0.51.3",
         "@informalsystems/quint": "0.35.0",
-        "@mizchi/mutator": "0.5.7",
+        "@mizchi/mutator": "0.5.8",
         "@types/bun": "1.4.5",
         "fallow": "3.53.0",
         "fast-check": "4.11.0",
@@ -74,21 +74,21 @@
 
     "@js-sdsl/ordered-map": ["@js-sdsl/ordered-map@4.4.2", "", {}, "sha512-iUKgm52T8HOE/makSxjqoWhe95ZJA1/G1sYsGev2JDKUSS14KAgg1LHb+Ba+IPow0xflbnSkOsZcO08C7w1gYw=="],
 
-    "@mizchi/mutator": ["@mizchi/mutator@0.5.7", "", { "dependencies": { "@mizchi/mutator-bun": "0.5.7", "@mizchi/mutator-core": "0.5.7", "@mizchi/mutator-jest": "0.5.7", "@mizchi/mutator-playwright": "0.5.7", "@mizchi/mutator-typecheck": "0.5.7", "@mizchi/mutator-vitest": "0.5.7", "@mizchi/test-impact": "0.5.7", "chokidar": "6.0.0", "get-tsconfig": "4.14.3" }, "bin": { "mutator": "dist/cli.js" } }, "sha512-kA9DGnKmF1EewirjpmuG9qoZx3Dw9XLGqH5qdVnAgpU6nKF71sqRP3QnBZUWgRIf2IFEeyVn2ZYYX7hXY+LJFA=="],
+    "@mizchi/mutator": ["@mizchi/mutator@0.5.8", "", { "dependencies": { "@mizchi/mutator-bun": "0.5.8", "@mizchi/mutator-core": "0.5.8", "@mizchi/mutator-jest": "0.5.8", "@mizchi/mutator-playwright": "0.5.8", "@mizchi/mutator-typecheck": "0.5.8", "@mizchi/mutator-vitest": "0.5.8", "@mizchi/test-impact": "0.5.8", "chokidar": "6.0.0", "get-tsconfig": "4.14.3" }, "bin": { "mutator": "dist/cli.js" } }, "sha512-YPIaQqv5tAQKyuKcarc/k/s8Y5qUUPnTJm2WnfEcQQWLBw79dadlIMQWsf+nSYU0ZZVUTf1jUxMwEKWKxCXdaQ=="],
 
-    "@mizchi/mutator-bun": ["@mizchi/mutator-bun@0.5.7", "", { "dependencies": { "@mizchi/mutator-core": "0.5.7" } }, "sha512-bSUGx9dxVRJtZeUDSOKH+YKNiD6inrgpICK2M27wyLStUp1kLLgocBEWM/xtgwLH8BUHU9FqtWV0JLYomCaUDg=="],
+    "@mizchi/mutator-bun": ["@mizchi/mutator-bun@0.5.8", "", { "dependencies": { "@mizchi/mutator-core": "0.5.8" } }, "sha512-H+1hFZBTKVntAyL1rFGUIGE0qNf6su1vVRyIf+sJXL4IBzYXOx7tWRbu/L1lDFwuCX/fcZ4StZ4jvU704LTRcQ=="],
 
-    "@mizchi/mutator-core": ["@mizchi/mutator-core@0.5.7", "", { "dependencies": { "@mizchi/test-impact": "0.5.7", "magic-string": "^1.4.5", "oxc-parser": "0.159.0" } }, "sha512-54LkKuQ449V9A+WjpNHOlSFPyNf+58pcJQdP8xJrjfA7Kk0FEIW6nIoOhRdjnXSeEz6E7yqVyOeBySG6N0e+6A=="],
+    "@mizchi/mutator-core": ["@mizchi/mutator-core@0.5.8", "", { "dependencies": { "@mizchi/test-impact": "0.5.8", "magic-string": "^1.4.5", "oxc-parser": "0.159.0" } }, "sha512-HUd+YeQLEbW9c7zZ5HgfsAMdMhEcjzvhuGO86vTvb2QmJe+2Ecov96451ctyABwdpfOs02Gauy53Fq0VLuVWLQ=="],
 
-    "@mizchi/mutator-jest": ["@mizchi/mutator-jest@0.5.7", "", { "dependencies": { "@mizchi/mutator-core": "0.5.7" }, "peerDependencies": { "jest": ">=30.0.0" }, "optionalPeers": ["jest"] }, "sha512-ZYBpDoR4mpHzB4xrnAaC0bZVZIXVuiK5acYGdy5JfZqwDG6fVBJKAQik2XTQ49Z7fJNy7cF3xQWSgS+IcWsH9Q=="],
+    "@mizchi/mutator-jest": ["@mizchi/mutator-jest@0.5.8", "", { "dependencies": { "@mizchi/mutator-core": "0.5.8" }, "peerDependencies": { "jest": ">=30.0.0" }, "optionalPeers": ["jest"] }, "sha512-EDLMu0rFDtKZvlj3wuuBecJ8yIaElAOW9o6jSygCbhYYrUfMBSqmZiRNn2pc6z4SA9+MxF9y4hMzvVZ1XeIdLQ=="],
 
-    "@mizchi/mutator-playwright": ["@mizchi/mutator-playwright@0.5.7", "", { "dependencies": { "@mizchi/mutator-core": "0.5.7", "@mizchi/test-impact": "0.5.7" }, "peerDependencies": { "@playwright/test": ">=1.50.0", "vite": ">=6.0.0" }, "optionalPeers": ["@playwright/test", "vite"] }, "sha512-UGd1u9dlaV83EfBue1/4SFzG4iscE0pwvm5cWjg2gs+N+f7A91DBJaJodIK1PGJpwYRzJNN6+wyTorxQbIVhEQ=="],
+    "@mizchi/mutator-playwright": ["@mizchi/mutator-playwright@0.5.8", "", { "dependencies": { "@mizchi/mutator-core": "0.5.8", "@mizchi/test-impact": "0.5.8" }, "peerDependencies": { "@playwright/test": ">=1.50.0", "vite": ">=6.0.0" }, "optionalPeers": ["@playwright/test", "vite"] }, "sha512-fyzlut4VBh75v1+/GojDOyep4ChUD5LgboU5yuF87V75JPZrFGKLhNJuKmPFgsHlcSjyxI1jBZMJGFLczDzezQ=="],
 
-    "@mizchi/mutator-typecheck": ["@mizchi/mutator-typecheck@0.5.7", "", { "dependencies": { "@mizchi/mutator-core": "0.5.7" } }, "sha512-BHdQolGiRwcg9P+VcIyQRnShon9aJxzzgf05SlFYNaBw2g1wsk+8JHcOdpQHTzZUChQkBYxaowRB4z/VDEhiIg=="],
+    "@mizchi/mutator-typecheck": ["@mizchi/mutator-typecheck@0.5.8", "", { "dependencies": { "@mizchi/mutator-core": "0.5.8" } }, "sha512-Ok5xmtCdcxJZuEumLlRBbGeuVIAmeZ9+qmz9VJW5Bk9Zu/EYMAU0jwytQORm3JvEQcgUYDG5JoWnHB53X8SJgQ=="],
 
-    "@mizchi/mutator-vitest": ["@mizchi/mutator-vitest@0.5.7", "", { "dependencies": { "@mizchi/mutator-core": "0.5.7" }, "peerDependencies": { "vitest": "^5.0.0" }, "optionalPeers": ["vitest"] }, "sha512-tLbAQ3ReuoFOJLw6ZK+aDrPMdRkO2G8a2UrdtO15bI5aa6tKBW0iEjstvs7286X2xWESA3Qi5ynkrup0NFcBeQ=="],
+    "@mizchi/mutator-vitest": ["@mizchi/mutator-vitest@0.5.8", "", { "dependencies": { "@mizchi/mutator-core": "0.5.8" }, "peerDependencies": { "vitest": "^5.0.0" }, "optionalPeers": ["vitest"] }, "sha512-Vd+t20CyCplwekcy1xAXAUREwLUKqU0cZ7zHQE/s2wUk+/d06HbstUYHkheYtA9uU7zP6A0ISaF1pD2o/8msbg=="],
 
-    "@mizchi/test-impact": ["@mizchi/test-impact@0.5.7", "", { "dependencies": { "@jridgewell/trace-mapping": "^0.3.31", "oxc-parser": "0.159.0", "typescript": "6.0.3" }, "peerDependencies": { "@playwright/test": ">=1.50.0" }, "optionalPeers": ["@playwright/test"], "bin": { "test-impact": "dist/cli.js" } }, "sha512-TU6qlafDbtaerk8EOsIuCHnVTrvpx1EMCDCCPRVtVtUGvKuAjsFyXRUvsoa9lvVx0Ii2on1dRUL07cqQ2roxwA=="],
+    "@mizchi/test-impact": ["@mizchi/test-impact@0.5.8", "", { "dependencies": { "@jridgewell/trace-mapping": "^0.3.31", "oxc-parser": "0.159.0", "typescript": "6.0.3" }, "peerDependencies": { "@playwright/test": ">=1.50.0" }, "optionalPeers": ["@playwright/test"], "bin": { "test-impact": "dist/cli.js" } }, "sha512-SJDWaJMIdnP4nv+YkYhLPnZDhmtq4fMT307tPxfl0hEwK1AB10c7OmsIc3+Q1SXv4MbDMzMVISO+Yoy8Z0V0NQ=="],
 
     "@octokit/endpoint": ["@octokit/endpoint@9.0.6", "", { "dependencies": { "@octokit/types": "^13.1.0", "universal-user-agent": "^6.0.0" } }, "sha512-H1fNTMA57HbkFESSt3Y9+FBICv+0jFceJFPWDePYlR/iMGrwM5ph+Dd4XRQs+8X+PUFURLQgX9ChPfhJ/1uNQw=="],
 
