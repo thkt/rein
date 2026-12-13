@@ -6,8 +6,8 @@
     {
       "inputs": [
         "CHANGELOG.md",
-        "plugins/setup-rein/skills/improve-tests/SKILL.md",
-        "plugins/setup-rein/skills/setup-rein/SKILL.md"
+        "plugins/rein/skills/improve-tests/SKILL.md",
+        "plugins/rein/skills/setup-rein/SKILL.md"
       ],
       "tests": ["tests/readme.test.ts", "tests/standalone.test.ts"]
     },
@@ -16,8 +16,8 @@
       "tests": ["tests/readme.test.ts"]
     },
     {
-      "inputs": ["plugins/setup-rein/.claude-plugin/plugin.json"],
-      "tests": ["tests/standalone.test.ts", "tests/update.test.ts"]
+      "inputs": ["plugins/rein/.claude-plugin/plugin.json"],
+      "tests": ["tests/readme.test.ts", "tests/standalone.test.ts", "tests/update.test.ts"]
     },
     {
       "inputs": [

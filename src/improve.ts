@@ -14,7 +14,7 @@ import { dirname, join, relative, resolve, sep } from 'node:path';
 import { isDeepStrictEqual, parseArgs, promisify } from 'node:util';
 import { commandRunner } from './command.ts';
 import { readConfig, repoPath } from './config.ts';
-import { gitText } from './git.ts';
+import { gitDirectory, gitText } from './git.ts';
 import { acceptMutation, withEdits } from './improve-files.ts';
 import {
   checkPullRequest,
@@ -516,7 +516,7 @@ function countFindings(source: Record<string, unknown>, items: unknown) {
 type PullRequest = { title: string; bodyFile: string; paths: string[] };
 
 function fileOutsideCheckout(root: string, bodyFile: string, option = '--body-file') {
-  const top = realpathSync(gitText(root, ['rev-parse', '--show-toplevel']).trim());
+  const top = realpathSync(gitText(root, ['rev-parse', '--show-toplevel']).replace(/\n$/, ''));
   const body = realpathSync(resolve(root, bodyFile));
   assert(
     relative(top, body).startsWith('..' + sep),
@@ -741,11 +741,7 @@ function verificationSections(entries: Record<string, unknown>[]) {
 }
 
 function resultPath(root: string) {
-  return resolve(
-    root,
-    gitText(root, ['rev-parse', '--git-dir']).trim(),
-    'rein/improve-result.json',
-  );
+  return join(gitDirectory(root), 'rein/improve-result.json');
 }
 
 function finish(root: string, kind: Kind, exit: 0 | 1, bodyFile: string | undefined) {

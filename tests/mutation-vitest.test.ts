@@ -3,6 +3,8 @@ import assert from 'node:assert/strict';
 import { existsSync, readFileSync } from 'node:fs';
 import { rm, unlink, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
+import { vitestRunnerArgs } from '../src/mutator-vitest.ts';
+import { readConfig } from '../src/config.ts';
 import {
   writeConfig,
   config,
@@ -97,32 +99,7 @@ const sumItem = {
   replacement: 'a - b',
 };
 
-test('Vitestの導入先で、nodeで起こしたmutationは、assuranceと設定のexcludeだけで外したテストを走らせずに壊し方を判定し、Bunの導入先と同じ形のJSONと--keyの結果を書く', async () => {
-  await installedFixtureWithModules(vitestFiles, async (f) => {
-    const result = expectSuccess(mutation(f, ['src/rules.ts']));
-    expect(prepareCount(f)).toBe(1);
-    expect(listed(result.report, 'errors')).toEqual([]);
-    expect(withoutKeys(listed(result.report, 'survived'))).toContainEqual(narrowingItem);
-    const uncovered = listed(result.report, 'uncovered');
-    expect(withoutKeys(uncovered)).toContainEqual(sumItem);
-    expect(result.stderr).not.toContain('must-not-run');
-    const sumKey = keyOf(uncovered, sumItem.original, sumItem.replacement);
-
-    const notCaught = expectFailure(mutation(f, ['src/rules.ts', '--key', sumKey]));
-    assert(isRecord(notCaught.report));
-    expect([notCaught.report.key, notCaught.report.verdict]).toEqual([sumKey, 'uncovered']);
-
-    await writeFile(
-      join(f.repo, 'test/sum.test.ts'),
-      `${vitestHeader}import { sum } from '../src/rules.ts';\ntest('sum', () => expect(sum(2, 1)).toBe(3));\n`,
-    );
-    const caught = expectSuccess(mutation(f, ['src/rules.ts', '--key', sumKey]));
-    expect(caught.report).toEqual({ key: sumKey, ...sumItem, verdict: 'killed' });
-    expect(git(f.repo, 'status', '--porcelain')).toBe('?? test/sum.test.ts');
-  });
-}, 300000);
-
-test('Vitestの導入先で、一覧の実行で導入先のテストが一時ディレクトリに作ったものは、rein-tmp-のディレクトリの中に作られ、終わると渡したTMPDIRの直下に残らない', async () => {
+test('Vitestの導入先で、nodeで起こしたmutationは、一時ファイルを片付け、assuranceと設定のexcludeだけで外したテストを走らせずに壊し方を判定し、Bunの導入先と同じ形のJSONと--keyの結果を書く', async () => {
   await installedFixtureWithModules(
     {
       ...vitestFiles,
@@ -133,9 +110,28 @@ test('Vitestの導入先で、一覧の実行で導入先のテストが一時�
       ),
     },
     async (f) => {
-      expectSuccess(mutation(f, ['src/rules.ts'], { LEFT_LOG: leftLog(f) }));
+      const result = expectSuccess(mutation(f, ['src/rules.ts'], { LEFT_LOG: leftLog(f) }));
       expect(temporaryEntries(f, ['left-', 'rein-tmp-'])).toEqual([]);
       expect(leftLocations(f)).toEqual(new Set(['rein-tmp-/left-']));
+      expect(prepareCount(f)).toBe(1);
+      expect(listed(result.report, 'errors')).toEqual([]);
+      expect(withoutKeys(listed(result.report, 'survived'))).toContainEqual(narrowingItem);
+      const uncovered = listed(result.report, 'uncovered');
+      expect(withoutKeys(uncovered)).toContainEqual(sumItem);
+      expect(result.stderr).not.toContain('must-not-run');
+      const sumKey = keyOf(uncovered, sumItem.original, sumItem.replacement);
+
+      const notCaught = expectFailure(mutation(f, ['src/rules.ts', '--key', sumKey]));
+      assert(isRecord(notCaught.report));
+      expect([notCaught.report.key, notCaught.report.verdict]).toEqual([sumKey, 'uncovered']);
+
+      await writeFile(
+        join(f.repo, 'test/sum.test.ts'),
+        `${vitestHeader}import { sum } from '../src/rules.ts';\ntest('sum', () => expect(sum(2, 1)).toBe(3));\n`,
+      );
+      const caught = expectSuccess(mutation(f, ['src/rules.ts', '--key', sumKey]));
+      expect(caught.report).toEqual({ key: sumKey, ...sumItem, verdict: 'killed' });
+      expect(git(f.repo, 'status', '--porcelain')).toBe('?? test/sum.test.ts');
     },
   );
 }, 300000);
@@ -275,17 +271,34 @@ export default defineConfig({ test: { exclude: ['other/**'], env: { SEEN_MODE: '
       'test/mode.test.ts': modeProbe,
     },
     async (f) => {
+      const relative = 'configs/mutation.config.ts';
+      const absolute = join(f.repo, relative);
       for (const testArgs of [
-        ['--config', 'configs/mutation.config.ts', '--pool', 'forks'],
-        ['--config=configs/mutation.config.ts'],
-        ['--config', 'vitest.config.ts', '-c', 'configs/mutation.config.ts'],
-        [`-c=${join(f.repo, 'configs/mutation.config.ts')}`],
+        ['--config', relative, '--pool', 'forks'],
+        ['--config=' + relative],
+        ['--config', 'vitest.config.ts', '-c', relative],
+        ['-c=' + absolute],
       ]) {
         await writeConfig(f, { ...repoConfig, testArgs });
-        await rm(join(f.repo, '.mutator'), { recursive: true, force: true });
-        const result = mutation(f, ['src/rules.ts', '--key', knownNarrowingKey]);
-        expect(result.report, `${testArgs.join(' ')}\n${result.output}`).toEqual(survivedNarrowing);
+        const settings = readConfig(f.repo);
+        expect(settings.testArgs).toEqual(testArgs);
+        const args = vitestRunnerArgs(f.repo, settings)(
+          ['test/mode.test.ts'],
+          f.signalsOutsideRepo,
+        );
+        const file = join(f.signalsOutsideRepo, 'vitest.config.mjs');
+        expect(args).toEqual(['--runner', 'vitest', '--config', file]);
+        expect(readFileSync(file, 'utf8'), testArgs.join(' ')).toContain(
+          'import loaded from ' + JSON.stringify(absolute),
+        );
+        await unlink(file);
       }
+      await writeConfig(f, {
+        ...repoConfig,
+        testArgs: ['--config', 'vitest.config.ts', '-c', relative, '--pool', 'forks'],
+      });
+      const result = mutation(f, ['src/rules.ts', '--key', knownNarrowingKey]);
+      expect(result.report, result.output).toEqual(survivedNarrowing);
     },
   );
 }, 300000);

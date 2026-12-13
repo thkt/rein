@@ -230,3 +230,162 @@ theorem rollback_any_prefix {start current : Tree Path Content} {undo : List (Ed
   | push e _ checked ih => rw [List.foldl_cons, roundtrip _ _ checked, ih]
 
 end EditTransaction
+
+namespace VerifiedRun
+
+variable {Snapshot : Type}
+
+inductive Event (α : Type) where
+  | full (value : α)
+  | partialRun | exempt | audit | failed | unavailable
+  deriving DecidableEq
+
+def step (old : Option Snapshot) : Event Snapshot → Option Snapshot
+  | .full value => some value
+  | _ => old
+
+def run (old : Option Snapshot) (events : List (Event Snapshot)) :=
+  events.foldl step old
+
+theorem append (old : Option Snapshot) (xs ys : List (Event Snapshot)) :
+    run old (xs ++ ys) = run (run old xs) ys := List.foldl_append
+
+theorem no_save (old : Option Snapshot) (events : List (Event Snapshot))
+    (h : ∀ v, Event.full v ∉ events) : run old events = old := by
+  induction events with
+  | nil => rfl
+  | cons e es ih =>
+    have tail : ∀ v, Event.full v ∉ es := fun v hv => h v (List.mem_cons_of_mem e hv)
+    cases e with
+    | full v => exact False.elim (h v (by simp))
+    | _ => exact ih tail
+
+theorem last_full (old : Option Snapshot) (xs ys : List (Event Snapshot)) (v : Snapshot)
+    (h : ∀ w, Event.full w ∉ ys) :
+    run old (xs ++ .full v :: ys) = some v := by
+  rw [append]
+  exact no_save (some v) ys h
+
+theorem share_prefix (old : Option Snapshot) (v : Snapshot) (observations next : List (Event Snapshot))
+    (h : ∀ w, Event.full w ∉ observations) :
+    run old ((.full v :: observations) ++ next) = run old (.full v :: next) := by
+  rw [append]
+  change run (run (some v) observations) next = run (some v) next
+  rw [no_save _ _ h]
+
+theorem failure_does_not_invalidate_prior_success :
+    run none [.full 1, .failed] = some (1 : Nat) := by decide
+
+theorem partial_does_not_certify :
+    run none [.partialRun, .audit, .unavailable] = (none : Option Nat) := by decide
+
+def project (f : Snapshot → Value) : Event Snapshot → Event Value
+  | .full value => .full (f value)
+  | .partialRun => .partialRun
+  | .exempt => .exempt
+  | .audit => .audit
+  | .failed => .failed
+  | .unavailable => .unavailable
+
+theorem project_run (f : Snapshot → Value) (events : List (Event Snapshot)) (old : Option Snapshot) :
+    (run old events).map f = run (old.map f) (events.map (project f)) := by
+  induction events generalizing old with
+  | nil => rfl
+  | cons event events ih =>
+    cases event <;> simp only [run, List.map_cons, List.foldl_cons, project, step, Option.map] <;>
+      exact ih _
+
+inductive FileState (Digest : Type) where
+  | unrecorded | deleted | present (hash : Digest)
+
+def reuseDeletion (version comparison basis : Bool) (recorded : Option (FileState Digest)) :=
+  RuntimeContracts.verified version comparison basis true (recorded matches some .deleted)
+
+theorem deletion_reusable_iff {Path Digest : Type} (path : Path)
+    (snapshot : Path → FileState Digest) (v c b : Bool)
+    (before after : List (Event (Path → FileState Digest)))
+    (noNewSave : ∀ w, Event.full w ∉ after) :
+    reuseDeletion v c b (run none ((before ++ .full snapshot :: after).map
+      (project (fun s => s path)))) = true ↔
+      v ∧ c ∧ b ∧ snapshot path = .deleted := by
+  rw [← Option.map_none (f := fun s : Path → FileState Digest => s path), ← project_run,
+    last_full _ _ _ _ noNewSave, Option.map_some]
+  cases snapshot path <;> simp [reuseDeletion, RuntimeContracts.reuse_requires_all]
+
+end VerifiedRun
+
+namespace Placement
+
+def twoPass (changed present update clean newer : Bool) :=
+  let downgrade := changed && present && update && newer
+  let conflict := changed && present && (!update || !clean)
+  if downgrade then Plan.downgrade else if conflict then .conflict
+  else if changed then .write else .unchanged
+
+theorem single_pass_eq (changed present update clean newer : Bool) :
+    plan changed present update clean newer = twoPass changed present update clean newer := by
+  decide +revert
+
+inductive Decision where
+  | proceed | stopConflict | stopDowngrade
+  deriving DecidableEq
+
+def combine : Plan → Decision → Decision
+  | .downgrade, _ | _, .stopDowngrade => .stopDowngrade
+  | .conflict, _ | _, .stopConflict => .stopConflict
+  | _, _ => .proceed
+
+def decideBatch (ps : List Plan) := ps.foldr combine Decision.proceed
+
+theorem downgrade_first (ps : List Plan) :
+    decideBatch ps = .stopDowngrade ↔ .downgrade ∈ ps := by
+  induction ps with
+  | nil => simp [decideBatch]
+  | cons p ps ih =>
+    change combine p (decideBatch ps) = _ ↔ _
+    rw [List.mem_cons, ← ih]
+    cases p <;> cases decideBatch ps <;> decide
+
+theorem proceed_iff (ps : List Plan) :
+    decideBatch ps = .proceed ↔ allowed ps = true := by
+  induction ps with
+  | nil => decide
+  | cons p ps ih =>
+    change combine p (decideBatch ps) = _ ↔ _
+    simp only [allowed, List.all_cons, Bool.and_eq_true] at ih ⊢
+    rw [← ih]
+    cases p <;> cases decideBatch ps <;> decide
+
+theorem ignored_is_not_clean (ignored : Bool) :
+    plan true true true (!ignored) false = .write ↔ ignored = false := by
+  decide +revert
+
+end Placement
+
+namespace HookDispatch
+
+inductive Action where
+  | skip | prepare | check | prepareAndCheck | scan
+  deriving DecidableEq
+
+def separate (front session commit target : Bool) : Action :=
+  if front then
+    if (!commit && !session) || !target then .skip
+    else if !commit then .prepare else if session then .prepareAndCheck else .check
+  else if session && target then .scan else .skip
+
+def shared (front session commit target : Bool) : Action :=
+  let direct := front && commit
+  if (!direct && !session) || !target then .skip
+  else if !front && session then .scan
+  else if !session then .check else if direct then .prepareAndCheck else .prepare
+
+theorem same_dispatch (front session commit target : Bool) :
+    separate front session commit target = shared front session commit target := by
+  decide +revert
+
+theorem scan_iff (front session commit target : Bool) :
+    shared front session commit target = .scan ↔ ¬front ∧ session ∧ target := by
+  decide +revert
+
+end HookDispatch

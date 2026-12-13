@@ -8,8 +8,8 @@
   },
   "plugins": [
     {
-      "name": "setup-rein",
-      "source": "./plugins/setup-rein",
+      "name": "rein",
+      "source": "./plugins/rein",
       "description": "JavaScript／TypeScriptのrepoへ静的検査と関連qualityテストの反復コマンドを導入するスキル"
     }
   ]

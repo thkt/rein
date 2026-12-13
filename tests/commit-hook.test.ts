@@ -161,6 +161,17 @@ function denyWithNotice(stdout: string) {
   };
 }
 
+test('作業ツリー名の末尾が空白でもcommit前に検査の失敗を返す', async () => {
+  await fixture(feedbackPackage(''), async (f) => {
+    const repo = f.repo + ' ';
+    git(f.repo, 'worktree', 'add', '--detach', repo);
+    await writeFile(join(repo, 'changed'), 'change');
+    const result = runHook(f, 'git commit', { cwd: repo, exit: 1 });
+    expect(result.code, result.stderr).toBe(0);
+    expect(denyOutput(result.stdout)).toContain(checkOutput);
+  });
+});
+
 const undecidedManager = { scripts: { 'check:feedback': 'node check.mjs' } };
 
 async function change(f: Fixture, path = 'change.txt') {
@@ -213,27 +224,22 @@ test('check:feedbackが失敗すると、終了0で、check:feedbackの出力を
   });
 });
 
-test('check:feedbackが成功すると、何も出さずに終了0で通す', async () => {
+test('変更がある場合だけ検査し、commitHookを明示的にfalseにしたときだけ無効にする', async () => {
   await fixture(feedbackPackage(''), async (f) => {
+    expect(runHook(f, 'git commit --allow-empty -m x', { exit: 1 })).toEqual(noChecks);
     await change(f);
-    const result = runHook(f, 'git commit -m x');
-    expect(result).toEqual({ code: 0, stdout: '', stderr: '', ran: [f.repo] });
-  });
-});
-
-test('commitHookがfalseなら、check:feedbackを実行せず、trueなら実行する', async () => {
-  await fixture(feedbackPackage('', { commitHook: false }), async (f) => {
-    await change(f);
-    expect(runHook(f, 'git commit -m x', { exit: 1 })).toEqual(noChecks);
-    await writeFile(join(f.repo, '.rein.json'), JSON.stringify({ commitHook: true }));
-    expect(runHook(f, 'git commit -m x').ran).toEqual([f.repo]);
-  });
-});
-
-test('commitHookがfalse以外の値なら、check:feedbackを実行する', async () => {
-  await fixture(feedbackPackage('', { commitHook: 'false' }), async (f) => {
-    await change(f);
-    expect(runHook(f, 'git commit -m x').ran).toEqual([f.repo]);
+    expect(runHook(f, 'git commit -m x')).toEqual({
+      code: 0,
+      stdout: '',
+      stderr: '',
+      ran: [f.repo],
+    });
+    for (const commitHook of [false, true, 'false']) {
+      await writeFile(join(f.repo, '.rein.json'), JSON.stringify({ commitHook }));
+      expect(runHook(f, 'git commit -m x'), JSON.stringify(commitHook)).toEqual(
+        commitHook === false ? noChecks : { code: 0, stdout: '', stderr: '', ran: [f.repo] },
+      );
+    }
   });
 });
 
@@ -244,22 +250,6 @@ test('.rein.jsonが無いrepoでは、check:feedbackを実行しない', async (
     expect(runHook(f, 'git commit -m x', { exit: 1 })).toEqual(noChecks);
     await writeFile(join(f.repo, '.rein.json'), '{}');
     expect(runHook(f, 'git commit -m x').ran).toEqual([f.repo]);
-  });
-});
-
-test('作業ツリーに変更が無ければ、check:feedbackを実行しない', async () => {
-  await fixture(feedbackPackage(''), async (f) => {
-    expect(runHook(f, 'git commit --allow-empty -m x', { exit: 1 })).toEqual(noChecks);
-    await change(f);
-    expect(runHook(f, 'git commit -m x').ran).toEqual([f.repo]);
-  });
-});
-
-test('2つのpackageのうち変更のあるpackageでだけcheck:feedbackを実行し、成功すればcommitを止めない', async () => {
-  await fixture({ ...feedbackPackage('a'), ...feedbackPackage('b') }, async (f) => {
-    await change(f, 'b/change.txt');
-    const result = runHook(f, 'git commit -m x');
-    expect(result).toEqual({ code: 0, stdout: '', stderr: '', ran: [join(f.repo, 'b')] });
   });
 });
 
@@ -279,10 +269,15 @@ test('package.jsonにcheck:feedbackのscriptが無いディレクトリの.rein.
   );
 });
 
-test('名前に日本語を含むディレクトリのpackageでも、check:feedbackを実行する', async () => {
-  await fixture(feedbackPackage('パッケージ'), async (f) => {
+test('日本語を含む2つのpackageのうち変更のあるpackageだけを検査し、成功すればcommitを止めない', async () => {
+  await fixture({ ...feedbackPackage('a'), ...feedbackPackage('パッケージ') }, async (f) => {
     await change(f, 'パッケージ/change.txt');
-    expect(runHook(f, 'git commit -m x').ran).toEqual([join(f.repo, 'パッケージ')]);
+    expect(runHook(f, 'git commit -m x')).toEqual({
+      code: 0,
+      stdout: '',
+      stderr: '',
+      ran: [join(f.repo, 'パッケージ')],
+    });
   });
 });
 
@@ -444,39 +439,28 @@ function omissionLine(root: string, omitted: number) {
   return `[check:feedbackの出力のうち、途中の${omitted}文字を省きました。全体は${root}でbun run check:feedbackを実行すると見られます]`;
 }
 
-test('check:feedbackの出力が1万文字を超えて失敗すると、denyの理由は先頭2,000文字、省いた文字数とコマンドの行、末尾8,000文字を持つ', async () => {
+test('denyの理由は1万文字まで全文、それを超えると先頭2000文字と末尾8000文字の間に省略数とコマンドを示す', async () => {
   await fixture(longPackage(''), async (f) => {
     await change(f);
-    const whole = directOutput(f, 30000);
-    expect(whole).toContain(middleMark);
-    const result = runHook(f, 'git commit -m x', { length: 30000 });
-    expect(result.code).toBe(0);
-    expect(result.stderr).toBe('');
-    const reason = denyOutput(result.stdout);
-    expect(reason).toBe(
-      `.: check:feedbackが失敗しました\n${whole.slice(0, 2000)}\n${omissionLine(f.repo, whole.length - 10000)}\n${whole.slice(-8000)}`,
-    );
-    expect(reason).not.toContain(middleMark);
-    expect(reason).toContain('error: script "check:feedback" exited with code 1');
-  });
-});
-
-test('check:feedbackの出力がちょうど1万文字なら全体を理由に持ち、10,001文字なら省いた文字数を1と示す', async () => {
-  await fixture(longPackage(''), async (f) => {
-    await change(f);
-    const stderrLength = directOutput(f, 0).length;
-    const fitting = 10000 - 1 - stderrLength;
-    const whole = directOutput(f, fitting);
-    expect(whole).toHaveLength(10000);
-    const fullReason = denyOutput(runHook(f, 'git commit -m x', { length: fitting }).stdout);
-    expect(fullReason).toBe(`.: check:feedbackが失敗しました\n${whole}`);
-    expect(fullReason).not.toContain('省きました');
-    const over = directOutput(f, fitting + 1);
-    expect(over).toHaveLength(10001);
-    const overReason = denyOutput(runHook(f, 'git commit -m x', { length: fitting + 1 }).stdout);
-    expect(overReason).toBe(
-      `.: check:feedbackが失敗しました\n${over.slice(0, 2000)}\n${omissionLine(f.repo, 1)}\n${over.slice(-8000)}`,
-    );
+    const fitting = 10000 - 1 - directOutput(f, 0).length;
+    for (const length of [fitting, fitting + 1, 30000]) {
+      const whole = directOutput(f, length);
+      expect(whole).toHaveLength(10000 + length - fitting);
+      const result = runHook(f, 'git commit -m x', { length });
+      expect(result.code).toBe(0);
+      expect(result.stderr).toBe('');
+      const reason = denyOutput(result.stdout);
+      const body =
+        length === fitting
+          ? whole
+          : `${whole.slice(0, 2000)}\n${omissionLine(f.repo, length - fitting)}\n${whole.slice(-8000)}`;
+      expect(reason).toBe(`.: check:feedbackが失敗しました\n${body}`);
+      if (length === 30000) {
+        expect(whole).toContain(middleMark);
+      }
+      expect(reason).not.toContain(middleMark);
+      expect(reason).toContain('error: script "check:feedback" exited with code 1');
+    }
   });
 });
 
@@ -542,9 +526,9 @@ function failureHeadline(f: Fixture, shas: string[]) {
   return `rein commit hook: 次のcommitの後の作業ディレクトリで、check:feedbackが失敗しました: ${short}（${f.repo}）`;
 }
 
-for (const event of ['PostToolUse', 'PostToolUseFailure']) {
-  test(`${event}で、前の層が読めない書き方のcommitの後にcheck:feedbackが失敗すると、SHAと出力を理由に持つblockを返し、commitを取り消さない`, async () => {
-    await fixture(feedbackPackage(''), async (f) => {
+test('PostToolUseとPostToolUseFailureは直前のcommitだけを検査し、失敗時にSHAと出力でblockしてcommitを残す', async () => {
+  await fixture(feedbackPackage(''), async (f) => {
+    for (const event of ['PostToolUse', 'PostToolUseFailure']) {
       expect(beforeBash(f)).toEqual(noChecks);
       const sha = commitChange(f);
       const result = afterBash(f, { exit: 1, event });
@@ -556,9 +540,9 @@ for (const event of ['PostToolUse', 'PostToolUseFailure']) {
       expect(reason.split('\n')[1]).toBe('.: check:feedbackが失敗しました');
       expect(reason).toContain(checkOutput);
       expect(git(f.repo, 'rev-parse', 'HEAD')).toBe(sha);
-    });
+    }
   });
-}
+});
 
 test('読めない書き方のcommitの後にcheck:feedbackが成功すると、後ろの層は何も出さず、同じcommitを次の呼び出しで検査しない', async () => {
   await fixture(feedbackPackage(''), async (f) => {
@@ -614,19 +598,19 @@ test('Bashの呼び出しの外で足されたcommitは、次の呼び出しの�
   });
 });
 
-test('前の層がcheck:feedbackを通した内容のままのcommitでは、後ろの層はcheck:feedbackを実行しない', async () => {
+test('前の層が成功した内容のままのcommitだけを再検査から外し、検査後の変更と失敗は再検査する', async () => {
   await fixture(feedbackPackage(''), async (f) => {
     await change(f);
     expect(beforeBash(f, 'git commit -m x').ran).toEqual([f.repo]);
     git(f.repo, 'add', '-A');
     git(f.repo, 'commit', '-m', 'x');
     expect(afterBash(f)).toEqual(noChecks);
-  });
-});
-
-test('前の層のcheck:feedbackが失敗した内容のままのcommitでは、後ろの層がcheck:feedbackを実行してblockを返す', async () => {
-  await fixture(feedbackPackage(''), async (f) => {
-    await change(f);
+    await writeFile(join(f.repo, 'change.txt'), 'first\n');
+    expect(beforeBash(f, 'git commit -am x').ran).toEqual([f.repo]);
+    await writeFile(join(f.repo, 'change.txt'), 'second\n');
+    git(f.repo, 'commit', '-am', 'x');
+    expect(afterBash(f).ran).toEqual([f.repo]);
+    await change(f, 'another.txt');
     const before = beforeBash(f, 'git commit -m x', { exit: 1 });
     expect(before.ran).toEqual([f.repo]);
     expect(denyOutput(before.stdout)).toContain(checkOutput);
@@ -635,19 +619,6 @@ test('前の層のcheck:feedbackが失敗した内容のままのcommitでは、
     const after = afterBash(f, { exit: 1 });
     expect(after.ran).toEqual([f.repo]);
     expect(blockReason(after.stdout)).toContain(checkOutput);
-  });
-});
-
-test('前の層の検査の後に内容を変えてcommitすると、後ろの層がcheck:feedbackを実行する', async () => {
-  await fixture(feedbackPackage(''), async (f) => {
-    await change(f);
-    git(f.repo, 'add', '-A');
-    git(f.repo, 'commit', '-m', 'tracked');
-    await writeFile(join(f.repo, 'change.txt'), 'first\n');
-    expect(beforeBash(f, 'git commit -am x').ran).toEqual([f.repo]);
-    await writeFile(join(f.repo, 'change.txt'), 'second\n');
-    git(f.repo, 'commit', '-am', 'x');
-    expect(afterBash(f).ran).toEqual([f.repo]);
   });
 });
 
@@ -995,36 +966,34 @@ function overwriteResultOf(stdout: string) {
   return isRecord(output) ? String(output.overwriteResult) : '';
 }
 
-test('agyの前の層は、git commitで始まるコマンドのcheck:feedbackが失敗すると、decisionとreasonだけを持つdenyを1行出す', async () => {
-  await fixture(feedbackPackage(''), async (f) => {
-    await change(f);
-    const result = runAgy(f, 'git commit -m x', { exit: 1 });
-    expect(result.code).toBe(0);
-    expect(result.ran).toEqual([f.repo]);
-    const reason = agyDenyReason(result.stdout);
-    expect(reason).toContain('.: check:feedbackが失敗しました');
-    expect(reason).toContain(checkOutput);
-  });
-});
-
-test('agyの前の層は、check:feedbackが成功すると標準出力に1 byteも書かない', async () => {
-  await fixture(feedbackPackage(''), async (f) => {
-    await change(f);
-    expect(runAgy(f, 'git commit -m x')).toEqual({
-      code: 0,
-      stdout: '',
-      stderr: '',
-      ran: [f.repo],
-    });
-  });
-});
-
-test('agyの前の層は、commitでないコマンドとCommandLineが文字列でない入力では、check:feedbackを実行せず標準出力に1 byteも書かない', async () => {
+test('agyの前の層はcommit以外や不正な入力を無視し、commitの検査で失敗したときだけdenyを返す', async () => {
   await fixture(feedbackPackage(''), async (f) => {
     await change(f);
     for (const command of ['git status', ['git', 'commit', '-m', 'x'], undefined]) {
       expect(runAgy(f, command, { exit: 1 }), String(command)).toEqual(noChecks);
     }
+    const command = 'git commit -m x';
+    for (const result of [
+      runAgy(f, command, { exit: 1 }),
+      runAgy(f, command, { exit: 1, event: null }),
+      spawnHook(
+        f,
+        {
+          ...agyInput(f, command),
+          tool_input: { command: 'git status' },
+          hook_event_name: 'PostToolUse',
+          session_id: 'session-a',
+        },
+        { exit: 1 },
+      ),
+    ]) {
+      expect(result.code).toBe(0);
+      expect(result.ran).toEqual([f.repo]);
+      const reason = agyDenyReason(result.stdout);
+      expect(reason).toContain('.: check:feedbackが失敗しました');
+      expect(reason).toContain(checkOutput);
+    }
+    expect(runAgy(f, command)).toEqual({ code: 0, stdout: '', stderr: '', ran: [f.repo] });
   });
 });
 
@@ -1038,57 +1007,23 @@ test('agyの前の層は、check:feedbackを実行しない理由の通知を、
   );
 });
 
-test('agyの前の層は、toolCallとtool_inputの両方を持つ入力をagyの形として読み、CommandLineのgit commitを検査する', async () => {
-  await fixture(feedbackPackage(''), async (f) => {
-    await change(f);
-    const input = {
-      ...agyInput(f, 'git commit -m x'),
-      tool_input: { command: 'git status' },
-      hook_event_name: 'PostToolUse',
-      session_id: 'session-a',
-    };
-    const result = spawnHook(f, input, { exit: 1 });
-    expect(result.ran).toEqual([f.repo]);
-    expect(agyDenyReason(result.stdout)).toContain(checkOutput);
-  });
-});
-
-test('agyの入力にhookEventNameが無いとき、前の層として動き、失敗したgit commitを拒む', async () => {
-  await fixture(feedbackPackage(''), async (f) => {
-    await change(f);
-    const result = runAgy(f, 'git commit -m x', { exit: 1, event: null });
-    expect(result.ran).toEqual([f.repo]);
-    expect(agyDenyReason(result.stdout)).toContain(checkOutput);
-  });
-});
-
-test('agyの後ろの層は、読めない書き方のcommitの後にcheck:feedbackが失敗すると、元の結果、空行、SHAと失敗の文をoverwriteResultに書く', async () => {
+test('agyの後ろの層は新しいcommitがなければ{}を返し、失敗時は元の結果があればその後にSHAと失敗理由を足す', async () => {
   await fixture(feedbackPackage(''), async (f) => {
     expect(runAgy(f, unreadCommit)).toEqual(noChecks);
-    const sha = commitChange(f);
-    const result = agyAfter(f, { exit: 1 });
-    expect(result.code).toBe(0);
-    expect(result.ran).toEqual([f.repo]);
-    const text = overwriteResultOf(result.stdout);
-    expect(text.startsWith(`${agyResult}\n\n${failureHeadline(f, [sha])}\n`)).toBe(true);
-    expect(text).toContain(checkOutput);
-    expect(git(f.repo, 'rev-parse', 'HEAD')).toBe(sha);
-  });
-});
-
-test('agyの後ろの層は、入力にresultが無いとき、失敗の文だけをoverwriteResultに書く', async () => {
-  await fixture(feedbackPackage(''), async (f) => {
-    runAgy(f, unreadCommit);
-    const sha = commitChange(f);
-    const result = agyAfter(f, { exit: 1, result: null });
-    expect(overwriteResultOf(result.stdout).startsWith(failureHeadline(f, [sha]))).toBe(true);
-  });
-});
-
-test('agyの後ろの層は、新しいcommitが無いと{}を書く', async () => {
-  await fixture(feedbackPackage(''), async (f) => {
-    runAgy(f, unreadCommit);
     expect(agyAfter(f, { exit: 1 })).toEqual({ ...noChecks, stdout: '{}\n' });
+    for (const result of [agyResult, null]) {
+      expect(runAgy(f, unreadCommit)).toEqual(noChecks);
+      const sha = commitChange(f);
+      const after = agyAfter(f, { exit: 1, result });
+      expect(after.code).toBe(0);
+      expect(after.ran).toEqual([f.repo]);
+      const text = overwriteResultOf(after.stdout);
+      expect(text).toStartWith(
+        (result === null ? '' : result + '\n\n') + failureHeadline(f, [sha]) + '\n',
+      );
+      expect(text).toContain(checkOutput);
+      expect(git(f.repo, 'rev-parse', 'HEAD')).toBe(sha);
+    }
   });
 });
 

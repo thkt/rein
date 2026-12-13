@@ -323,78 +323,45 @@ test('Gitのルートより近い祖先にもlockfileがあれば、近い方か
   );
 });
 
-for (const [name, rootFiles, expected] of [
-  [
-    'packageにruntimeの指定がなければ、判定に使った祖先のpackage.jsonのpackageManagerをruntimeとして返す',
-    { 'package.json': '{"private":true,"packageManager":"pnpm@9.12.0"}\n' },
-    { packageManager: 'pnpm', runtime: 'pnpm@9.12.0' },
-  ],
-  [
-    '祖先のlockfileの指定が競合すれば、競合する指定を診断に表示して判定しない',
-    { 'package-lock.json': '{}\n' },
-    {
-      packageManager: null,
-      diagnostics: ['package managerの指定が競合しています: npm, pnpm（..で判定）'],
-    },
-  ],
-  [
-    '祖先のpackage.jsonのpackageManagerが同じディレクトリのlockfileと競合すれば、競合する指定を診断に表示して判定しない',
-    { 'package.json': '{"private":true,"packageManager":"npm@11.0.0"}\n' },
-    {
-      packageManager: null,
-      diagnostics: ['package managerの指定が競合しています: npm, pnpm（..で判定）'],
-    },
-  ],
-  [
-    '祖先のpackage.jsonのpackageManagerから名前を読めなければ、同じディレクトリのlockfileだけで決めずに診断する',
-    { 'package.json': '{"private":true,"packageManager":"@9.0.0"}\n' },
-    {
-      packageManager: null,
-      diagnostics: [
-        '../package.jsonのpackageManagerの値「@9.0.0」からpackage managerを読み取れません',
-      ],
-    },
-  ],
-] as const) {
-  test(name, async () => {
-    await fixture(
-      {
-        ...underScriptlessGitRoot(noManagerFiles),
-        'pnpm-lock.yaml': "lockfileVersion: '9.0'\n",
-        ...rootFiles,
-      },
-      async (f) => {
-        expect(inspected(f)).toMatchObject(expected);
-      },
-    );
-  });
-}
-
-test('packageにpackageManagerかlockfileがあれば、祖先のlockfileを判定に使わない', async () => {
+test('最寄りのlockfileと同じ階層の宣言を照合し、packageに指定があれば祖先の指定を無視する', async () => {
   await fixture(
-    {
-      ...underScriptlessGitRoot(cliFiles),
-      'pnpm-lock.yaml': "lockfileVersion: '9.0'\n",
-    },
+    { ...underScriptlessGitRoot(noManagerFiles), 'pnpm-lock.yaml': "lockfileVersion: '9.0'\n" },
     async (f) => {
+      const manifest = join(f.repo, 'package.json');
+      const declare = (packageManager: string) =>
+        writeFile(manifest, JSON.stringify({ private: true, packageManager }));
+      const conflict = {
+        packageManager: null,
+        diagnostics: ['package managerの指定が競合しています: npm, pnpm（..で判定）'],
+      };
+      await writeFile(join(f.repo, 'package-lock.json'), '{}');
+      expect(inspected(f)).toMatchObject(conflict);
+      await rm(join(f.repo, 'package-lock.json'));
+      await declare('npm@11.0.0');
+      expect(inspected(f)).toMatchObject(conflict);
+      await declare('@9.0.0');
+      expect(inspected(f)).toMatchObject({
+        packageManager: null,
+        diagnostics: [
+          '../package.jsonのpackageManagerの値「@9.0.0」からpackage managerを読み取れません',
+        ],
+      });
+      await declare('pnpm@9.12.0');
+      expect(inspected(f)).toMatchObject({ packageManager: 'pnpm', runtime: 'pnpm@9.12.0' });
+      await writeFile(manifest, '{"private":true}\n');
+      await writeFile(join(f.repo, 'workspace/package.json'), cliFiles['package.json']);
       expect(inspected(f)).toMatchObject({
         packageManager: 'bun',
         packageManagerFrom: null,
         diagnostics: [],
       });
-    },
-  );
-  await fixture(
-    {
-      ...underScriptlessGitRoot({
-        ...cliFiles,
-        'package.json': packageJsonWithoutPackageManager,
-        'package-lock.json': '{}\n',
-      }),
-      'pnpm-lock.yaml': "lockfileVersion: '9.0'\n",
-    },
-    async (f) => {
-      expect(inspected(f)).toMatchObject({ packageManager: 'npm', diagnostics: [] });
+      await writeFile(join(f.repo, 'workspace/package.json'), packageJsonWithoutPackageManager);
+      await writeFile(join(f.repo, 'workspace/package-lock.json'), '{}');
+      expect(inspected(f)).toMatchObject({
+        packageManager: 'npm',
+        packageManagerFrom: null,
+        diagnostics: [],
+      });
     },
   );
 });

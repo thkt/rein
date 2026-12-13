@@ -167,8 +167,8 @@ function inputHash(workspace: Workspace, key: string): string {
 function worktreeEntries(root: string, top: string): Map<string, Entry>[] {
   const prefix = posix.relative(top, root);
   const common = gitOutput(root, ['rev-parse', '--path-format=absolute', '--git-common-dir']);
-  const listed = (gitOutput(root, ['worktree', 'list', '--porcelain']) ?? '')
-    .split('\n')
+  const listed = (gitOutput(root, ['worktree', 'list', '--porcelain', '-z']) ?? '')
+    .split('\0')
     .filter((line) => line.startsWith('worktree '))
     .map((line) => line.slice('worktree '.length));
   const submoduleTop =
@@ -283,15 +283,16 @@ export function openVerified(root: string, changes: AffectedChanges) {
   const state = tryRead(() => {
     const paths = changes.changedInRootAndAncestorLockfiles;
     const { contents, basis } = snapshot(root, changes, paths);
-    const hashes = new Map(
-      paths.map((path) => [path, contents.get(inputKey(root, path)) ?? 'unreadable']),
-    );
-    return { hashes, basis };
+    const readable = paths.flatMap((path) => {
+      const hash = contents.get(inputKey(root, path));
+      return hash === undefined || hash === 'unreadable' ? [] : [[path, hash] as const];
+    });
+    return { readable, basis };
   });
   if (!state) {
     return { unchanged: new Set<string>(), save: () => {} };
   }
-  const { hashes, basis } = state;
+  const { readable, basis } = state;
   const recorded = tryRead(() => {
     const data = readObject(verifiedPath(root));
     return data.version === verifiedVersion &&
@@ -300,21 +301,18 @@ export function openVerified(root: string, changes: AffectedChanges) {
       ? stringRecord(data.files)
       : undefined;
   });
-  const readable = [...hashes].filter(([, hash]) => hash !== 'unreadable');
   return {
     unchanged: new Set(
       readable.filter(([path, hash]) => recorded?.[path] === hash).map(([path]) => path),
     ),
     save() {
       try {
-        const files = Object.fromEntries(readable);
-        const content = {
+        saveRecordFile(root, 'verified.json', {
           version: verifiedVersion,
           comparison: changes.mergeBaseCommit,
           basis,
-          files,
-        };
-        saveRecordFile(root, 'verified.json', content);
+          files: Object.fromEntries(readable),
+        });
       } catch (error) {
         console.log(
           `全件で確かめた中身を記録できませんでした。次の実行で全件の理由が残ることがあります: ${errorMessage(error)}`,

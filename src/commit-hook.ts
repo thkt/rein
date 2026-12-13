@@ -295,32 +295,6 @@ function denyReason({ failures, notices }: Findings) {
   return [...failures, ...(notices.length ? [notices.join('\n')] : [])].join('\n\n');
 }
 
-function beforeBash(
-  command: unknown,
-  cwd: string,
-  session: string | undefined,
-): Findings | undefined {
-  const commits = typeof command === 'string' && invokesGitCommit(command);
-  if (!commits && session === undefined) {
-    return undefined;
-  }
-  const top = worktreeOf(cwd);
-  if (top === undefined) {
-    return undefined;
-  }
-  const directories = targetDirectories(top);
-  if (directories.length === 0) {
-    return undefined;
-  }
-  const notices: string[] = [];
-  const tracked = session !== undefined && prepareCursor(session, top, notices);
-  const failures: string[] = [];
-  if (commits) {
-    checkBeforeCommit(top, directories, tracked ? session : undefined, failures, notices);
-  }
-  return { failures, notices };
-}
-
 function newCommits(session: string, top: string) {
   const path = stateFile(session, top, 'cursor');
   const cursor = readCursor(path);
@@ -398,27 +372,6 @@ function blockReason({ top, commits, failures, notices }: AfterFindings) {
   return reason.join('\n\n');
 }
 
-function afterBash(cwd: string, session: string | undefined): AfterFindings | undefined {
-  if (session === undefined) {
-    return undefined;
-  }
-  const top = worktreeOf(cwd);
-  if (top === undefined) {
-    return undefined;
-  }
-  const directories = targetDirectories(top);
-  if (directories.length === 0) {
-    return undefined;
-  }
-  const notices: string[] = [];
-  const failures: string[] = [];
-  const commits = guarded(notices, () => newCommits(session, top)) ?? [];
-  if (commits.length > 0) {
-    checkAfterCommit(session, top, directories, commits, failures, notices);
-  }
-  return { top, commits, failures, notices };
-}
-
 type Location = { session: string | undefined; cwd: string | undefined };
 
 type HookInput =
@@ -485,17 +438,45 @@ function backOutput(hook: Extract<HookInput, { layer: 'back' }>, found: AfterFin
   return { overwriteResult: `${result}\n\n${message}` };
 }
 
+function inspectHook(hook: HookInput): AfterFindings | undefined {
+  const { session } = hook;
+  const direct =
+    hook.layer === 'front' && typeof hook.command === 'string' && invokesGitCommit(hook.command);
+  if (!direct && session === undefined) {
+    return undefined;
+  }
+  const top = worktreeOf(hook.cwd ?? process.cwd());
+  if (top === undefined) {
+    return undefined;
+  }
+  const directories = targetDirectories(top);
+  if (!directories.length) {
+    return undefined;
+  }
+  const notices: string[] = [];
+  const failures: string[] = [];
+  if (hook.layer === 'back' && session !== undefined) {
+    const commits = guarded(notices, () => newCommits(session, top)) ?? [];
+    if (commits.length) {
+      checkAfterCommit(session, top, directories, commits, failures, notices);
+    }
+    return { top, commits, failures, notices };
+  }
+  const tracked = session !== undefined && prepareCursor(session, top, notices);
+  if (direct) {
+    checkBeforeCommit(top, directories, tracked ? session : undefined, failures, notices);
+  }
+  return { top, commits: [], failures, notices };
+}
+
 function main() {
   const input = optionalObject(0);
   if (input === undefined) {
     return;
   }
   const hook = readInput(input);
-  const cwd = hook.cwd ?? process.cwd();
-  const output =
-    hook.layer === 'front'
-      ? frontOutput(hook.host, beforeBash(hook.command, cwd, hook.session))
-      : backOutput(hook, afterBash(cwd, hook.session));
+  const found = inspectHook(hook);
+  const output = hook.layer === 'front' ? frontOutput(hook.host, found) : backOutput(hook, found);
   if (output !== undefined) {
     process.stdout.write(`${JSON.stringify(output)}\n`);
   }

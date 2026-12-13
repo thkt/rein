@@ -115,9 +115,12 @@ function gitText(cwd, args) {
   }
   return result.stdout;
 }
+function gitDirectory(root) {
+  return resolve(root, gitText(root, ["rev-parse", "--git-dir"]).replace(/\n$/, ""));
+}
 function gitOutput(root, args, env) {
   const result = gitSync(root, args, env);
-  return result.status === 0 && result.error === undefined ? result.stdout.trimEnd() : undefined;
+  return result.status === 0 && result.error === undefined ? result.stdout.replace(/\n$/, "") : undefined;
 }
 function resolveCommit(root, ref, diagnosticSubject) {
   const unreadable = `${diagnosticSubject}をGitのcommitとして読めません: ${ref}`;
@@ -1042,8 +1045,7 @@ function inputHash(workspace, key) {
 function worktreeEntries(root, top) {
   const prefix = posix2.relative(top, root);
   const common = gitOutput(root, ["rev-parse", "--path-format=absolute", "--git-common-dir"]);
-  const listed = (gitOutput(root, ["worktree", "list", "--porcelain"]) ?? "").split(`
-`).filter((line) => line.startsWith("worktree ")).map((line) => line.slice("worktree ".length));
+  const listed = (gitOutput(root, ["worktree", "list", "--porcelain", "-z"]) ?? "").split("\x00").filter((line) => line.startsWith("worktree ")).map((line) => line.slice("worktree ".length));
   const submoduleTop = common === undefined ? undefined : gitOutput(common, ["rev-parse", "--show-toplevel"]);
   const candidates = [
     ...common === undefined ? [] : [dirname5(common)],
@@ -1137,30 +1139,30 @@ function openVerified(root, changes) {
   const state = tryRead(() => {
     const paths = changes.changedInRootAndAncestorLockfiles;
     const { contents, basis } = snapshot(root, changes, paths);
-    const hashes = new Map(paths.map((path) => [path, contents.get(inputKey(root, path)) ?? "unreadable"]));
-    return { hashes, basis };
+    const readable = paths.flatMap((path) => {
+      const hash = contents.get(inputKey(root, path));
+      return hash === undefined || hash === "unreadable" ? [] : [[path, hash]];
+    });
+    return { readable, basis };
   });
   if (!state) {
     return { unchanged: new Set, save: () => {} };
   }
-  const { hashes, basis } = state;
+  const { readable, basis } = state;
   const recorded = tryRead(() => {
     const data = readObject(verifiedPath(root));
     return data.version === verifiedVersion && data.comparison === changes.mergeBaseCommit && data.basis === basis ? stringRecord(data.files) : undefined;
   });
-  const readable = [...hashes].filter(([, hash]) => hash !== "unreadable");
   return {
     unchanged: new Set(readable.filter(([path, hash]) => recorded?.[path] === hash).map(([path]) => path)),
     save() {
       try {
-        const files = Object.fromEntries(readable);
-        const content = {
+        saveRecordFile(root, "verified.json", {
           version: verifiedVersion,
           comparison: changes.mergeBaseCommit,
           basis,
-          files
-        };
-        saveRecordFile(root, "verified.json", content);
+          files: Object.fromEntries(readable)
+        });
       } catch (error) {
         console.log(`全件で確かめた中身を記録できませんでした。次の実行で全件の理由が残ることがあります: ${errorMessage(error)}`);
       }
@@ -1569,7 +1571,7 @@ function copyEntry(from, to) {
   });
 }
 function readHead(root, env) {
-  const top = tryRead(() => git2(root, env, ["rev-parse", "--show-toplevel"]).trim());
+  const top = gitOutput(root, ["rev-parse", "--show-toplevel"], env);
   if (top === undefined || top === "") {
     throw new Unobserved("導入先のGitのrepoを読めないため、写しを作れません");
   }
@@ -2419,7 +2421,7 @@ import {
   rmSync as rmSync6,
   writeFileSync as writeFileSync9
 } from "node:fs";
-import { dirname as dirname9, join as join18, relative as relative5, resolve as resolve8, sep as sep4 } from "node:path";
+import { dirname as dirname9, join as join18, relative as relative5, resolve as resolve7, sep as sep4 } from "node:path";
 import { isDeepStrictEqual as isDeepStrictEqual6, parseArgs, promisify } from "node:util";
 import assert13 from "node:assert/strict";
 import {
@@ -2562,7 +2564,7 @@ async function withEdits(root, kind, file, check) {
 }
 import assert14 from "node:assert/strict";
 import { existsSync as existsSync7, mkdirSync as mkdirSync3, mkdtempSync as mkdtempSync2, readFileSync as readFileSync5, rmSync as rmSync4, writeFileSync as writeFileSync5 } from "node:fs";
-import { dirname as dirname8, join as join14, posix as posix4, resolve as resolve4 } from "node:path";
+import { dirname as dirname8, join as join14, posix as posix4 } from "node:path";
 import { spawnSync as spawnSync4 } from "node:child_process";
 import { isDeepStrictEqual as isDeepStrictEqual2 } from "node:util";
 var astGrepPackage = "@ast-grep/cli";
@@ -2697,7 +2699,7 @@ async function checkPullRequest(root, kind, manager, paths) {
   }
 }
 function pendingPath(root) {
-  return resolve4(root, gitText(root, ["rev-parse", "--git-dir"]).trim(), "rein/pending-pr.json");
+  return join14(gitDirectory(root), "rein/pending-pr.json");
 }
 function requireSettled(root) {
   const path = pendingPath(root);
@@ -2783,10 +2785,10 @@ function preparePullRequest(root, prefix, title, requestData) {
 }
 import assert15 from "node:assert/strict";
 import { readFileSync as readFileSync6, realpathSync as realpathSync5, writeFileSync as writeFileSync6 } from "node:fs";
-import { join as join15, resolve as resolve5 } from "node:path";
+import { join as join15, resolve as resolve4 } from "node:path";
 import { isDeepStrictEqual as isDeepStrictEqual3 } from "node:util";
 function readPlan(root, path) {
-  const { test, module, faults, ...unknown } = readObject(resolve5(root, path));
+  const { test, module, faults, ...unknown } = readObject(resolve4(root, path));
   assert15(!Object.keys(unknown).length, "故障定義の未知のキー: " + Object.keys(unknown).join(", "));
   assert15(nonblank(test) && nonblank(module) && test !== module, "testとmoduleを指定してください");
   for (const file of [test, module]) {
@@ -2817,7 +2819,7 @@ async function checkFaults(root, path, compare) {
   };
   const { test, module } = request;
   assert15(matchesAny(test, config.testGlobs), "対象テストを指定してください");
-  const before = compare === undefined ? undefined : readObject(resolve5(root, compare));
+  const before = compare === undefined ? undefined : readObject(resolve4(root, compare));
   if (before) {
     assert15(isDeepStrictEqual3(before.request, request), "比較元と検査条件または実装が異なります");
   }
@@ -2859,7 +2861,7 @@ async function checkFaults(root, path, compare) {
 }
 import assert16 from "node:assert/strict";
 import { readFileSync as readFileSync7, realpathSync as realpathSync6, writeFileSync as writeFileSync7 } from "node:fs";
-import { join as join16, resolve as resolve6 } from "node:path";
+import { join as join16, resolve as resolve5 } from "node:path";
 import { isDeepStrictEqual as isDeepStrictEqual4 } from "node:util";
 async function measure(root, file, before) {
   const config = readConfig(root);
@@ -2867,7 +2869,7 @@ async function measure(root, file, before) {
   assertRepoRelativePath(file);
   assert16(!file.split("/").some((part) => part === ".git" || part === "node_modules") && repoPath(root, file) === file && matchesAny(file, config.testGlobs), "対象テストの実ファイルを指定してください");
   const source = {
-    before: readFileSync7(resolve6(root, before)),
+    before: readFileSync7(resolve5(root, before)),
     after: readFileSync7(join16(root, file))
   };
   const run = commandRunner("improve measure");
@@ -2901,7 +2903,7 @@ async function measure(root, file, before) {
 import assert17 from "node:assert/strict";
 import { mkdtempSync as mkdtempSync3, readFileSync as readFileSync8, rmSync as rmSync5, writeFileSync as writeFileSync8, existsSync as existsSync8, mkdirSync as mkdirSync4 } from "node:fs";
 import { tmpdir as tmpdir4 } from "node:os";
-import { join as join17, resolve as resolve7 } from "node:path";
+import { join as join17, resolve as resolve6 } from "node:path";
 import { pathToFileURL as pathToFileURL3 } from "node:url";
 import { isDeepStrictEqual as isDeepStrictEqual5 } from "node:util";
 async function probe(root, file, command, fault, compare, filter, line) {
@@ -2909,7 +2911,7 @@ async function probe(root, file, command, fault, compare, filter, line) {
   assert17(config.runner === "bun" && process.versions.bun, "probeはBun専用です");
   const [child, ...args] = validatedCommand(root, file, command, config.testGlobs);
   const request = { file, filter: filter ?? "", command: [child, ...args], fault: fault ?? "all" };
-  const before = compare === undefined ? undefined : readObject(resolve7(root, compare));
+  const before = compare === undefined ? undefined : readObject(resolve6(root, compare));
   if (before) {
     assert17(isDeepStrictEqual5(before.request, request), "比較元と検査条件が異なります");
   }
@@ -3041,7 +3043,7 @@ function previousChecks(before, targets) {
 }
 function validatedCommand(root, file, command, globs) {
   const [script, ...args] = command;
-  assert17(script !== undefined && script !== "" && existsSync8(resolve7(root, script)), "子プロセスのスクリプトがありません");
+  assert17(script !== undefined && script !== "" && existsSync8(resolve6(root, script)), "子プロセスのスクリプトがありません");
   const child = repoPath(root, script);
   assertRepoRelativePath(child);
   assertRepoRelativePath(file);
@@ -3457,8 +3459,8 @@ function countFindings(source, items) {
   };
 }
 function fileOutsideCheckout(root, bodyFile, option = "--body-file") {
-  const top = realpathSync7(gitText(root, ["rev-parse", "--show-toplevel"]).trim());
-  const body = realpathSync7(resolve8(root, bodyFile));
+  const top = realpathSync7(gitText(root, ["rev-parse", "--show-toplevel"]).replace(/\n$/, ""));
+  const body = realpathSync7(resolve7(root, bodyFile));
   assert18(relative5(top, body).startsWith(".." + sep4), `${option}はcheckoutの外に置いてください: ${bodyFile}`);
   return body;
 }
@@ -3629,7 +3631,7 @@ function verificationSections(entries) {
   return filled;
 }
 function resultPath(root) {
-  return resolve8(root, gitText(root, ["rev-parse", "--git-dir"]).trim(), "rein/improve-result.json");
+  return join18(gitDirectory(root), "rein/improve-result.json");
 }
 function finish(root, kind, exit, bodyFile) {
   let report;
@@ -3899,7 +3901,7 @@ import {
 } from "node:fs";
 import { createRequire as createRequire2 } from "node:module";
 import { tmpdir as tmpdir5 } from "node:os";
-import { dirname as dirname10, join as join21, resolve as resolve10, sep as sep5 } from "node:path";
+import { dirname as dirname10, join as join21, resolve as resolve9, sep as sep5 } from "node:path";
 import { pathToFileURL as pathToFileURL4 } from "node:url";
 import { join as join19 } from "node:path";
 function bunfigHasSettingsOutsideInstall(root) {
@@ -3920,7 +3922,7 @@ function bunfigHasSettingsOutsideInstall(root) {
 }
 import assert19 from "node:assert/strict";
 import { existsSync as existsSync10, writeFileSync as writeFileSync10 } from "node:fs";
-import { join as join20, resolve as resolve9 } from "node:path";
+import { join as join20, resolve as resolve8 } from "node:path";
 var configNames = ["vitest.config", "vite.config"];
 var configExtensions = ["ts", "mts", "cts", "js", "mjs", "cjs"];
 function vitestRunnerArgs(root, config) {
@@ -3930,7 +3932,7 @@ function vitestRunnerArgs(root, config) {
     given = value;
   }
   return (tests, directory) => {
-    const repoConfig = given === undefined ? configNames.flatMap((name) => configExtensions.map((ext) => join20(root, name + "." + ext))).find((path) => existsSync10(path)) : resolve9(root, given);
+    const repoConfig = given === undefined ? configNames.flatMap((name) => configExtensions.map((ext) => join20(root, name + "." + ext))).find((path) => existsSync10(path)) : resolve8(root, given);
     const file = join20(directory, "vitest.config.mjs");
     const include = tests.map((path) => excludePattern(root, path));
     const load = repoConfig === undefined ? `const loaded = {};
@@ -4076,7 +4078,7 @@ function previousDetections(root, path, file) {
   if (file === undefined) {
     return;
   }
-  const input = resolve10(root, file);
+  const input = resolve9(root, file);
   assert20(isFile(input), `比較元のmutation.jsonを読めません: ${file}`);
   const saved = realpathSync8(input);
   const output = join21(root, recordsDirectoryName, "mutator", "report");

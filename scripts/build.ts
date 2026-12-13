@@ -14,7 +14,7 @@ import { readConfig } from '../src/config.ts';
 import { readJson, isRecord } from '../src/values.ts';
 
 const repoRoot = resolve(import.meta.dir, '..');
-const pluginDirectory = 'plugins/setup-rein';
+const pluginDirectory = 'plugins/rein';
 const skill = `${pluginDirectory}/skills/setup-rein`;
 const commitHookPath = 'hooks/commit-hook.mjs';
 

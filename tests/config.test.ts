@@ -1,3 +1,4 @@
+import { readConfig } from '../src/config.ts';
 import { expectOutputToContain, expectOutputNotToContain } from './support/command-output.ts';
 import { expect, test } from 'bun:test';
 import { readdirSync } from 'node:fs';
@@ -299,9 +300,8 @@ test('未知のキーは導入・分類検査・関連実行のどれでも、�
   });
 });
 
-test('不正な設定は分類検査で拒否する', async () => {
+test('設定の型・必須項目・相対パスを検査する', async () => {
   await fixture(files, async (f) => {
-    applyUncommitted(f);
     for (const [key, value, diagnostic] of [
       ['runner', undefined, 'runnerはbunまたはvitestです'],
       ['base', '', '比較元baseが必要です'],
@@ -318,9 +318,7 @@ test('不正な設定は分類検査で拒否する', async () => {
     ] as const) {
       const input = `${key}=${JSON.stringify(value)}`;
       await writeConfig(f, { ...requiredOnlyConfig, [key]: value });
-      const result = run(f, ['run', 'check:classification']);
-      expect(result.code, `${input}\n${result.output}`).toBe(1);
-      expect(result.output, input).toContain(`rein未完了: ${diagnostic}`);
+      expect(() => readConfig(f.repo), input).toThrow(diagnostic);
     }
   });
 });

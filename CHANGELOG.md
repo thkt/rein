@@ -2,6 +2,10 @@
 
 [更新手順](README.md#更新する) · [リリース日と関連PR](https://github.com/thkt/rein/releases) · [過去の検証条件と詳細](https://github.com/thkt/feedback-loop/blob/b10493236f1932f00203186eccad25c50c53d45f/CHANGELOG.md)
 
+**未リリースの変更**
+
+プラグイン名を `setup-rein` から `rein` に変更しました。hook の二重実行を防ぐため、旧プラグインを無効化または削除してから、[更新手順](README.md#更新する)に沿って新しいプラグインを追加してください。導入用スキルの名前は `setup-rein` のままです。
+
 ## 0.8.0
 
 ### 更新のときに確認する点

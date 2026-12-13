@@ -3,7 +3,6 @@ import {
   recordEveryQuality,
   fullReason,
   fullReasonLine,
-  fullRunCases,
 } from './support/quality-records.ts';
 import { expectOutputToContain } from './support/command-output.ts';
 import { expect, test } from 'bun:test';
@@ -11,7 +10,6 @@ import { existsSync } from 'node:fs';
 import { appendFile, mkdir, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import {
-  cliConfig,
   cliFiles,
   config,
   files,
@@ -225,7 +223,7 @@ test('indexが壊れていて、分岐点を求められても変更を読めな
 
 const rerunGuidanceKeepingBaseOption = '再実行: bun run check:affected --base HEAD';
 
-test('導入したブランチでも、--baseで比較元を指定すれば、変更に関わるqualityだけを実行する', async () => {
+test('導入したブランチでも、--baseとREIN_BASEで関連qualityだけを選び、--baseを優先する', async () => {
   await fixture(selection, async (f) => {
     git(f.repo, 'checkout', '-b', 'introduce');
     installed(f);
@@ -242,15 +240,6 @@ test('導入したブランチでも、--baseで比較元を指定すれば、�
     expect(overridden.output).toContain('IMPORT_RAN');
     expect(overridden.output).toContain('quality選択: 1');
     expectNoUnrelated(overridden.output);
-  });
-}, 60000);
-
-test('導入したブランチでも、REIN_BASEで比較元を指定すれば、変更に関わるqualityだけを実行する', async () => {
-  await fixture(selection, async (f) => {
-    git(f.repo, 'checkout', '-b', 'introduce');
-    installed(f);
-    await writeFile(join(f.repo, 'src/imported.ts'), 'export const value = 2;\n');
-    expectSuccess(run(f, ['run', 'check:affected']));
 
     const specified = expectSuccess(run(f, ['run', 'check:affected'], { REIN_BASE: 'HEAD' }));
     expect(specified.output).toContain('比較元: HEAD（REIN_BASEの指定）');
@@ -269,56 +258,34 @@ test('導入したブランチでも、REIN_BASEで比較元を指定すれば�
   });
 }, 60000);
 
-for (const { value, diagnostic, because } of [
-  {
-    value: 'no-such-ref',
-    diagnostic: 'REIN_BASEに指定した参照をGitのcommitとして読めません: no-such-ref',
-  },
-  {
-    value: '',
-    diagnostic: 'REIN_BASEには参照を指定してください',
-    because: '未設定の変数を展開した指定は空になる。既定の比較元へ黙って戻さない',
-  },
-]) {
-  const reason = because === undefined ? '' : `。${because}`;
-  test(`REIN_BASEが「${value}」なら、check:affectedは診断を表示してテスト前に止まる${reason}`, async () => {
-    await installedFixture(selection, async (f) => {
-      await writeFile(join(f.repo, 'src/imported.ts'), 'export const value = 2;\n');
-      const result = expectFailure(run(f, ['run', 'check:affected'], { REIN_BASE: value }));
-      expect(result.output).toContain(diagnostic);
+test('空の比較元、存在しない参照、除外やオプションの指定は収集前に拒否する', async () => {
+  await installedFixture(selection, async (f) => {
+    await writeFile(join(f.repo, 'src/imported.ts'), 'export const value = 2;\n');
+    for (const [args, env, message] of [
+      [[], { REIN_BASE: '' }, 'REIN_BASEには参照を指定してください'],
+      [
+        [],
+        { REIN_BASE: 'no-such-ref' },
+        'REIN_BASEに指定した参照をGitのcommitとして読めません: no-such-ref',
+      ],
+      ...['no-such-ref', '^HEAD', '--all'].map(
+        (ref) =>
+          [
+            ['--base', ref],
+            {},
+            `--baseに指定した参照をGitのcommitとして読めません: ${ref}`,
+          ] as const,
+      ),
+      ...['--base', '--base='].map(
+        (arg) => [[arg], {}, `--baseには参照を指定してください: ${arg}`] as const,
+      ),
+    ] as const) {
+      const result = expectFailure(run(f, ['run', 'check:affected', ...args], env));
+      expect(result.output).toContain(message);
       expect(result.output).not.toMatch(/収集: |IMPORT_RAN|FILE_RAN|UNRELATED_RAN/);
-    });
-  }, 60000);
-}
-
-for (const { args, diagnostic, because } of [
-  {
-    args: ['--base', 'no-such-ref'],
-    diagnostic: '--baseに指定した参照をGitのcommitとして読めません: no-such-ref',
-  },
-  {
-    args: ['--base', '^HEAD'],
-    diagnostic: '--baseに指定した参照をGitのcommitとして読めません: ^HEAD',
-    because: '除外の指定は、gitの検証を通っても比較元にできない',
-  },
-  {
-    args: ['--base', '--all'],
-    diagnostic: '--baseに指定した参照をGitのcommitとして読めません: --all',
-    because: '-で始まる名前を、gitのオプションとして読ませない',
-  },
-  { args: ['--base'], diagnostic: '--baseには参照を指定してください: --base' },
-  { args: ['--base='], diagnostic: '--baseには参照を指定してください: --base=' },
-]) {
-  const reason = because === undefined ? '' : `。${because}`;
-  test(`check:affectedの引数が「${args.join(' ')}」なら、診断を表示してテスト前に止まる${reason}`, async () => {
-    await installedFixture(selection, async (f) => {
-      await writeFile(join(f.repo, 'src/imported.ts'), 'export const value = 2;\n');
-      const result = expectFailure(run(f, ['run', 'check:affected', ...args]));
-      expect(result.output).toContain(diagnostic);
-      expect(result.output).not.toMatch(/収集: |IMPORT_RAN|FILE_RAN|UNRELATED_RAN/);
-    });
-  }, 60000);
-}
+    }
+  });
+});
 
 test('check:affectedは--base以外の引数を読まず、--base=<参照>の形も受け取る', async () => {
   await installedFixture(selection, async (f) => {
@@ -470,43 +437,34 @@ test('REIN_FULL=1なら、依存記録が無くpackage.jsonを変えていても
   );
 }, 60000);
 
-const exemptFiles = {
-  ...cliFiles,
-  '.rein.json': JSON.stringify({ ...cliConfig, ignoredChanges: ['docs/**'] }),
-};
-
-for (const { name, change } of fullRunCases) {
-  test(`${name}ときも、REIN_FULL=1なら全qualityを実行して終了0になる`, async () => {
-    await installedFixture(exemptFiles, async (f) => {
-      await change(f.repo);
+test('変更なしでもassuranceだけの変更でも、REIN_FULL=1ならqualityだけを全件実行する', async () => {
+  await installedFixture(cliFiles, async (f) => {
+    const checkFull = () => {
       const result = expectSuccess(run(f, ['run', 'check:affected'], { REIN_FULL: '1' }));
       expect(fullReasonLine(result.output)).toBe(fullReason);
       expectOutputToContain(result, 'QUALITY_A', 'QUALITY_B', 'quality選択: 2件');
       expect(result.output).not.toContain('ASSURANCE_RAN');
-    });
-  }, 60000);
-}
+    };
+    checkFull();
+    await appendFile(join(f.repo, 'test/assurance.test.ts'), '\n');
+    checkFull();
+  });
+}, 60000);
 
-for (const value of ['true', '0', 'yes']) {
-  test(`REIN_FULLが「${value}」なら、診断を表示してテストを走らせずに止まる`, async () => {
-    await installedFixture(selection, async (f) => {
-      await writeFile(join(f.repo, 'src/imported.ts'), 'export const value = 2;\n');
+test('REIN_FULLの不正値は収集前に拒否し、空白だけなら部分選択する', async () => {
+  await installedFixture(selection, async (f) => {
+    await recordEveryQuality(f, 'quality全件の理由: 未追跡: seed.txt');
+    await writeFile(join(f.repo, 'src/imported.ts'), 'export const value = 2;\n');
+    for (const value of ['true', '0', 'yes']) {
       const result = expectFailure(run(f, ['run', 'check:affected'], { REIN_FULL: value }));
       expect(result.output).toContain(`REIN_FULLに指定できる値は1だけです: ${value}`);
       expect(result.output).not.toMatch(/収集: |IMPORT_RAN|FILE_RAN|UNRELATED_RAN/);
-    });
-  }, 60000);
-}
-
-for (const value of ['', '  ']) {
-  test(`REIN_FULLが${JSON.stringify(value)}なら、指定なしと同じく変更に関わるqualityだけを実行する`, async () => {
-    await installedFixture(selection, async (f) => {
-      await recordEveryQuality(f, 'quality全件の理由: 未追跡: seed.txt');
-      await writeFile(join(f.repo, 'src/imported.ts'), 'export const value = 2;\n');
+    }
+    for (const value of ['', '  ']) {
       const result = expectSuccess(run(f, ['run', 'check:affected'], { REIN_FULL: value }));
       expect(result.output).toContain('IMPORT_RAN');
       expect(result.output).toContain('quality選択: 1');
       expectNoUnrelated(result.output);
-    });
-  }, 60000);
-}
+    }
+  });
+}, 60000);

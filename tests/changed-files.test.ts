@@ -108,7 +108,7 @@ async function installOnMainThenChangeWorkBranchInEveryWay(f: Fixture) {
   await symlink('../docs', join(f.repo, 'src/linked.ts'));
 }
 
-test('分岐点以降に変更した実在するファイルを、指定したコマンドの引数に足して実行する', async () => {
+test('分岐点以降に変更した実在ファイルを渡し、--extの複数指定とpackage scriptでも拡張子で絞る', async () => {
   await fixture(changedFiles, async (f) => {
     await installOnMainThenChangeWorkBranchInEveryWay(f);
     const launchedWithoutPackageScript = expectSuccess(changed(f, []));
@@ -127,18 +127,11 @@ test('分岐点以降に変更した実在するファイルを、指定した�
     ]);
     expectOutputToContain(launchedWithoutPackageScript, '再実行: bun ', 'runtime.mjs changed -- ');
     expectOutputNotToContain(launchedWithoutPackageScript, '再実行: bun run', '比較元:');
-  });
-}, 60000);
+    for (const args of [['--ext', 'tsx'], ['--ext=.tsx']]) {
+      const narrowed = expectSuccess(changed(f, args));
+      expect(executedArgs(narrowed.output), narrowed.output).toEqual(['src/staged.tsx']);
+    }
 
-test('--extで拡張子を絞り、package scriptから呼んでも同じファイルを渡す', async () => {
-  await fixture(changedFiles, async (f) => {
-    await installOnMainThenChangeWorkBranchInEveryWay(f);
-    const withoutLeadingDot = expectSuccess(changed(f, ['--ext', 'tsx']));
-    expect(executedArgs(withoutLeadingDot.output), withoutLeadingDot.output).toEqual([
-      'src/staged.tsx',
-    ]);
-    const assigned = expectSuccess(changed(f, ['--ext=.tsx']));
-    expect(executedArgs(assigned.output), assigned.output).toEqual(['src/staged.tsx']);
     const withTwoExtOptions = expectSuccess(changed(f, ['--ext', '.md', '--ext', '.tsx']));
     expect(executedArgs(withTwoExtOptions.output), withTwoExtOptions.output).toEqual([
       'docs/guide.md',
@@ -164,23 +157,6 @@ test('--extで拡張子を絞り、package scriptから呼んでも同じファ�
 test('Vitestのrepoと同じく実行部をNode.jsで起動しても、変更したファイルをコマンドへ渡す', async () => {
   await fixture(changedFiles, async (f) => {
     await installOnMainThenChangeWorkBranchInEveryWay(f);
-    const result = spawnSync(
-      'node',
-      [
-        'scripts/rein/runtime.mjs',
-        'changed',
-        '--ext',
-        '.tsx',
-        '--',
-        process.execPath,
-        'tools/record-args.ts',
-      ],
-      { cwd: f.repo, encoding: 'utf8', timeout: 30000, env: baseEnv(f) },
-    );
-    const output = result.stdout + result.stderr;
-    expect(result.status, output).toBe(0);
-    expect(executedArgs(output), output).toEqual(['src/staged.tsx']);
-
     const changedParsedByNodeParseArgs = (options: string[]) => {
       const spawned = spawnSync(
         'node',
@@ -196,6 +172,8 @@ test('Vitestのrepoと同じく実行部をNode.jsで起動しても、変更し
       );
       return { code: spawned.status, output: spawned.stdout + spawned.stderr };
     };
+    const result = expectSuccess(changedParsedByNodeParseArgs(['--ext', '.tsx']));
+    expect(executedArgs(result.output), result.output).toEqual(['src/staged.tsx']);
     const overridden = expectSuccess(
       changedParsedByNodeParseArgs(['--base', 'HEAD', '--ext', '.ts']),
     );
@@ -455,7 +433,7 @@ test('REIN_BASEを付けて起動したscriptの中のcheck:affectedとchanged�
   });
 }, 60000);
 
-test('--baseに指定した参照から変更がなければ、commitした変更があってもコマンドを実行せず、どの比較元で0件だったかを表示する', async () => {
+test('--baseで差分がないときと参照が読めないときはコマンドを起動せず、終了値と比較元の表示で区別する', async () => {
   await installedFixture(changedFiles, async (f) => {
     git(f.repo, 'checkout', '-b', 'work');
     await write(f, 'src/committed.ts', 'export const committed = 1;\n');
@@ -464,15 +442,11 @@ test('--baseに指定した参照から変更がなければ、commitした変�
     expect(executedArgs(result.output), result.output).toBeUndefined();
     expect(result.output).toContain('比較元: HEAD（実行時の指定）');
     expect(result.output).toContain('変更したファイルがありません。コマンドを実行しません');
-  });
-}, 60000);
-
-test('--baseに指定した参照をcommitとして読めなければ、コマンドを実行せず、参照を示して非ゼロ終了する', async () => {
-  await installedFixture(changedFiles, async (f) => {
     await write(f, 'src/input.ts', 'export const value = 2;\n');
-    const result = expectFailure(changed(f, ['--base', 'no-such-ref']));
-    expect(executedArgs(result.output), result.output).toBeUndefined();
-    expect(result.output).toContain(
+    const invalid = expectFailure(changed(f, ['--base', 'no-such-ref']));
+    expect(executedArgs(invalid.output), invalid.output).toBeUndefined();
+
+    expect(invalid.output).toContain(
       '--baseに指定した参照をGitのcommitとして読めません: no-such-ref',
     );
   });
@@ -552,72 +526,29 @@ test('コマンドが非ゼロ終了したら、その終了コードを表示�
   });
 }, 60000);
 
-const extMatchingNoPathIsNotSuccessWithZeroTargets =
-  'どのパスにも当たらない拡張子の指定を、対象0件の成功にしない';
-
-for (const { args, diagnostic, because } of [
-  {
-    args: ['changed'],
-    diagnostic:
-      'changedは「changed [--ext <拡張子>] [--base <参照>] [--git-root] -- <コマンド>」の形で呼びます',
-  },
-  {
-    args: ['changed', '--ext', '.ts', '--'],
-    diagnostic:
-      'changedは「changed [--ext <拡張子>] [--base <参照>] [--git-root] -- <コマンド>」の形で呼びます',
-  },
-  {
-    args: ['changed', '--ext', '--', 'true'],
-    diagnostic: 'changedの指定は--ext <拡張子>と--base <参照>と--git-rootだけです: --ext',
-  },
-  {
-    args: ['changed', '--all', '--', 'true'],
-    diagnostic: 'changedの指定は--ext <拡張子>と--base <参照>と--git-rootだけです: --all',
-  },
-  {
-    args: ['changed', '--git-root=yes', '--', 'true'],
-    diagnostic: 'changedの指定は--ext <拡張子>と--base <参照>と--git-rootだけです: --git-root=yes',
-  },
-  {
-    args: ['changed', '--base', '--', 'true'],
-    diagnostic: '--baseには参照を指定してください: --base',
-  },
-  {
-    args: ['changed', '--base', '--ext', '.ts', '--', 'true'],
-    diagnostic: '--baseには参照を指定してください: --base --ext .ts',
-  },
-  {
-    args: ['changed', '--base', 'HEAD', '--ext', '--', 'true'],
-    diagnostic:
-      'changedの指定は--ext <拡張子>と--base <参照>と--git-rootだけです: --base HEAD --ext',
-    because: '--extの値がないときは、--baseがあっても--baseの診断にしない',
-  },
-  {
-    args: ['changed', '--base=', '--', 'true'],
-    diagnostic: '--baseには参照を指定してください: --base=',
-  },
-  {
-    args: ['changed', '--ext', ',', '--', 'true'],
-    diagnostic: '--extには拡張子をカンマ区切りで指定してください: ,',
-    because: extMatchingNoPathIsNotSuccessWithZeroTargets,
-  },
-  {
-    args: ['changed', '--ext', '*.ts', '--', 'true'],
-    diagnostic: '--extには拡張子をカンマ区切りで指定してください: *.ts',
-    because: extMatchingNoPathIsNotSuccessWithZeroTargets,
-  },
-  {
-    args: ['changed', '--ext', 'ts tsx', '--', 'true'],
-    diagnostic: '--extには拡張子をカンマ区切りで指定してください: ts tsx',
-    because: extMatchingNoPathIsNotSuccessWithZeroTargets,
-  },
-]) {
-  const reason = because === undefined ? '' : `。${because}`;
-  test(`changedの引数が「${args.slice(1).join(' ')}」なら、診断を表示して止まる${reason}`, async () => {
-    await installedFixture(changedFiles, async (f) => {
-      await write(f, 'src/input.ts', 'export const value = 2;\n');
-      const result = expectFailure(run(f, ['scripts/rein/runtime.mjs', ...args]));
-      expect(result.output).toContain(diagnostic);
-    });
-  }, 60000);
-}
+test('changedは--extの値の欠落を--baseのエラーと区別し、不正な拡張子を対象0件として通さない', async () => {
+  await installedFixture(changedFiles, async (f) => {
+    await write(f, 'src/input.ts', 'export const value = 2;\n');
+    const usage =
+      'changedは「changed [--ext <拡張子>] [--base <参照>] [--git-root] -- <コマンド>」の形で呼びます';
+    const invalid = 'changedの指定は--ext <拡張子>と--base <参照>と--git-rootだけです';
+    const base = '--baseには参照を指定してください';
+    const ext = '--extには拡張子をカンマ区切りで指定してください';
+    const reject = (args: string[], diagnostic: string) => {
+      const result = run(f, ['scripts/rein/runtime.mjs', 'changed', ...args]);
+      expect(result.code, JSON.stringify({ args, output: result.output })).toBe(1);
+      expect(result.output, JSON.stringify(args)).toContain(diagnostic);
+    };
+    reject([], usage);
+    reject(['--ext', '.ts', '--'], usage);
+    for (const options of [['--ext'], ['--all'], ['--git-root=yes'], ['--base', 'HEAD', '--ext']]) {
+      reject([...options, '--', 'true'], `${invalid}: ${options.join(' ')}`);
+    }
+    for (const options of [['--base'], ['--base', '--ext', '.ts'], ['--base=']]) {
+      reject([...options, '--', 'true'], `${base}: ${options.join(' ')}`);
+    }
+    for (const value of [',', '*.ts', 'ts tsx']) {
+      reject(['--ext', value, '--', 'true'], `${ext}: ${value}`);
+    }
+  });
+});

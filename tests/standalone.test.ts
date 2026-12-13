@@ -1,3 +1,4 @@
+import fc from 'fast-check';
 import { expect, test } from 'bun:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
@@ -43,7 +44,7 @@ test('プラグインのスキルは、ディレクトリごとにSKILL.mdを持
 });
 
 test('プラグインのhooks.jsonは、Bashの前と後と失敗の後にhooks/commit-hook.mjsを起こし、600秒の時間切れと異常終了でBashを止めるhookを1つずつ持つ', async () => {
-  const pluginRoot = join(repoRoot, 'plugins/setup-rein');
+  const pluginRoot = join(repoRoot, 'plugins/rein');
   const hooks: unknown = JSON.parse(await readFile(join(pluginRoot, 'hooks/hooks.json'), 'utf8'));
   assert(isRecord(hooks) && isRecord(hooks.hooks));
   expect(Object.keys(hooks.hooks).toSorted()).toEqual([
@@ -115,21 +116,31 @@ test('変更履歴の先頭のバージョンはプラグインのバージョ�
   expect(latest).toBe(`## ${pluginManifest().version}`);
 });
 
-for (const { version, expected } of [
-  { version: '1.4.3', expected: false },
-  { version: '1.4.4', expected: false },
-  { version: '1.4.5', expected: true },
-  { version: '1.10.0', expected: true },
-  { version: '2.0.0', expected: true },
-  { version: '0.9.9', expected: false },
-  { version: '1.5.0-canary.1', expected: true },
-  { version: undefined, expected: false },
-  { version: 'unknown', expected: false },
-]) {
-  test(`バージョン${String(version)}は1.4.5以上の判定が${String(expected)}になる`, () => {
-    expect(versionAtLeast(version, '1.4.5')).toBe(expected);
-  });
-}
+test('版の比較は数値3組の順に従い、接尾辞を無視して不明な版を拒否する', () => {
+  const part = fc.integer({ min: 0, max: 999 });
+  fc.assert(
+    fc.property(part, part, part, part, part, part, (a, b, c, x, y, z) => {
+      const minimum = [x, y, z].join('.');
+      expect(versionAtLeast([a, b, c].join('.'), minimum)).toBe(
+        a * 1_000_000 + b * 1000 + c >= x * 1_000_000 + y * 1000 + z,
+      );
+      expect(versionAtLeast(minimum + '-canary.1', minimum)).toBe(true);
+    }),
+    {
+      examples: [
+        [1, 4, 4, 1, 4, 5],
+        [1, 4, 5, 1, 4, 5],
+        [1, 10, 0, 1, 4, 5],
+        [1, 5, 0, 1, 4, 5],
+        [0, 9, 9, 1, 4, 5],
+        [2, 0, 0, 1, 4, 5],
+      ],
+    },
+  );
+  for (const invalid of [undefined, 'unknown', '1.4']) {
+    expect(versionAtLeast(invalid, '1.4.5')).toBe(false);
+  }
+});
 
 test('Node.jsで起動すると、必要なバージョンと現在のバージョンを示してrepoを変更しない', async () => {
   await fixture(files, async (f) => {
@@ -178,21 +189,26 @@ test('applyの案内だけで導入し、check:feedbackで失敗と修正を確�
   });
 });
 
-for (const args of [['--help'], ['-h'], ['apply', '--help']]) {
-  test(`「${args.join(' ')}」は操作と引数の一覧を表示して終了0になり、repoを要求しない`, async () => {
-    const result = spawnSync(process.execPath, [setup, ...args], { encoding: 'utf8' });
-    expect(result.status, result.stderr).toBe(0);
-    expect(result.stdout).toStartWith('使い方: bun setup.mjs <操作> --repo ');
-    expect(result.stdout).toMatch(/^  inspect /m);
-    expect(result.stdout).toMatch(/^  install /m);
-    expect(result.stdout).toMatch(/^  apply /m);
-    expect(result.stdout).toMatch(/^  compare-tests /m);
-    expect(result.stdout).toMatch(/^  test-targets /m);
-    expect(result.stdout).toContain('--package <oxlint|oxfmt|fallow>@<バージョン>');
-    expect(result.stdout).toContain('--feedback-command <check:feedbackに設定する診断用コマンド>');
-    expect(result.stderr).toBe('');
-  });
+function setupHelp(...args: string[]) {
+  const result = spawnSync(process.execPath, [setup, ...args], { encoding: 'utf8' });
+  expect(result.status, result.stderr).toBe(0);
+  expect(result.stderr).toBe('');
+  return result.stdout;
 }
+
+test('セットアップのヘルプは--help・-h・apply --helpのどれでもrepo不要で同じ操作と引数を示す', () => {
+  const usage = setupHelp('--help');
+  expect(setupHelp('-h')).toBe(usage);
+  expect(setupHelp('apply', '--help')).toBe(usage);
+  expect(usage).toStartWith('使い方: bun setup.mjs <操作> --repo ');
+  expect(usage).toMatch(/^  inspect /m);
+  expect(usage).toMatch(/^  install /m);
+  expect(usage).toMatch(/^  apply /m);
+  expect(usage).toMatch(/^  compare-tests /m);
+  expect(usage).toMatch(/^  test-targets /m);
+  expect(usage).toContain('--package <oxlint|oxfmt|fallow>@<バージョン>');
+  expect(usage).toContain('--feedback-command <check:feedbackに設定する診断用コマンド>');
+});
 
 test('inspectは比較元の候補を既定ブランチから示し、決められなければnullと、決められない理由を返す', async () => {
   await fixture(files, async (f) => {
@@ -341,49 +357,25 @@ function compareTests(f: Fixture, paths: string[]) {
   return run(f, [setup, 'compare-tests', '--repo', f.repo, '--', 'bun', 'test', ...paths]);
 }
 
-for (const { scenario, paths, missing, extra, code, additions } of [
-  { scenario: 'matched', paths: ['./test'], missing: [], extra: [], code: 0, additions: {} },
-  {
-    scenario: 'missing',
-    paths: ['./test/a.test.ts'],
-    missing: ['test/nested/b.test.ts'],
-    extra: [],
-    code: 1,
-    additions: {},
-  },
-  {
-    scenario: 'extra',
-    paths: ['./test', './src'],
-    missing: [],
-    extra: ['src/e.test.ts'],
-    code: 1,
-    additions: {},
-  },
-  {
-    scenario: 'empty',
-    paths: ['./test'],
-    missing: ['test/empty.test.ts'],
-    extra: [],
-    code: 1,
-    additions: { 'test/empty.test.ts': 'export const empty = 1;\n' },
-  },
-]) {
-  test(`compare-testsは通常checkの実行ファイルと一覧を照合する: ${scenario}`, async () => {
-    await fixture({ ...builtinFiles, ...additions }, async (f) => {
+test('compare-testsは一致・不足・余分なファイルを区別し、失敗したテストも実行済み、空ファイルは未実行に数える', async () => {
+  await fixture(builtinFiles, async (f) => {
+    const check = (paths: string[], missing: string[], extra: string[]) => {
       const result = compareTests(f, paths);
-      expect(result.code, result.output).toBe(code);
+      expect(result.code, result.output).toBe(missing.length + extra.length === 0 ? 0 : 1);
       expect(JSON.parse(result.stdout)).toEqual({ missing, extra });
-    });
-  });
-}
-
-test('compare-testsはテストが失敗しても、実行したファイルと一覧を照合し、失敗の出力を表示する', async () => {
-  const failing =
-    "import { test } from 'bun:test'; test('failed', () => { throw new Error('EXPECTED_FAILURE'); });\n";
-  await fixture({ ...builtinFiles, 'test/a.test.ts': failing }, async (f) => {
-    const result = expectSuccess(compareTests(f, ['./test']));
-    expect(JSON.parse(result.stdout)).toEqual({ missing: [], extra: [] });
-    expect(result.stderr).toContain('EXPECTED_FAILURE');
+      return result;
+    };
+    check(['./test'], [], []);
+    check(['./test/a.test.ts'], ['test/nested/b.test.ts'], []);
+    check(['./test', './src'], [], ['src/e.test.ts']);
+    await writeFile(
+      join(f.repo, 'test/a.test.ts'),
+      "import { test } from 'bun:test'; test('failed', () => { throw new Error('EXPECTED_FAILURE'); });\n",
+    );
+    expect(check(['./test'], [], []).stderr).toContain('EXPECTED_FAILURE');
+    await writeFile(join(f.repo, 'test/a.test.ts'), passing);
+    await writeFile(join(f.repo, 'test/empty.test.ts'), 'export const empty = 1;\n');
+    check(['./test'], ['test/empty.test.ts'], []);
   });
 });
 
@@ -462,7 +454,7 @@ function buildGenerated(root: string) {
   expect(built.code, built.stderr).toBe(0);
 }
 
-const skillPath = 'plugins/setup-rein/skills/setup-rein';
+const skillPath = 'plugins/rein/skills/setup-rein';
 
 test('並行ビルドの成功・失敗は呼出し元の作業ディレクトリと相対パスの解決を変えない', async () => {
   await withBuildCheckout(async (root) => {
@@ -473,7 +465,7 @@ test('並行ビルドの成功・失敗は呼出し元の作業ディレクト�
       import { generate, generateCommitHook } from './scripts/build.ts';
       const root = process.cwd();
       const skill = join(root, '${skillPath}');
-      const hook = readFileSync('plugins/setup-rein/hooks/commit-hook.mjs', 'utf8');
+      const hook = readFileSync('plugins/rein/hooks/commit-hook.mjs', 'utf8');
       const caller = realpathSync(process.env.TMPDIR || '/tmp');
       const project = join(root, 'caller');
       mkdirSync(project);
@@ -546,14 +538,12 @@ test('生成物が正本と食い違うと、checkは書き換えずに食い違
     await writeFile(join(root, skillPath, 'scripts/runtime.mjs'), '// 手で編集した\n');
     await writeFile(join(root, skillPath, 'scripts/extra.mjs'), '\n');
     await writeFile(join(root, skillPath, 'SKILL.md'), '新しい手順\n');
-    await writeFile(join(root, 'plugins/setup-rein/hooks/commit-hook.mjs'), '// 手で編集した\n');
+    await writeFile(join(root, 'plugins/rein/hooks/commit-hook.mjs'), '// 手で編集した\n');
     const checked = build(root, '--check');
     expect(checked.code).toBe(1);
     const checkedLines = checked.stderr.split('\n');
     expect(checkedLines).toContain('正本と食い違う生成物: scripts/runtime.mjs');
-    expect(checkedLines).toContain(
-      '正本と食い違う生成物: plugins/setup-rein/hooks/commit-hook.mjs',
-    );
+    expect(checkedLines).toContain('正本と食い違う生成物: plugins/rein/hooks/commit-hook.mjs');
     expect(checkedLines).toContain('生成対象外のファイル: scripts/extra.mjs');
     expect(checkedLines).toContain(
       '生成物が正本と一致しません。bun run build:reinで再生成してください',
@@ -569,11 +559,17 @@ test('生成物が正本と食い違うと、checkは書き換えずに食い違
   });
 });
 
-test('導入版が生成物と食い違うと、checkは導入版を書かずに、食い違うパスと再生成のコマンドを示して失敗する', async () => {
+test('checkは導入版の変更・欠落を報告するだけで、再生成は未commitの変更と欠落を直して対象外のファイルを残す', async () => {
   await withBuildCheckout(async (root) => {
     buildGenerated(root);
-    await writeFile(join(root, 'scripts/rein/runtime.mjs'), '// 手で編集した\n');
-    await rm(join(root, 'scripts/rein/record-modules.ts'));
+    const runtime = join(root, 'scripts/rein/runtime.mjs');
+    const recordModules = join(root, 'scripts/rein/record-modules.ts');
+    const expectedRuntime = await readFile(runtime, 'utf8');
+    const expectedRecordModules = await readFile(recordModules, 'utf8');
+    await writeFile(runtime, '// 手で編集した\n');
+    await rm(recordModules);
+
+    expect(git(root, 'status', '--porcelain', '--', 'scripts/rein/runtime.mjs')).not.toBe('');
     const checked = build(root, '--check');
     expect(checked.code).toBe(1);
     const checkedLines = checked.stderr.split('\n');
@@ -584,53 +580,17 @@ test('導入版が生成物と食い違うと、checkは導入版を書かずに
       '// 手で編集した\n',
     );
     expect(existsSync(join(root, 'scripts/rein/record-modules.ts'))).toBe(false);
-  });
-});
-
-test('生成物に無い導入版のファイルを、checkなしの再生成は消さずに残す', async () => {
-  await withBuildCheckout(async (root) => {
-    buildGenerated(root);
     const extra = join(root, 'scripts/rein/extra.mjs');
     await writeFile(extra, '// 生成物に無い\n');
 
     const regenerated = build(root);
     expect(regenerated.code, regenerated.stderr).toBe(0);
     expect(await readFile(extra, 'utf8')).toBe('// 生成物に無い\n');
-  });
-});
-
-test('checkなしの再生成は、食い違う導入版と消えた導入版を生成物から書き、続くcheckは成功する', async () => {
-  await withBuildCheckout(async (root) => {
-    buildGenerated(root);
-    const runtime = join(root, 'scripts/rein/runtime.mjs');
-    const recordModules = join(root, 'scripts/rein/record-modules.ts');
-    const expectedRuntime = await readFile(runtime, 'utf8');
-    const expectedRecordModules = await readFile(recordModules, 'utf8');
-    await writeFile(runtime, '// 手で編集した\n');
-    await rm(recordModules);
-
-    const regenerated = build(root);
-    expect(regenerated.code, regenerated.stderr).toBe(0);
     const lines = regenerated.stderr.split('\n');
     expect(lines).toContain('生成: scripts/rein/runtime.mjs');
     expect(lines).toContain('生成: scripts/rein/record-modules.ts');
     expect(await readFile(runtime, 'utf8')).toBe(expectedRuntime);
     expect(await readFile(recordModules, 'utf8')).toBe(expectedRecordModules);
     expect(build(root, '--check')).toEqual({ code: 0, stderr: '' });
-  });
-});
-
-test('導入版に未commitの変更があっても、checkなしの再生成は止まらずに生成物の中身で書く', async () => {
-  await withBuildCheckout(async (root) => {
-    buildGenerated(root);
-    const runtime = join(root, 'scripts/rein/runtime.mjs');
-    const expectedRuntime = await readFile(runtime, 'utf8');
-    await writeFile(runtime, '// 未commitの変更\n');
-    expect(git(root, 'status', '--porcelain', '--', 'scripts/rein/runtime.mjs')).not.toBe('');
-
-    const regenerated = build(root);
-    expect(regenerated.code, regenerated.stderr).toBe(0);
-    expect(regenerated.stderr.split('\n')).toContain('生成: scripts/rein/runtime.mjs');
-    expect(await readFile(runtime, 'utf8')).toBe(expectedRuntime);
   });
 });

@@ -1,3 +1,6 @@
+import { rm, symlink, writeFile } from 'node:fs/promises';
+import { openVerified, verifiedPath } from '../src/records.ts';
+import { fixture } from './support/runner-affected.ts';
 import { expect, test } from 'bun:test';
 import fc from 'fast-check';
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
@@ -15,7 +18,16 @@ const notQualityTest = 'tests/elsewhere.test.ts';
 const sources = ['src/one.ts', 'src/two.ts'];
 const missing = 'src/gone.ts';
 const ancestorLockfile = '../bun.lock';
-const fullInputs = ['package.json', 'config/shared.json', ancestorLockfile];
+const globals = [
+  'package.json',
+  'tsconfig.json',
+  '.rein.json',
+  'scripts/rein/input.ts',
+  'bun.lock',
+  'package-lock.json',
+  'pnpm-lock.yaml',
+];
+const fullInputs = [...globals, 'config/shared.json', ancestorLockfile];
 const ignored = 'docs/note.md';
 const mutantsRecord = 'mutator.accepted.json';
 const candidates = [
@@ -31,7 +43,7 @@ const existing = new Set([
   ...quality,
   ...assurance,
   ...sources,
-  'package.json',
+  ...globals,
   'config/shared.json',
   mutantsRecord,
 ]);
@@ -41,6 +53,7 @@ const qualitySubset = fc.subarray(quality);
 const optionalQualitySubset = fc.option(qualitySubset, { nil: undefined });
 
 const input = fc.record({
+  forced: fc.constantFrom(false, false, false, true),
   runner: fc.constantFrom('bun' as const, 'vitest' as const),
   changed: fc.oneof(fc.constant<string[]>([mutantsRecord]), fc.shuffledSubarray(candidates)),
   untracked: fc.subarray(candidates),
@@ -56,7 +69,7 @@ const input = fc.record({
   fullRunReason: fc.option(fc.constant('依存記録を使えない'), { nil: undefined }),
   failing: fc.option(fc.subarray([...quality, notQualityTest]), { nil: undefined }),
   reach: fc.record({
-    reached: fc.option(fc.tuple(...candidates.map(() => optionalQualitySubset)), {
+    reached: fc.option(fc.dictionary(fc.constantFrom(...candidates), qualitySubset), {
       nil: undefined,
     }),
     alwaysSelected: optionalQualitySubset,
@@ -75,21 +88,10 @@ function reachability({
   reachingOnlyAssurance,
 }: Input['reach']) {
   return {
-    ...(reached === undefined
-      ? {}
-      : {
-          reached: new Map(
-            candidates.flatMap((path, index) => {
-              const files = reached[index];
-              return files === undefined ? [] : [[path, files] as const];
-            }),
-          ),
-        }),
-    ...(alwaysSelected === undefined ? {} : { alwaysSelected }),
-    ...(unrecorded === undefined ? {} : { unrecorded }),
-    ...(reachingOnlyAssurance === undefined
-      ? {}
-      : { reachingOnlyAssurance: new Set(reachingOnlyAssurance) }),
+    reached: reached && new Map(Object.entries(reached)),
+    alwaysSelected,
+    unrecorded,
+    reachingOnlyAssurance: reachingOnlyAssurance && new Set(reachingOnlyAssurance),
   };
 }
 
@@ -107,11 +109,12 @@ function expectedOf(generated: Input) {
     !declared(path) &&
     !existing.has(path) &&
     !verified.includes(path);
-  const fullRunKnown = changed.some((path) => fullCause(path) || missingCause(path));
+  const inputs = generated.forced ? [] : changed.filter(fullCause);
+  const deleted = generated.forced ? [] : changed.filter(missingCause);
+  const fullRunKnown = inputs.length + deleted.length > 0;
   const reach = generated.reach;
   const returned = !(fullRunKnown && reach.omittedWhenFullRunKnown);
-  const reachedBy = (path: string) =>
-    returned ? (reach.reached?.[candidates.indexOf(path)] ?? []) : [];
+  const reachedBy = (path: string) => (returned ? (reach.reached?.[path] ?? []) : []);
   const always = returned ? (reach.alwaysSelected ?? reach.unrecorded ?? []) : [];
   const reachedQuality = (path: string) =>
     [...direct(path), ...reachedBy(path)].filter((file) => quality.includes(file));
@@ -125,10 +128,62 @@ function expectedOf(generated: Input) {
   const unreached = changed.filter((path) => reachedQuality(path).length === 0);
   const chosen = new Set([...changed.flatMap(reachedQuality), ...always, ...failing]);
   const all =
+    generated.forced ||
     fullRunKnown ||
     generated.fullRunReason !== undefined ||
     unreached.some((path) => !exempt(path));
-  return { all, files: all ? quality : quality.filter((file) => chosen.has(file)) };
+  const files = all ? quality : quality.filter((file) => chosen.has(file));
+  if (all) {
+    return { kind: 'all', files, inputs, deleted } as const;
+  }
+  if (files.length) {
+    return { kind: 'some', files } as const;
+  }
+  return { kind: unreached.length ? 'exempt' : 'none', files } as const;
+}
+
+function examples(runner: Input['runner']): [Input][] {
+  const base: Input = {
+    runner,
+    forced: true,
+    changed: [],
+    untracked: [],
+    verified: [],
+    outside: [],
+    dependencies: [],
+    fullRunReason: undefined,
+    failing: undefined,
+    reach: {
+      reached: {},
+      alwaysSelected: [],
+      unrecorded: [],
+      reachingOnlyAssurance: [],
+      omittedWhenFullRunKnown: false,
+    },
+  };
+  return [
+    [{ ...base, forced: false, changed: [missing] }],
+    [
+      {
+        ...base,
+        forced: false,
+        changed: [ignored],
+        dependencies: [{ inputs: [ignored], tests: quality }],
+      },
+    ],
+    [{ ...base, forced: false, changed: [missing], verified: [missing] }],
+    ...[ignored, mutantsRecord, ...assurance].map((path): [Input] => [
+      { ...base, changed: [path] },
+    ]),
+    ...globals.map((path): [Input] => [
+      {
+        ...base,
+        forced: false,
+        changed: [path],
+        dependencies: [{ inputs: [path], tests: quality.slice(0, 1) }],
+      },
+    ]),
+  ];
 }
 
 test('変更が届くqualityはすべて選ばれ、届く先の分からない変更があれば全件が選ばれる', async () => {
@@ -164,13 +219,11 @@ test('変更が届くqualityはすべて選ばれ、届く先の分からない�
               existingAncestorLockfiles: [ancestorLockfile],
             },
             verified: new Set(generated.verified),
-            fullRunRequested: false,
+            fullRunRequested: generated.forced,
           },
           {
-            ...(generated.fullRunReason === undefined
-              ? {}
-              : { fullRunReason: generated.fullRunReason }),
-            ...(generated.failing === undefined ? {} : { failing: new Set(generated.failing) }),
+            fullRunReason: generated.fullRunReason,
+            failing: new Set(generated.failing),
             reach(_changes, fullRunKnown) {
               return Promise.resolve(
                 fullRunKnown && generated.reach.omittedWhenFullRunKnown
@@ -182,12 +235,94 @@ test('変更が届くqualityはすべて選ばれ、届く先の分からない�
         );
         const expected = expectedOf(generated);
         const files = 'files' in selected ? selected.files : [];
-        expect(selected.kind === 'all').toBe(expected.all);
+        expect(selected.kind).toBe(expected.kind);
+        if (selected.kind === 'all' && expected.kind === 'all') {
+          expect(selected.reasons.deleted).toEqual(expected.deleted);
+          expect(selected.reasons.inputs).toEqual(expected.inputs);
+        }
+        if (generated.forced && selected.kind === 'all') {
+          expect(selected.reasons.record).toBe('REIN_FULLの指定');
+          expect([
+            ...selected.reasons.deleted,
+            ...selected.reasons.unreached,
+            ...selected.reasons.untracked,
+          ]).toEqual([]);
+        }
         expect(files).toEqual(expected.files);
       }),
-      { numRuns: 20_000 },
+      { numRuns: 30_000, examples: [...examples('bun'), ...examples('vitest')] },
     );
   } finally {
     rmSync(root, { recursive: true, force: true });
   }
+});
+
+test('全件確認の記録は削除と復元を含め、最後に保存した分岐点・実行条件・パス別の内容が一致するときだけ使える', async () => {
+  await fixture({ 'src/one.ts': 'start' }, async ({ repo }) => {
+    const loop = 'src/loop';
+    await symlink('loop', join(repo, loop));
+    const content = fc.constantFrom('one', 'two', null);
+    const step = fc.record({
+      base: fc.boolean(),
+      config: fc.boolean(),
+      inputs: fc.tuple(content, content),
+      save: fc.boolean(),
+    });
+    const deleted: typeof step extends fc.Arbitrary<infer Value> ? Value : never = {
+      base: true,
+      config: true,
+      inputs: [null, 'one'],
+      save: true,
+    };
+    await fc.assert(
+      fc.asyncProperty(fc.array(step, { minLength: 2, maxLength: 10 }), async (steps) => {
+        await rm(verifiedPath(repo), { force: true });
+        let saved: (typeof steps)[number] | undefined;
+        for (const event of steps) {
+          await writeFile(join(repo, 'package.json'), JSON.stringify({ private: event.config }));
+          for (const [index, file] of sources.entries()) {
+            const value = event.inputs[index];
+            if (value === null) {
+              await rm(join(repo, file), { force: true });
+            } else {
+              await writeFile(join(repo, file), String(value));
+            }
+          }
+          const state = openVerified(repo, {
+            gitRootPath: repo,
+            mergeBaseCommit: String(event.base),
+            changedInRootAndAncestorLockfiles: [...sources, loop],
+            otherChangedOutsideRoot: [],
+            untracked: [],
+            changedAncestorLockfiles: [],
+            existingAncestorLockfiles: [],
+          });
+          const expected = sources.filter(
+            (_, i) =>
+              saved?.base === event.base &&
+              saved.config === event.config &&
+              saved.inputs[i] === event.inputs[i],
+          );
+          expect(state.unchanged).toEqual(new Set(expected));
+          if (event.save) {
+            state.save();
+            expect(await Bun.file(verifiedPath(repo)).text()).not.toContain(loop);
+            saved = event;
+          }
+        }
+      }),
+      {
+        examples: [
+          [
+            [
+              deleted,
+              { ...deleted, save: false },
+              { ...deleted, inputs: ['one', 'one'], save: false },
+              deleted,
+            ],
+          ],
+        ],
+      },
+    );
+  });
 });

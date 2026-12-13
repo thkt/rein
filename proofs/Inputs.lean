@@ -124,3 +124,29 @@ theorem path_alone_conflates_owners :
     a.path = b.path ∧ add (fun _ => false) a b = false := by decide
 
 end Recorder
+
+namespace GitPaths
+
+def stripLF (s : Path) := if s.getLast? = some '\n' then s.dropLast else s
+
+theorem path_roundtrip (p : Path) : stripLF (p ++ ['\n']) = p := by
+  simp [stripLF]
+
+theorem old_trim_alias :
+    trimEnd ['w', ' ', '\n'] = trimEnd ['w', '\n'] ∧
+    stripLF ['w', ' ', '\n'] ≠ stripLF ['w', '\n'] := by decide
+
+theorem line_delimiter_collision :
+    ['x','\n','y','\n'] = ['x','\n'] ++ ['y','\n'] ∧
+    ['x','\n','y','\x00'] ≠ ['x','\x00'] ++ ['y','\x00'] := by decide
+
+theorem read_nul (p rest : Path) (valid : '\x00' ∉ p) :
+    (p ++ '\x00' :: rest).takeWhile (· != '\x00') = p := by
+  induction p with
+  | nil => simp
+  | cons c cs ih =>
+    simp only [List.mem_cons, not_or] at valid
+    have h : c ≠ '\x00' := Ne.symm valid.1
+    simp [h, ih valid.2]
+
+end GitPaths

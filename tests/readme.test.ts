@@ -101,9 +101,17 @@ test('READMEは導入と更新のコマンドをmarketplaceの定義どおりに
   const plugins: unknown[] = marketplace.plugins;
   const [plugin] = plugins;
   assert(isRecord(plugin));
+  expect(plugin).toMatchObject({ name: 'rein', source: './plugins/rein' });
+  const manifest: unknown = JSON.parse(
+    await readFile(join(repoRoot, String(plugin.source), '.claude-plugin/plugin.json'), 'utf8'),
+  );
+  expect(manifest).toMatchObject({ name: plugin.name });
   const readme = await readFile(join(repoRoot, 'README.md'), 'utf8');
   const id = `${String(plugin.name)}@${String(marketplace.name)}`;
   for (const command of [
+    'agy plugin install ./rein/plugins/rein',
+    '/rein:setup-rein',
+    '/rein:improve-tests',
     `claude plugin install ${id}`,
     `codex plugin add ${id}`,
     `claude plugin marketplace update ${String(marketplace.name)}`,

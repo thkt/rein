@@ -194,27 +194,27 @@ function planGeneratedFiles(
   );
   const version =
     mode === 'update' ? generatedVersion(generated.get(runtimePath) ?? '') : undefined;
-  const newer = Array.from(
-    mode === 'update' ? changedPlacements(root, generated) : [],
-    ({ path, previous, body }) => {
-      const placed = generatedVersion(previous ?? '');
-      const bundled = generatedVersion(body);
-      return placed !== undefined &&
-        placed !== '' &&
-        bundled !== undefined &&
-        bundled !== '' &&
-        !versionAtLeast(bundled, placed)
-        ? `${path}（${placed}）`
-        : undefined;
-    },
-  ).filter((path) => path !== undefined);
+  const newer: string[] = [];
   const updates = new Map<string, string>();
   const conflicts: string[] = [];
   for (const { path, previous, body } of changedPlacements(root, generated)) {
+    const placed = mode === 'update' ? generatedVersion(previous ?? '') : undefined;
+    const bundled = generatedVersion(body);
+    if (placed !== undefined && bundled !== undefined && !versionAtLeast(bundled, placed)) {
+      newer.push(`${path}（${placed}）`);
+      continue;
+    }
     if (
       previous !== undefined &&
       (mode === 'apply' ||
-        gitOutput(root, ['status', '--porcelain', '--untracked-files=all', '--', path]) !== '')
+        gitOutput(root, [
+          'status',
+          '--porcelain',
+          '--untracked-files=all',
+          '--ignored',
+          '--',
+          path,
+        ]) !== '')
     ) {
       conflicts.push(path);
     } else {
@@ -229,7 +229,7 @@ function planGeneratedFiles(
     conflicts.length === 0,
     mode === 'apply'
       ? `配置済みファイルと衝突しています: ${conflicts.join(', ')}`
-      : `未コミットの変更または未追跡のファイルがあるため、どのファイルも更新しません。コミットするか変更を戻してから再実行してください: ${conflicts.join(', ')}`,
+      : `未コミットの変更または未追跡のファイルがあるため、どのファイルも更新しません。Gitが無視するファイルは退避し、ほかの変更はコミットまたは退避してから再実行してください: ${conflicts.join(', ')}`,
   );
   return { updates, version };
 }
