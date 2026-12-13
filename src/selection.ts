@@ -7,15 +7,16 @@ import type { Run } from './command.ts';
 import { matchesAny, isAssurance, mutantsRecordFile } from './config.ts';
 import type { FeedbackConfig } from './config.ts';
 
-export type QualityRunInput = {
+export type SelectionInput = {
   root: string;
   config: FeedbackConfig;
   quality: string[];
   changes: AffectedChanges;
-  run: Run;
   verified: Set<string>;
   fullRunRequested: boolean;
 };
+
+export type QualityRunInput = SelectionInput & { run: Run };
 
 export type Change = {
   path: string;
@@ -37,7 +38,7 @@ type Source = {
 
 type Selection = Awaited<ReturnType<typeof selectQuality>>;
 
-async function classifyInputs(ctx: QualityRunInput, source: Source) {
+async function classifyInputs(ctx: SelectionInput, source: Source) {
   const { root, quality, changes, config, verified, fullRunRequested } = ctx;
   const tests = new Set(quality);
   const globals = [...fullRunGlobs, ...config.globalChanges];
@@ -82,7 +83,7 @@ async function classifyInputs(ctx: QualityRunInput, source: Source) {
   return { requests, reasons, fullRun, reach };
 }
 
-export async function selectQuality(ctx: QualityRunInput, source: Source) {
+export async function selectQuality(ctx: SelectionInput, source: Source) {
   const { config, quality, changes: affected, verified } = ctx;
   const { requests, reasons, fullRun, reach } = await classifyInputs(ctx, source);
   const exemptWhenUnreached = {

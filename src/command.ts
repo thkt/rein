@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { spawn, spawnSync, type SpawnOptions } from 'node:child_process';
 import { constants } from 'node:os';
+import { fileURLToPath } from 'node:url';
 import type { Readable } from 'node:stream';
 import { assertObject, errorMessage, hasErrorCode, stringRecord } from './values.ts';
 
@@ -67,7 +68,10 @@ const sigkillAfterCancelMs = 1000;
 
 export const pipeCloseWaitMs = 1000;
 
-export function commandRunner(runtime: string, retryCommand: string) {
+export function commandRunner(retryCommand: string) {
+  const runtime = fileURLToPath(
+    new URL(import.meta.url.endsWith('.ts') ? './runtime.ts' : './runtime.mjs', import.meta.url),
+  );
   return async (argv: string[], options: Partial<CommandOptions> = {}) => {
     assert(argv[0] !== undefined && argv[0] !== '', '実行コマンドがありません');
     const {

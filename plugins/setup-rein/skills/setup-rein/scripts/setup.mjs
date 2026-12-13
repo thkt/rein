@@ -559,6 +559,7 @@ function readBunSuites(text, root) {
 import assert7 from "assert/strict";
 import { spawn, spawnSync as spawnSync2 } from "child_process";
 import { constants } from "os";
+import { fileURLToPath } from "url";
 function isSignal(value) {
   return typeof value === "string" && Object.hasOwn(constants.signals, value);
 }
@@ -583,7 +584,8 @@ var reportedFailureExitCode = 79, cancellationSignals = [
   "SIGTERM",
   "SIGHUP"
 ], sigkillAfterCancelMs = 1000, pipeCloseWaitMs = 1000;
-function commandRunner(runtime, retryCommand) {
+function commandRunner(retryCommand) {
+  const runtime = fileURLToPath(new URL(import.meta.url.endsWith(".ts") ? "./runtime.ts" : "./runtime.mjs", import.meta.url));
   return async (argv, options = {}) => {
     assert7(argv[0] !== void 0 && argv[0] !== "", "\u5B9F\u884C\u30B3\u30DE\u30F3\u30C9\u304C\u3042\u308A\u307E\u305B\u3093");
     const {
@@ -1184,7 +1186,7 @@ ${feedbackExample(inspected.packageManager)}`);
     root,
     "--feedback-command",
     feedback
-  ].map(shellQuote).join(" "), run = setupRunner(retryCommand);
+  ].map(shellQuote).join(" "), run = commandRunner(retryCommand);
   await classification(root, config, run);
   const commands = reconcileCommands(config, inspected.scripts, feedback), { updates } = planGeneratedFiles(root, config, inspected.packageManager, "apply"), current = needsMutator(config, inspected) ? addDevDependencies(root, inspected.packageManager, [[mutator, "0.5.8"]]) : inspected, nextPackage = { ...current.pkg, scripts: { ...current.scripts, ...commands } };
   if (JSON.stringify(nextPackage) !== JSON.stringify(current.pkg))
@@ -1213,7 +1215,7 @@ async function compareTests(root, argv) {
   assert11(argv[0] === "bun" && argv.includes("test"), "--\u306E\u5F8C\u306Bbun test\u306Eargv\u304C\u5FC5\u8981\u3067\u3059");
   const config = readConfig(root);
   assert11(config.runner === "bun", "compare-tests\u306FBun\u3060\u3051\u3067\u4F7F\u7528\u3067\u304D\u307E\u3059");
-  const run = setupRunner("setup.mjs compare-tests\u3092\u540C\u3058\u5F15\u6570\u3067\u518D\u5B9F\u884C"), { all } = await classification(root, config, run), temp = mkdtempSync(join13(tmpdir3(), "rein-compare-"));
+  const run = commandRunner("setup.mjs compare-tests\u3092\u540C\u3058\u5F15\u6570\u3067\u518D\u5B9F\u884C"), { all } = await classification(root, config, run), temp = mkdtempSync(join13(tmpdir3(), "rein-compare-"));
   try {
     const report = join13(temp, "junit.xml");
     await run([...argv, "--reporter=junit", "--reporter-outfile", report], {
@@ -1227,9 +1229,6 @@ async function compareTests(root, argv) {
   } finally {
     rmSync2(temp, { recursive: !0, force: !0 });
   }
-}
-function setupRunner(retry) {
-  return commandRunner(join13(import.meta.dir, "runtime.mjs"), retry);
 }
 var usage = `\u4F7F\u3044\u65B9: bun setup.mjs <\u64CD\u4F5C> --repo <package.json\u304C\u3042\u308B\u30C7\u30A3\u30EC\u30AF\u30C8\u30EA\u306E\u7D76\u5BFE\u30D1\u30B9> [\u5F15\u6570]
 
@@ -1284,8 +1283,8 @@ function parseOptions(args) {
 function setupOperation(run, ...options) {
   return { run, options };
 }
-async function setup(argv) {
-  const separator = argv.indexOf("--"), options = separator < 0 ? argv : argv.slice(0, separator);
+async function setup() {
+  const argv = process.argv.slice(2), separator = argv.indexOf("--"), options = separator < 0 ? argv : argv.slice(0, separator);
   if (options.some((arg) => arg === "--help" || arg === "-h")) {
     console.log(usage);
     process.exit(0);
@@ -1308,10 +1307,10 @@ async function setup(argv) {
     apply: setupOperation((repo) => apply(repo, inspectManaged(repo), feedback), "--feedback-command"),
     "apply --update": setupOperation((repo) => update(repo, inspectManaged(repo))),
     "compare-tests": setupOperation((repo) => compareTests(repo, separator < 0 ? [] : argv.slice(separator + 1)), "--"),
-    "test-targets": setupOperation((repo) => testTargets(repo, { tsconfigs, linter, lintPaths }, setupRunner("setup.mjs test-targets\u3092\u540C\u3058\u5F15\u6570\u3067\u518D\u5B9F\u884C")), "--tsconfig", "--linter", "--lint-path"),
+    "test-targets": setupOperation((repo) => testTargets(repo, { tsconfigs, linter, lintPaths }, commandRunner("setup.mjs test-targets\u3092\u540C\u3058\u5F15\u6570\u3067\u518D\u5B9F\u884C")), "--tsconfig", "--linter", "--lint-path"),
     tools: setupOperation(() => toolVersions(published, before), "--published", "--before"),
     verify: setupOperation(async (repo) => {
-      const { packageManager } = inspectManaged(repo), run = setupRunner("setup.mjs verify\u3092\u540C\u3058\u5F15\u6570\u3067\u518D\u5B9F\u884C");
+      const { packageManager } = inspectManaged(repo), run = commandRunner("setup.mjs verify\u3092\u540C\u3058\u5F15\u6570\u3067\u518D\u5B9F\u884C");
       async function check(script) {
         const operation = script === "check:classification" ? "classification" : "affected", directory = mkdtempSync(join13(tmpdir3(), "rein-verify-"));
         try {
@@ -1339,7 +1338,7 @@ ${stdout}`);
       console.log(JSON.stringify({ unreadInputs: await unreadInputs(repo, run) }, null, 2));
     }),
     "unread-inputs": setupOperation(async (repo) => {
-      const run = setupRunner("setup.mjs unread-inputs\u3092\u540C\u3058\u5F15\u6570\u3067\u518D\u5B9F\u884C");
+      const run = commandRunner("setup.mjs unread-inputs\u3092\u540C\u3058\u5F15\u6570\u3067\u518D\u5B9F\u884C");
       console.log(JSON.stringify(await unreadInputs(repo, run), null, 2));
     })
   }, operation = name === "apply" && values.delete("--update") ? "apply --update" : name, definition = Object.hasOwn(operations, operation) && operations[operation];
@@ -1357,7 +1356,7 @@ ${stdout}`);
 }
 try {
   assert11(versionAtLeast(process.versions.bun, "1.4.5"), `Bun ${"1.4.5"}\u4EE5\u4E0A\u3067\u8D77\u52D5\u3057\u3066\u304F\u3060\u3055\u3044\uFF08\u73FE\u5728: ${process.versions.bun ? `Bun ${process.versions.bun}` : `Node.js ${process.version}`}\uFF09`);
-  await setup(process.argv.slice(2));
+  await setup();
 } catch (error) {
   if (!(error instanceof FailureAlreadyReported))
     console.error(`setup-rein\u672A\u5B8C\u4E86: ${errorMessage(error)}`);

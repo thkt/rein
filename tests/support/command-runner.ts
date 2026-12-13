@@ -2,7 +2,7 @@ import { spawn } from 'node:child_process';
 import { resolve } from 'node:path';
 
 const runnerScript = `import { commandRunner } from ${JSON.stringify(resolve(import.meta.dir, '../../src/command.ts'))};
-const run = commandRunner(${JSON.stringify(resolve(import.meta.dir, '../../src/runtime.ts'))}, 'runner');
+const run = commandRunner('runner');
 await run(JSON.parse(process.env.RUNNER_ARGV), { displayedArgv: ['command'] });
 `;
 

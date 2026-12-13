@@ -3,7 +3,6 @@ import { packageScripts } from './inspect.ts';
 import assert from 'node:assert/strict';
 import { mkdirSync } from 'node:fs';
 import { basename, join } from 'node:path';
-import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
 import {
   affectedChanges,
@@ -18,7 +17,7 @@ import { classification } from './classification.ts';
 import { isAssurance, isFile, readConfig } from './config.ts';
 import { runtimePath, verificationPath } from './installed.ts';
 import type { PackageManager } from './installed.ts';
-import { localFailedQuality } from './records.ts';
+import { localFailedQuality, openVerified } from './records.ts';
 import { runBunTests } from './bun.ts';
 import { runVitestTests } from './vitest.ts';
 import {
@@ -28,7 +27,6 @@ import {
   runMonitor,
 } from './command.ts';
 import { improve } from './improve.ts';
-import { openVerified } from './verified.ts';
 import { mutation } from './mutator.ts';
 import type { KeyReport, MutationReport, MutationRequest } from './mutator.ts';
 import { errorMessage, optionValues, shellQuote } from './values.ts';
@@ -280,20 +278,19 @@ async function affected(root: string, args: string[]) {
     );
   }
   const verified = openVerified(root, changes);
-  const execute = config.runner === 'bun' ? runBunTests : runVitestTests;
-  const outcome = await execute(
-    {
-      root,
-      config,
-      quality,
-      changes,
-      run,
-      verified: verified.unchanged,
-      fullRunRequested: full,
-    },
-    retry,
-    flags,
-  );
+  const ctx = {
+    root,
+    config,
+    quality,
+    changes,
+    run,
+    verified: verified.unchanged,
+    fullRunRequested: full,
+  };
+  const outcome =
+    config.runner === 'bun'
+      ? await runBunTests(ctx, { retry, ...flags })
+      : await runVitestTests(ctx);
   assert(outcome.kind !== 'none', '変更なし: テストを実行しません');
   if (flags.audit) {
     return;
@@ -392,10 +389,7 @@ function runnerFor(
   const envAssignmentsForRetry =
     (full ? `${fullVariable}=1 ` : '') +
     (specified?.from === 'environment' ? `${baseVariable}=${shellQuote(specified.ref)} ` : '');
-  return commandRunner(
-    fileURLToPath(import.meta.url),
-    envAssignmentsForRetry + retryCommand(root, operation, options),
-  );
+  return commandRunner(envAssignmentsForRetry + retryCommand(root, operation, options));
 }
 
 const operations: Record<Operation | 'improve', (root: string, args: string[]) => Promise<void>> = {
@@ -415,7 +409,7 @@ const operations: Record<Operation | 'improve', (root: string, args: string[]) =
   async mutation(root, args) {
     const request = mutationRequest(args);
     const run = runnerFor(root, 'mutation', []);
-    reportMutation(await mutation(root, readConfig(root), run, request));
+    reportMutation(await mutation(root, run, request));
   },
   async improve(root, args) {
     const result = await improve(root, args, targetPackageManager);

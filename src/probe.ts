@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { mkdtempSync, readFileSync, rmSync, writeFileSync, existsSync, mkdirSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
-import { fileURLToPath, pathToFileURL } from 'node:url';
+import { pathToFileURL } from 'node:url';
 import { isDeepStrictEqual } from 'node:util';
 import { probeCases, probeCommand } from './bun-report.ts';
 import { commandRunner } from './command.ts';
@@ -29,7 +29,7 @@ export async function probe(
   if (before) {
     assert(isDeepStrictEqual(before.request, request), '比較元と検査条件が異なります');
   }
-  const run = commandRunner(fileURLToPath(import.meta.url), 'improve probe');
+  const run = commandRunner('improve probe');
   if (config.prepare.length) {
     await run(config.prepare, { stdout: 'capture' });
   }

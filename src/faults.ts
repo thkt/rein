@@ -1,12 +1,11 @@
 import assert from 'node:assert/strict';
 import { readFileSync, realpathSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
-import { fileURLToPath } from 'node:url';
 import { isDeepStrictEqual } from 'node:util';
 import { probeCases, probeCommand } from './bun-report.ts';
 import { commandRunner } from './command.ts';
 import { matchesAny, readConfig, repoPath } from './config.ts';
-import { projectCopies, withoutGitLocation } from './mutation-copy.ts';
+import { bunTestCopies } from './mutation-copy.ts';
 import { assertObject, assertRepoRelativePath, nonblank, readObject, sha256 } from './values.ts';
 
 function readPlan(root: string, path: string) {
@@ -59,8 +58,8 @@ export async function checkFaults(root: string, path: string, compare?: string) 
   if (before) {
     assert(isDeepStrictEqual(before.request, request), '比較元と検査条件または実装が異なります');
   }
-  const run = commandRunner(fileURLToPath(import.meta.url), 'improve faults');
-  const { withCopy } = projectCopies(root, withoutGitLocation(process.env), 'report.xml');
+  const run = commandRunner('improve faults');
+  const withCopy = bunTestCopies(root);
   function execute(filter: string, body: string) {
     return withCopy(async (copy) => {
       const options = { cwd: copy.root, env: copy.env, stdout: 'capture' as const };

@@ -301,7 +301,7 @@ async function apply(root: string, inspected: ManagedInspection, feedback: strin
   ]
     .map(shellQuote)
     .join(' ');
-  const run = setupRunner(retryCommand);
+  const run = commandRunner(retryCommand);
   await classification(root, config, run);
   const commands = reconcileCommands(config, inspected.scripts, feedback);
   const { updates } = planGeneratedFiles(root, config, inspected.packageManager, 'apply');
@@ -344,7 +344,7 @@ async function compareTests(root: string, argv: string[]) {
   assert(argv[0] === 'bun' && argv.includes('test'), '--の後にbun testのargvが必要です');
   const config = readConfig(root);
   assert(config.runner === 'bun', 'compare-testsはBunだけで使用できます');
-  const run = setupRunner('setup.mjs compare-testsを同じ引数で再実行');
+  const run = commandRunner('setup.mjs compare-testsを同じ引数で再実行');
   const { all } = await classification(root, config, run);
   const temp = mkdtempSync(join(tmpdir(), 'rein-compare-'));
   try {
@@ -363,10 +363,6 @@ async function compareTests(root: string, argv: string[]) {
   } finally {
     rmSync(temp, { recursive: true, force: true });
   }
-}
-
-function setupRunner(retry: string) {
-  return commandRunner(join(import.meta.dir, 'runtime.mjs'), retry);
 }
 
 const usage = `使い方: bun setup.mjs <操作> --repo <package.jsonがあるディレクトリの絶対パス> [引数]
@@ -427,7 +423,8 @@ function setupOperation(run: (repo: string) => void | Promise<void>, ...options:
   return { run, options };
 }
 
-async function setup(argv: string[]) {
+async function setup() {
+  const argv = process.argv.slice(2);
   const separator = argv.indexOf('--');
   const options = separator < 0 ? argv : argv.slice(0, separator);
   if (options.some((arg) => arg === '--help' || arg === '-h')) {
@@ -466,7 +463,7 @@ async function setup(argv: string[]) {
         testTargets(
           repo,
           { tsconfigs, linter, lintPaths },
-          setupRunner('setup.mjs test-targetsを同じ引数で再実行'),
+          commandRunner('setup.mjs test-targetsを同じ引数で再実行'),
         ),
       '--tsconfig',
       '--linter',
@@ -475,7 +472,7 @@ async function setup(argv: string[]) {
     tools: setupOperation(() => toolVersions(published, before), '--published', '--before'),
     verify: setupOperation(async (repo) => {
       const { packageManager } = inspectManaged(repo);
-      const run = setupRunner('setup.mjs verifyを同じ引数で再実行');
+      const run = commandRunner('setup.mjs verifyを同じ引数で再実行');
       async function check(script: 'check:classification' | 'check:affected' | 'check:feedback') {
         const operation = script === 'check:classification' ? 'classification' : 'affected';
         const directory = mkdtempSync(join(tmpdir(), 'rein-verify-'));
@@ -507,7 +504,7 @@ async function setup(argv: string[]) {
       console.log(JSON.stringify({ unreadInputs: await unreadInputs(repo, run) }, null, 2));
     }),
     'unread-inputs': setupOperation(async (repo) => {
-      const run = setupRunner('setup.mjs unread-inputsを同じ引数で再実行');
+      const run = commandRunner('setup.mjs unread-inputsを同じ引数で再実行');
       console.log(JSON.stringify(await unreadInputs(repo, run), null, 2));
     }),
   };
@@ -543,7 +540,7 @@ try {
     versionAtLeast(process.versions.bun, minimumBun),
     `Bun ${minimumBun}以上で起動してください（現在: ${process.versions.bun ? `Bun ${process.versions.bun}` : `Node.js ${process.version}`}）`,
   );
-  await setup(process.argv.slice(2));
+  await setup();
 } catch (error) {
   if (!(error instanceof FailureAlreadyReported)) {
     console.error(`setup-rein未完了: ${errorMessage(error)}`);
