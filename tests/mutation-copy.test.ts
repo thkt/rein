@@ -65,12 +65,10 @@ async function cancelledAfter(results: (typeof passed)[]) {
       root: repo,
       config: readConfig(repo),
       run,
-      env: process.env,
       tests: ['tests/a.test.ts'],
       path: 'src/a.ts',
       source: 'export const a = 1;\n',
       mutated: 'export const a = 2;\n',
-      testTimeoutMs: 1000,
     });
 
     const settled = await judgment.then(

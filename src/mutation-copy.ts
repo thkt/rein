@@ -1,3 +1,4 @@
+import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import {
   constants,
@@ -18,7 +19,7 @@ import { failedBunFiles } from './bun-report.ts';
 import type { Run } from './command.ts';
 import type { FeedbackConfig } from './config.ts';
 import { recordsDirectory } from './records.ts';
-import { errorMessage, optionalObject, tryRead } from './values.ts';
+import { errorMessage, optionalObject, optionValues, tryRead } from './values.ts';
 import { failedVitestFiles } from './vitest-report.ts';
 import { excludeArgs, vitestPackage } from './vitest.ts';
 
@@ -28,12 +29,10 @@ type CopyRequest = {
   root: string;
   config: FeedbackConfig;
   run: Run;
-  env: NodeJS.ProcessEnv;
   tests: string[];
   path: string;
   source: string;
   mutated: string;
-  testTimeoutMs: number;
 };
 
 type Head = { top: string; commit: string; branch: string | undefined };
@@ -45,6 +44,15 @@ type CopyRunner = {
   failedFiles: (text: string, root: string) => string[];
 };
 
+export const bunDefaultTimeoutMs = 5000;
+const vitestDefaultTimeoutMs = { test: 5000, hook: 10000 };
+const mutatorTestVariables = new Set([
+  'MUTATOR_ACTIVE',
+  'MUTATOR_BUN_MANIFEST',
+  'MUTATOR_BUN_OUT',
+  'MUTATOR_HIT_LIMIT',
+  'MUTATOR_WATCH_PARENT',
+]);
 const gitLocationVariables = new Set([
   'GIT_DIR',
   'GIT_WORK_TREE',
@@ -69,7 +77,29 @@ export function withTemporaryDirectory(env: NodeJS.ProcessEnv, directory: string
   return { ...env, TMPDIR: directory, TMP: directory, TEMP: directory };
 }
 
-export function withoutGitLocation(env: NodeJS.ProcessEnv) {
+export function mutationEnvironment() {
+  return Object.fromEntries(
+    Object.entries(process.env).filter(([name]) => !mutatorTestVariables.has(name)),
+  );
+}
+
+function vitestTimeoutMs(testArgs: string[]) {
+  const lastGiven = (names: string[], fallback: number) => {
+    const value = [...optionValues(testArgs, ...names)].at(-1)?.value;
+    const parsed = Number(value ?? fallback);
+    assert(
+      Number.isSafeInteger(parsed) && parsed >= 0,
+      `testArgsの${names[0]}を0以上の整数として読めません: ${value}`,
+    );
+    return parsed === 0 ? fallback : parsed;
+  };
+  return Math.max(
+    lastGiven(['--testTimeout', '--test-timeout'], vitestDefaultTimeoutMs.test),
+    lastGiven(['--hookTimeout', '--hook-timeout'], vitestDefaultTimeoutMs.hook),
+  );
+}
+
+function withoutGitLocation(env: NodeJS.ProcessEnv) {
   return Object.fromEntries(
     Object.entries(env).filter(([name]) => !gitLocationVariables.has(name)),
   );
@@ -221,12 +251,13 @@ function listedFiles(files: string[] | undefined) {
   return files && files.length > 0 ? `: ${files.join(', ')}` : '';
 }
 
-export function projectCopies(
+function projectCopies(
   root: string,
-  env: NodeJS.ProcessEnv,
+  environment: NodeJS.ProcessEnv,
   report: string,
   assertNotCancelled?: () => void,
 ) {
+  const env = withoutGitLocation(environment);
   const head = readHead(root, env);
   const relativeRoot = relative(head.top, realpathSync(root));
   async function withCopy<T>(body: (copy: Copy) => Promise<T>) {
@@ -255,8 +286,15 @@ export function projectCopies(
   return { withCopy, commit: head.commit };
 }
 
+export function bunTestCopies(root: string) {
+  return projectCopies(root, process.env, 'report.xml').withCopy;
+}
+
 export async function judgeInCopy(request: CopyRequest): Promise<CopyJudgment> {
-  const { root, config, run, env } = request;
+  const { root, config, run } = request;
+  const env = mutationEnvironment();
+  const testTimeoutMs =
+    config.runner === 'bun' ? bunDefaultTimeoutMs : vitestTimeoutMs(config.testArgs);
   const runner =
     config.runner === 'bun'
       ? bunRunner(config, request.tests)
@@ -335,7 +373,7 @@ export async function judgeInCopy(request: CopyRequest): Promise<CopyJudgment> {
       writeFileSync(temporary, `${JSON.stringify({ ...expected, seconds })}\n`);
       renameSync(temporary, baselineFile);
     }
-    const limitMs = Math.ceil(seconds * 1000 * limitFactor) + request.testTimeoutMs;
+    const limitMs = Math.ceil(seconds * 1000 * limitFactor) + testTimeoutMs;
     const overLimit = `時間の上限（${Math.ceil(limitMs / 1000)}秒）を超えたため止めました`;
 
     const judgment = await withCopy(async (copy): Promise<CopyJudgment> => {

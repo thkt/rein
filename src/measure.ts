@@ -1,12 +1,11 @@
 import assert from 'node:assert/strict';
 import { readFileSync, realpathSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
-import { fileURLToPath } from 'node:url';
 import { isDeepStrictEqual } from 'node:util';
 import { probeCases, probeCommand } from './bun-report.ts';
 import { commandRunner } from './command.ts';
 import { matchesAny, readConfig, repoPath } from './config.ts';
-import { projectCopies, withoutGitLocation } from './mutation-copy.ts';
+import { bunTestCopies } from './mutation-copy.ts';
 import { assertRepoRelativePath } from './values.ts';
 
 export async function measure(root: string, file: string, before: string) {
@@ -23,8 +22,8 @@ export async function measure(root: string, file: string, before: string) {
     before: readFileSync(resolve(root, before)),
     after: readFileSync(join(root, file)),
   };
-  const run = commandRunner(fileURLToPath(import.meta.url), 'improve measure');
-  const { withCopy } = projectCopies(root, withoutGitLocation(process.env), 'report.xml');
+  const run = commandRunner('improve measure');
+  const withCopy = bunTestCopies(root);
 
   let tests: string[] | undefined;
   const order = ['before', 'after', 'after', 'before', 'before', 'after'] as const;

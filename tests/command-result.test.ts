@@ -1,7 +1,7 @@
 import { expect, spyOn, test } from 'bun:test';
 import { mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { join, resolve } from 'node:path';
+import { join } from 'node:path';
 import {
   FailureAlreadyReported,
   commandRunner,
@@ -15,7 +15,7 @@ import { useDefaultTimeout } from './support/default-timeout.ts';
 
 useDefaultTimeout();
 
-const run = commandRunner(resolve(import.meta.dir, '../src/runtime.ts'), 'command-result.test.ts');
+const run = commandRunner('command-result.test.ts');
 
 test('コマンドが0以外の終了コードで終わると、その終了コードを示して失敗する', async () => {
   const written = spyOn(process.stderr, 'write');

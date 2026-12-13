@@ -5,7 +5,7 @@ import { spawn } from 'node:child_process';
 import { existsSync } from 'node:fs';
 import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { join, resolve } from 'node:path';
+import { join } from 'node:path';
 import { commandRunner } from '../src/command.ts';
 import { verifiedPath } from '../src/records.ts';
 import {
@@ -163,10 +163,7 @@ test('監視プロセスだけが強制終了されたら、診断を表示で�
 test('失敗を許す実行の途中で監視プロセスが強制終了されると、そのシグナルを示して失敗する', async () => {
   const dir = await mkdtemp(join(tmpdir(), 'command-interruption-'));
   const trace = join(dir, 'trace.json');
-  const runCommand = commandRunner(
-    resolve(import.meta.dir, '../src/runtime.ts'),
-    'command-interruption.test.ts',
-  );
+  const runCommand = commandRunner('command-interruption.test.ts');
   const waiting = `require('node:fs').writeFileSync(process.env.CANCEL_TRACE, JSON.stringify({ child: process.pid, parent: process.ppid })); setInterval(() => {}, 1000);`;
   const listenersBeforeRun = process.listeners('SIGTERM');
   const failed = runCommand([process.execPath, '-e', waiting], {

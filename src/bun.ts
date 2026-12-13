@@ -14,8 +14,8 @@ import {
   runSelection,
   selectQuality,
   type QualityRunInput,
+  type SelectionInput,
 } from './selection.ts';
-import { changesSince, untrackedOutsideRoot } from './git.ts';
 import { openRecords, type FileUpdate } from './records.ts';
 import { durationMs, readBunReport, type BunFileResult } from './bun-report.ts';
 import { assertObject } from './values.ts';
@@ -91,21 +91,6 @@ function batchRecorder(
     return results;
   }
   return { states, apply };
-}
-
-async function changedAfterRun(
-  root: string,
-  { mergeBaseCommit, gitRootPath }: QualityRunInput['changes'],
-) {
-  try {
-    const [{ changedInRoot, changedOutsideRoot }, untracked] = await Promise.all([
-      changesSince(root, mergeBaseCommit),
-      untrackedOutsideRoot(root, gitRootPath),
-    ]);
-    return [...changedInRoot, ...changedOutsideRoot, ...untracked];
-  } catch {
-    return undefined;
-  }
 }
 
 function elapsed(ms: number | undefined) {
@@ -186,7 +171,7 @@ function selectionReasons(stale: Set<string>, failing: Set<string>) {
 }
 
 export function selectBunQuality(
-  ctx: QualityRunInput,
+  ctx: SelectionInput,
   previous: Map<string, Set<string>>,
   { fullRunReason, failing = new Set() }: { fullRunReason?: string; failing?: Set<string> } = {},
   reasons?: ReturnType<typeof selectionReasons>,
@@ -236,22 +221,11 @@ async function auditOutside(
 
 export async function runBunTests(
   ctx: QualityRunInput,
-  retry?: string[],
-  { audit = false, explain = false } = {},
+  { retry, audit, explain }: { retry?: string[]; audit: boolean; explain: boolean },
 ) {
   const { root, quality, config, run } = ctx;
   const { mergeBaseCommit } = ctx.changes;
-  const records = openRecords(
-    root,
-    {
-      ...ctx.changes,
-      otherChangedOutsideRoot: [
-        ...ctx.changes.otherChangedOutsideRoot,
-        ...(await untrackedOutsideRoot(root, ctx.changes.gitRootPath)),
-      ],
-    },
-    quality,
-  );
+  const records = await openRecords(root, ctx.changes, quality);
   const { previous, stale, fullRunReason } = records;
   const failing = retry ? new Set(retry) : records.failing;
   const reasons = explain ? selectionReasons(stale, failing) : undefined;
@@ -297,7 +271,7 @@ export async function runBunTests(
       const outcome = await run(argv, {
         displayedArgv: partial ? [...command, `（候補${files.length}件）`, ...options] : argv,
         env: withTemporaryDirectory(
-          recorder.recorderEnv(process.env, recordDir, recorderFile, records.top),
+          recorder.recorderEnv(process.env, recordDir, recorderFile, ctx.changes.gitRootPath),
           temporary,
         ),
         allowFailure: true,
@@ -349,7 +323,7 @@ export async function runBunTests(
     } finally {
       try {
         if (!audit && (!retry || settled)) {
-          records.save(states, await changedAfterRun(root, ctx.changes), settled);
+          await records.save(states, settled);
         }
       } finally {
         await rm(dir, { recursive: true, force: true });

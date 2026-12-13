@@ -15,15 +15,19 @@ import { pathToFileURL } from 'node:url';
 import { classification, mutationTestFiles } from './classification.ts';
 import type { Run } from './command.ts';
 import { bunfigHasSettingsOutsideInstall } from './bunfig.ts';
-import { isFile, mutantsRecordFile, repoPath } from './config.ts';
+import { isFile, mutantsRecordFile, readConfig, repoPath } from './config.ts';
 import type { FeedbackConfig } from './config.ts';
 import { mutationPreloadPath, writePlaced } from './installed.ts';
-import { judgeInCopy, withTemporaryDirectory, withoutGitLocation } from './mutation-copy.ts';
+import {
+  bunDefaultTimeoutMs,
+  mutationEnvironment,
+  judgeInCopy,
+  withTemporaryDirectory,
+} from './mutation-copy.ts';
 import { vitestRunnerArgs } from './mutator-vitest.ts';
 import { recordsDirectory, recordsDirectoryName } from './records.ts';
 import {
   nearestFile,
-  optionValues,
   readObject,
   readJson,
   assertObject,
@@ -46,42 +50,17 @@ export type MutationReport = Record<'survived' | 'uncovered' | 'timedOut', Item[
 export type KeyReport = ReturnType<typeof singleVerdict> & { unobserved?: string };
 
 const childProcessReason = 'possibly reached in a child process';
-const bunDefaultTimeoutMs = 5000;
-const vitestDefaultTimeoutMs = { test: 5000, hook: 10000 };
 const timeoutFactor = 3;
 const baselineFailureExitCode = 4;
 const preloadOriginalVariable = 'REIN_MUTATION_BUN_OPTIONS';
 const instrumentationPreloadVariable = 'REIN_MUTATOR_BUN_PRELOAD';
 const userPreloadsVariable = 'REIN_MUTATION_USER_PRELOADS';
 const userPreloadPrefix = '--preload=';
-const mutatorTestVariables = new Set([
-  'MUTATOR_ACTIVE',
-  'MUTATOR_BUN_MANIFEST',
-  'MUTATOR_BUN_OUT',
-  'MUTATOR_HIT_LIMIT',
-  'MUTATOR_WATCH_PARENT',
-]);
 const wrappingGuide =
   'setup-reinスキルの「ファイルの配置と接続」のとおり、環境変数はcheck:affectedとmutationのscriptを包んで渡してください';
 
 function escapeGlob(path: string) {
   return path.replace(/[*?[\]{}()]/g, '[$&]');
-}
-
-function vitestTimeoutMs(testArgs: string[]) {
-  const lastGiven = (names: string[], fallback: number) => {
-    const value = [...optionValues(testArgs, ...names)].at(-1)?.value;
-    const parsed = Number(value ?? fallback);
-    assert(
-      Number.isSafeInteger(parsed) && parsed >= 0,
-      `testArgsの${names[0]}を0以上の整数として読めません: ${value}`,
-    );
-    return parsed === 0 ? fallback : parsed;
-  };
-  return Math.max(
-    lastGiven(['--testTimeout', '--test-timeout'], vitestDefaultTimeoutMs.test),
-    lastGiven(['--hookTimeout', '--hook-timeout'], vitestDefaultTimeoutMs.hook),
-  );
 }
 
 function resolveMutator(root: string) {
@@ -142,12 +121,6 @@ function bunRunnerArgs(root: string, config: FeedbackConfig, tests: string[], di
   ];
 }
 
-function inheritedEnvironment() {
-  return Object.fromEntries(
-    Object.entries(process.env).filter(([name]) => !mutatorTestVariables.has(name)),
-  );
-}
-
 function bunTestEnvironment(root: string, config: FeedbackConfig) {
   const user = process.env.BUN_OPTIONS;
   const timeout = bunDefaultTimeoutMs * timeoutFactor;
@@ -166,7 +139,7 @@ function bunTestEnvironment(root: string, config: FeedbackConfig) {
     .filter((arg) => arg.startsWith(userPreloadPrefix))
     .map((arg) => arg.slice(userPreloadPrefix.length));
   const env = {
-    ...inheritedEnvironment(),
+    ...mutationEnvironment(),
     BUN_OPTIONS: options.join(' '),
     [preloadOriginalVariable]: JSON.stringify(user ?? null),
     [userPreloadsVariable]: JSON.stringify([root, ...preloads]),
@@ -378,12 +351,8 @@ async function typeErrors(root: string, mutatorEntry: string, candidates: Judged
   }
 }
 
-export async function mutation(
-  root: string,
-  config: FeedbackConfig,
-  run: Run,
-  request: MutationRequest,
-) {
+export async function mutation(root: string, run: Run, request: MutationRequest) {
+  const config = readConfig(root);
   const path = repoPath(root, request.module);
   assertRepoRelativePath(path);
   assert(
@@ -402,7 +371,7 @@ export async function mutation(
   }
   const environment =
     env === undefined
-      ? inheritedEnvironment()
+      ? mutationEnvironment()
       : { ...env, [instrumentationPreloadVariable]: resolveInstrumentationPreload(entry) };
   const vitestArgs = bun ? undefined : vitestRunnerArgs(root, config);
   const classes = await classification(root, config, run);
@@ -490,14 +459,9 @@ async function copyVerdict(
   const { source, range } = found;
   const judgment = await judgeInCopy({
     ...target,
-    env: withoutGitLocation(inheritedEnvironment()),
     path,
     source,
     mutated: source.slice(0, range.start) + found.item.replacement + source.slice(range.end),
-    testTimeoutMs:
-      target.config.runner === 'bun'
-        ? bunDefaultTimeoutMs
-        : vitestTimeoutMs(target.config.testArgs),
   });
   if (judgment === 'unchanged') {
     return report;

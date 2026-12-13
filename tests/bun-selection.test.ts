@@ -1,6 +1,5 @@
 import { expect, test } from 'bun:test';
 import { selectBunQuality } from '../src/bun.ts';
-import { commandRunner } from '../src/command.ts';
 import { readConfig } from '../src/config.ts';
 import { useDefaultTimeout } from './support/default-timeout.ts';
 
@@ -52,7 +51,6 @@ test('記録と明示対応の和集合、記録のない候補、全件へ広�
             changedAncestorLockfiles: [],
             existingAncestorLockfiles: [],
           },
-          run: commandRunner('', ''),
           verified: new Set(),
           fullRunRequested: false,
         },

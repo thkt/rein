@@ -12,7 +12,6 @@ import {
 } from 'node:fs';
 import { dirname, join, relative, resolve, sep } from 'node:path';
 import { isDeepStrictEqual, parseArgs, promisify } from 'node:util';
-import { fileURLToPath } from 'node:url';
 import { commandRunner } from './command.ts';
 import { readConfig, repoPath } from './config.ts';
 import { gitText } from './git.ts';
@@ -434,7 +433,7 @@ function checkModule(root: string, path: string) {
 }
 
 function runMutation(root: string, manager: PackageManager, args: string[], timeoutMs?: number) {
-  const run = commandRunner(fileURLToPath(import.meta.url), 'mutationを同じ引数で再実行');
+  const run = commandRunner('mutationを同じ引数で再実行');
   const prefix =
     manager === 'bun'
       ? ['bun', 'run', 'mutation']
@@ -866,10 +865,7 @@ async function runAgent(
 
 function applyLint(root: string, manager: PackageManager, items: string, command: string[]) {
   return withEdits(root, 'lint', fileOutsideCheckout(root, items, '--items'), async () => {
-    const run = commandRunner(
-      fileURLToPath(import.meta.url),
-      '差分と検査を確認してimprove apply lintを再実行',
-    );
+    const run = commandRunner('差分と検査を確認してimprove apply lintを再実行');
     async function check(argv: string[], message: string) {
       const { code, stdout } = await run(argv, {
         cwd: root,

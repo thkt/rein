@@ -17,11 +17,12 @@ import {
   assertObject,
   errorMessage,
   hasErrorCode,
+  readObject,
   sha256,
   stringRecord,
   tryRead,
 } from './values.ts';
-import { gitOutput, gitText } from './git.ts';
+import { changesSince, gitOutput, gitText, untrackedOutsideRoot } from './git.ts';
 import { writePlaced } from './installed.ts';
 import { lockfileNames } from './lockfiles.ts';
 
@@ -276,22 +277,72 @@ function snapshot(
   return { workspace, contents, hash, basis };
 }
 
-export function treeState(root: string, changes: AffectedChanges) {
-  const paths = changes.changedInRootAndAncestorLockfiles;
-  const { contents, basis } = snapshot(root, changes, paths);
-  return {
-    basis,
-    hashes: new Map(
+const verifiedVersion = 1;
+
+export function openVerified(root: string, changes: AffectedChanges) {
+  const state = tryRead(() => {
+    const paths = changes.changedInRootAndAncestorLockfiles;
+    const { contents, basis } = snapshot(root, changes, paths);
+    const hashes = new Map(
       paths.map((path) => [path, contents.get(inputKey(root, path)) ?? 'unreadable']),
+    );
+    return { hashes, basis };
+  });
+  if (!state) {
+    return { unchanged: new Set<string>(), save: () => {} };
+  }
+  const { hashes, basis } = state;
+  const recorded = tryRead(() => {
+    const data = readObject(verifiedPath(root));
+    return data.version === verifiedVersion &&
+      data.comparison === changes.mergeBaseCommit &&
+      data.basis === basis
+      ? stringRecord(data.files)
+      : undefined;
+  });
+  const readable = [...hashes].filter(([, hash]) => hash !== 'unreadable');
+  return {
+    unchanged: new Set(
+      readable.filter(([path, hash]) => recorded?.[path] === hash).map(([path]) => path),
     ),
+    save() {
+      try {
+        const files = Object.fromEntries(readable);
+        const content = {
+          version: verifiedVersion,
+          comparison: changes.mergeBaseCommit,
+          basis,
+          files,
+        };
+        saveRecordFile(root, 'verified.json', content);
+      } catch (error) {
+        console.log(
+          `全件で確かめた中身を記録できませんでした。次の実行で全件の理由が残ることがあります: ${errorMessage(error)}`,
+        );
+      }
+    },
   };
 }
 
-export function openRecords(root: string, current: AffectedChanges, testFiles: string[]) {
+async function changedAfterRun(root: string, { mergeBaseCommit, gitRootPath }: AffectedChanges) {
+  try {
+    const [{ changedInRoot, changedOutsideRoot }, untracked] = await Promise.all([
+      changesSince(root, mergeBaseCommit),
+      untrackedOutsideRoot(root, gitRootPath),
+    ]);
+    return [...changedInRoot, ...changedOutsideRoot, ...untracked];
+  } catch {
+    return undefined;
+  }
+}
+
+export async function openRecords(root: string, current: AffectedChanges, testFiles: string[]) {
+  const untracked = await untrackedOutsideRoot(root, current.gitRootPath);
   const loaded = readDependencyRecords(root);
   const { workspace, contents, hash, basis } = snapshot(root, current, [
     ...current.changedInRootAndAncestorLockfiles,
     ...current.otherChangedOutsideRoot,
+    ...untracked,
   ]);
   const seed = loaded.kind === 'valid' ? loaded.entries : new Map<string, Entry>();
   let others: Map<string, Entry>[] | undefined;
@@ -344,7 +395,6 @@ export function openRecords(root: string, current: AffectedChanges, testFiles: s
     failing,
     stale,
     fullRunReason,
-    top: workspace.top,
     inputsOf(file: string, { modules, reads, lists, trees, checks: observed }: RecordedInputs) {
       checks.set(file, observed);
       return new Set([
@@ -354,19 +404,16 @@ export function openRecords(root: string, current: AffectedChanges, testFiles: s
         ...readInputs(workspace, trees, 'tree'),
       ]);
     },
-    save: (
-      updates: ReadonlyMap<string, FileUpdate>,
-      changedAfterRun: string[] | undefined,
-      settled: boolean,
-    ): void => {
+    async save(updates: ReadonlyMap<string, FileUpdate>, settled: boolean) {
+      const changed = await changedAfterRun(root, current);
       if ('error' in loaded) {
         throw loaded.error;
       }
       const entries = new Map(seed);
       const during =
-        changedAfterRun === undefined
+        changed === undefined
           ? undefined
-          : changedDuringRun(contents, diffHashes(workspace, changedAfterRun));
+          : changedDuringRun(contents, diffHashes(workspace, changed));
       const savedHash = cachedHash(workspace);
       const savedEntry = ({
         inputs,
@@ -400,7 +447,7 @@ export function openRecords(root: string, current: AffectedChanges, testFiles: s
   };
 }
 
-export function saveRecordFile(
+function saveRecordFile(
   root: string,
   name: 'verified.json' | 'records.json',
   data: Record<string, unknown>,

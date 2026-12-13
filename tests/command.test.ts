@@ -2,7 +2,7 @@ import { afterEach, expect, spyOn, test } from 'bun:test';
 import { existsSync, readFileSync } from 'node:fs';
 import { mkdtemp, realpath, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { join, resolve } from 'node:path';
+import { join } from 'node:path';
 import { FailureAlreadyReported, commandRunner, pipeCloseWaitMs } from '../src/command.ts';
 import { runWithPipedStdout, runnerHeader } from './support/command-runner.ts';
 import { alive } from './support/rein-cancellation.ts';
@@ -13,7 +13,7 @@ import { useDefaultTimeout } from './support/default-timeout.ts';
 useDefaultTimeout();
 useGeneratedSkill();
 
-const run = commandRunner(resolve(import.meta.dir, '../src/runtime.ts'), 'command.test.ts');
+const run = commandRunner('command.test.ts');
 
 function spawnDetachedSleepingGrandchildHolding(
   ...pipesKeptOpenByGrandchild: ('stdout' | 'stderr')[]

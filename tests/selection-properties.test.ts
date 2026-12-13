@@ -3,7 +3,6 @@ import fc from 'fast-check';
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
-import { commandRunner } from '../src/command.ts';
 import { readConfig } from '../src/config.ts';
 import { selectQuality } from '../src/selection.ts';
 import { useDefaultTimeout } from './support/default-timeout.ts';
@@ -164,7 +163,6 @@ test('変更が届くqualityはすべて選ばれ、届く先の分からない�
                 : [],
               existingAncestorLockfiles: [ancestorLockfile],
             },
-            run: commandRunner('', ''),
             verified: new Set(generated.verified),
             fullRunRequested: false,
           },
