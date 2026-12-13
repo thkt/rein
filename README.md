@@ -26,7 +26,7 @@ codex plugin marketplace add thkt/rein
 codex plugin add setup-rein@rein
 ```
 
-CLI では `/hooks`、デスクトップアプリでは入力欄の「Review hooks」か「Settings > Hooks」で hook を承認します。承認するまでエージェントの commit 前の検査は動きません。
+CLI では `/hooks`、デスクトップアプリでは入力欄の「Review hooks」か「Settings > Hooks」で hook を承認します。承認するまで、エージェントの commit 前後の検査はどちらも動きません。
 
 対象プロジェクトで `$setup-rein` を呼びます。[導入後の動作確認](plugins/setup-rein/skills/setup-rein/SKILL.md#導入したブランチで動作を確かめる)
 
