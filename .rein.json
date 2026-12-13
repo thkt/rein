@@ -5,22 +5,19 @@
   "dependencies": [
     {
       "inputs": [
+        "CHANGELOG.md",
         "plugins/setup-rein/skills/improve-tests/SKILL.md",
         "plugins/setup-rein/skills/setup-rein/SKILL.md"
       ],
-      "tests": ["tests/standalone.test.ts"]
+      "tests": ["tests/readme.test.ts", "tests/standalone.test.ts"]
     },
     {
-      "inputs": ["README.md"],
-      "tests": ["tests/improve.test.ts", "tests/standalone.test.ts"]
-    },
-    {
-      "inputs": ["CHANGELOG.md", "plugins/setup-rein/.claude-plugin/plugin.json"],
-      "tests": ["tests/standalone.test.ts"]
+      "inputs": ["README.md", ".claude-plugin/marketplace.json"],
+      "tests": ["tests/readme.test.ts"]
     },
     {
       "inputs": ["plugins/setup-rein/.claude-plugin/plugin.json"],
-      "tests": ["tests/update.test.ts"]
+      "tests": ["tests/standalone.test.ts", "tests/update.test.ts"]
     },
     {
       "inputs": [

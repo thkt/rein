@@ -2,14 +2,16 @@ import { expect, test } from 'bun:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { existsSync } from 'node:fs';
-import { cp, mkdtemp, readFile, readdir, realpath, rm, writeFile } from 'node:fs/promises';
+import { cp, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { dirname, join, relative, resolve } from 'node:path';
+import { join, resolve } from 'node:path';
 import { versionAtLeast } from '../src/values.ts';
 import { isRecord } from './support/json.ts';
 import {
   mutatorVersion,
   pluginManifest,
+  pluginSkills,
+  skillDirectories,
   skillSetup as setup,
   useGeneratedSkill,
 } from './support/rein-skill.ts';
@@ -23,55 +25,6 @@ useDefaultTimeout();
 useGeneratedSkill();
 
 const repoRoot = resolve(import.meta.dir, '..');
-
-function headingAnchors(markdown: string) {
-  const anchors = new Set<string>();
-  const seen = new Map<string, number>();
-  let fenced = false;
-  for (const line of markdown.split('\n')) {
-    if (line.trimStart().startsWith('```')) {
-      fenced = !fenced;
-      continue;
-    }
-    const heading = fenced ? null : /^#{1,6}\s+(.+?)\s*$/.exec(line);
-    if (heading) {
-      const slug = String(heading[1])
-        .toLowerCase()
-        .replaceAll(/[^\p{L}\p{M}\p{N}\p{Pc}\- ]/gu, '')
-        .replaceAll(' ', '-');
-      const count = seen.get(slug) ?? 0;
-      seen.set(slug, count + 1);
-      anchors.add(count === 0 ? slug : `${slug}-${count}`);
-    }
-  }
-  return anchors;
-}
-
-async function relativeLinks(file: string) {
-  const body = await readFile(file, 'utf8');
-  return [...body.matchAll(/\]\(([^)\s]+)\)/g)]
-    .map((match) => String(match[1]))
-    .filter((link) => !/^[a-z]+:/.test(link))
-    .map((link) => {
-      const [path = '', anchor] = link.split('#');
-      return { file, link, target: path === '' ? file : join(dirname(file), path), anchor };
-    });
-}
-
-test('見出しのアンカーは、GitHubと同じく小文字にして記号を除き、空白をハイフンにし、コードブロックの行を見出しにしない', () => {
-  expect(
-    headingAnchors(
-      '# `check:affected`の「理由」 A・B\n```sh\n# コメント\n```\n## 同じ見出し\n## 同じ見出し\n',
-    ),
-  ).toEqual(new Set(['checkaffectedの理由-ab', '同じ見出し', '同じ見出し-1']));
-});
-
-const pluginSkills = join(repoRoot, 'plugins/setup-rein/skills');
-
-async function skillDirectories() {
-  const entries = await readdir(pluginSkills, { withFileTypes: true });
-  return entries.filter((entry) => entry.isDirectory()).map((entry) => entry.name);
-}
 
 function frontmatterName(body: string) {
   const frontmatter = /^---\n([\s\S]*?)\n---\n/.exec(body)?.[1] ?? '';
@@ -130,33 +83,6 @@ test('improve-testsスキルの開始コマンドは未導入なら何も書か�
   });
 });
 
-test('SKILL.md・README・CHANGELOGの相対リンクは、実在するファイルとその見出しを指す', async () => {
-  const sources = [
-    ...(await skillDirectories()).map((name) => join(pluginSkills, name, 'SKILL.md')),
-    join(repoRoot, 'README.md'),
-    join(repoRoot, 'CHANGELOG.md'),
-  ];
-  const links = (await Promise.all(sources.map(relativeLinks))).flat();
-  for (const { file, link, target } of links) {
-    expect(existsSync(target), `${relative(repoRoot, file)} -> ${link}`).toBe(true);
-  }
-  const anchored = links.filter((link) => link.anchor !== undefined);
-  expect(anchored.length).toBeGreaterThan(0);
-  const anchorsOf = new Map(
-    await Promise.all(
-      [...new Set(anchored.map((link) => link.target))].map(
-        async (target) => [target, headingAnchors(await readFile(target, 'utf8'))] as const,
-      ),
-    ),
-  );
-  for (const { file, link, target, anchor } of anchored) {
-    expect(
-      anchorsOf.get(target)?.has(decodeURIComponent(String(anchor))),
-      `${relative(repoRoot, file)} -> ${link}`,
-    ).toBe(true);
-  }
-});
-
 test('mutationは一覧・鍵指定・比較の使い方を表示する', async () => {
   const usage = spawnSync(process.execPath, [join(setup, '../runtime.mjs'), 'mutation'], {
     cwd: tmpdir(),
@@ -181,28 +107,6 @@ test('このrepoのcheck:feedbackは関連テストへ接続し、全体checkに
   expect(pkg.scripts['check:feedback']).toEndWith('&& bun run check:affected');
   expect(pkg.scripts['check:feedback']).not.toContain('check:classification');
   expect(pkg.scripts.check).toContain('bun run check:classification');
-});
-
-test('READMEは導入と更新のコマンドをmarketplaceの定義どおりに示す', async () => {
-  const root = join(import.meta.dir, '..');
-  const marketplace: unknown = JSON.parse(
-    await readFile(join(root, '.claude-plugin/marketplace.json'), 'utf8'),
-  );
-  assert(isRecord(marketplace) && Array.isArray(marketplace.plugins));
-  const plugins: unknown[] = marketplace.plugins;
-  const [plugin] = plugins;
-  assert(isRecord(plugin));
-  const readme = await readFile(join(root, 'README.md'), 'utf8');
-  const id = `${String(plugin.name)}@${String(marketplace.name)}`;
-  for (const command of [
-    `claude plugin install ${id}`,
-    `codex plugin add ${id}`,
-    `claude plugin marketplace update ${String(marketplace.name)}`,
-    `claude plugin update ${id}`,
-    `codex plugin marketplace upgrade ${String(marketplace.name)}`,
-  ]) {
-    expect(readme).toContain(command);
-  }
 });
 
 test('変更履歴の先頭のバージョンはプラグインのバージョンと一致する', async () => {
@@ -531,6 +435,7 @@ async function withBuildCheckout(body: (root: string) => Promise<void>) {
       '--exclude-standard',
       '--',
       ':!tests/',
+      ':!README.md',
     )
       .split('\0')
       .filter((path) => path !== '' && !path.endsWith('/') && existsSync(join(repoRoot, path)));
