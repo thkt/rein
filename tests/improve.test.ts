@@ -2,9 +2,24 @@ import { expect, test } from 'bun:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { existsSync } from 'node:fs';
-import { chmod, mkdir, readFile, unlink, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, unlink, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { packageManagerToken } from '../src/installed.ts';
+import {
+  addOrigin,
+  authenticated,
+  bodyHeadings,
+  defaultBranchIsMain,
+  fakeAgent,
+  fakeCommand,
+  fakeGh,
+  filledBody,
+  finishing,
+  passingTest,
+  readyToRun,
+  reportFile,
+  resultFile,
+} from './support/improve.ts';
 import { expectFailure, expectSuccess } from './support/command-exit.ts';
 import { isRecord, isStringArray } from './support/json.ts';
 import {
@@ -18,66 +33,13 @@ import {
 } from './support/rein-batch.ts';
 import type { Fixture } from './support/rein-batch.ts';
 import { skillSetup, useGeneratedSkill } from './support/rein-skill.ts';
-import { baseEnv, commitFixture, git } from './support/runner-affected.ts';
+import { commitFixture, git } from './support/runner-affected.ts';
 import { useDefaultTimeout } from './support/default-timeout.ts';
 
 useDefaultTimeout();
 useGeneratedSkill();
 
-type Responses = Record<string, string | { status: number; stderr: string }>;
-
-const authenticated = { 'auth status': '' };
-const defaultBranchIsMain = { 'repo view --json defaultBranchRef': 'main\n' };
 const pullRequestUrl = 'https://github.com/owner/repo/pull/7';
-
-async function fakeGh(f: Fixture, responses: Responses) {
-  const calls = join(f.signalsOutsideRepo, 'gh-calls.log');
-  const answers = join(f.signalsOutsideRepo, 'gh-responses.json');
-  await writeFile(calls, '');
-  await writeFile(answers, JSON.stringify(responses));
-  const PATH = await fakeCommand(
-    f,
-    'gh',
-    `import { appendFileSync, readFileSync } from 'node:fs';
-const args = process.argv.slice(2).join(' ');
-appendFileSync(${JSON.stringify(calls)}, args + '\\n');
-const responses = JSON.parse(readFileSync(${JSON.stringify(answers)}, 'utf8'));
-const prefix = Object.keys(responses)
-  .filter((candidate) => args.startsWith(candidate))
-  .sort((a, b) => b.length - a.length)[0];
-if (prefix === undefined) {
-  console.error('fakeのghが知らない呼び出し: ' + args);
-  process.exit(1);
-}
-const response = responses[prefix];
-if (typeof response === 'string') {
-  process.stdout.write(response);
-} else {
-  console.error(response.stderr);
-  process.exit(response.status);
-}
-`,
-  );
-  return {
-    env: {
-      PATH,
-      GIT_AUTHOR_NAME: 'test',
-      GIT_AUTHOR_EMAIL: 'test@example.com',
-      GIT_COMMITTER_NAME: 'test',
-      GIT_COMMITTER_EMAIL: 'test@example.com',
-    },
-    calls: async () => (await readFile(calls, 'utf8')).split('\n').filter(Boolean),
-  };
-}
-
-async function fakeCommand(f: Fixture, name: string, body: string) {
-  const bin = join(f.signalsOutsideRepo, 'bin');
-  await mkdir(bin, { recursive: true });
-  const command = join(bin, name);
-  await writeFile(command, `#!${process.execPath}\n${body}`);
-  await chmod(command, 0o755);
-  return `${bin}:${baseEnv(f).PATH}`;
-}
 
 async function fakeManager(f: Fixture, manager: string) {
   const log = join(f.signalsOutsideRepo, 'install-args.json');
@@ -132,30 +94,9 @@ async function setScript(f: Fixture, name: string, command: string | undefined) 
   commitFixture(f.repo, `script ${name}`);
 }
 
-function addOrigin(f: Fixture) {
-  const origin = join(f.signalsOutsideRepo, 'origin.git');
-  git(f.signalsOutsideRepo, 'init', '--bare', '-b', 'main', origin);
-  git(f.repo, 'remote', 'add', 'origin', origin);
-  git(f.repo, 'push', 'origin', 'main');
-  return origin;
-}
-
 function branchesOf(origin: string) {
   return git(origin, 'branch', '--format=%(refname:short)').split('\n').filter(Boolean);
 }
-
-const bodyHeadings = {
-  tests: ['埋めた壊し方', '記録へ足した壊し方', '埋めていない壊し方', '飛ばしたモジュール'],
-  lint: [
-    '足した規則',
-    '元になった指摘',
-    '規則を確かめた結果',
-    '閾値に届かない候補',
-    '表せなかった指摘',
-  ],
-  review: ['見直した規則', '判断と理由', '変える前と後の診断の件数', '利用者に尋ねたいこと'],
-  report: ['見直した規則', '候補', '採らなかった指摘'],
-};
 
 async function writeBody(f: Fixture, text: string) {
   const path = join(f.signalsOutsideRepo, 'body.md');
@@ -163,15 +104,9 @@ async function writeBody(f: Fixture, text: string) {
   return path;
 }
 
-function filledBody(headings: string[]) {
-  return headings.map((heading) => `## ${heading}\n\nなし\n`).join('\n');
-}
-
 function bodyFile(f: Fixture, kind: keyof typeof bodyHeadings) {
   return writeBody(f, filledBody(bodyHeadings[kind]));
 }
-
-const passingTest = `${header}test('a', () => expect(2).toBe(2));\n`;
 
 for (const [kind, script] of [
   ['tests', 'mutation'],
@@ -1406,8 +1341,6 @@ test('improve pr lintは、見直しの節が揃った本文でdraft PRを作る
   });
 });
 
-const readyToRun = { ...defaultBranchIsMain, ...authenticated, 'pr list --state open': '[]' };
-
 test('improve runは改善PRが開いていれば起動もfinishも不要で成功し、lintは未集計の理由を報告する', async () => {
   await installedFixture(files, async (f) => {
     addOrigin(f);
@@ -1436,33 +1369,6 @@ test('improve runは改善PRが開いていれば起動もfinishも不要で成�
   });
 });
 
-async function fakeAgent(f: Fixture) {
-  const log = join(f.signalsOutsideRepo, 'agent-args.json');
-  await fakeCommand(
-    f,
-    'agent',
-    `import { writeFileSync } from 'node:fs';
-import { spawnSync } from 'node:child_process';
-writeFileSync(${JSON.stringify(log)}, JSON.stringify(process.argv.slice(2)));
-for (const args of JSON.parse(process.env.AGENT_FINISH ?? '[]')) {
-  spawnSync(process.execPath, ['scripts/rein/runtime.mjs', 'improve', 'finish', ...args], {
-    encoding: 'utf8',
-  });
-}
-process.stdout.write(process.env.AGENT_OUTPUT ?? '');
-process.exit(Number(process.env.AGENT_EXIT ?? 0));
-`,
-  );
-  return {
-    args: async (): Promise<unknown[]> => {
-      const args: unknown = JSON.parse(await readFile(log, 'utf8'));
-      assert(isStringArray(args));
-      return args;
-    },
-    log,
-  };
-}
-
 function commitDaysAgo(f: Fixture, days: number) {
   const date = new Date(Date.now() - days * 24 * 60 * 60 * 1000).toISOString();
   git(f.repo, 'add', '-A');
@@ -1480,12 +1386,6 @@ function commitDaysAgo(f: Fixture, days: number) {
 
 const moduleOptions = ['--module', 'src/*.ts', '--module', ':!*.test.ts'];
 
-const finishing = (...calls: string[][]) => JSON.stringify(calls);
-
-function resultFile(f: Fixture) {
-  return join(f.repo, '.git/rein/improve-result.json');
-}
-
 async function writeStaleResult(f: Fixture, kind: string, exit: number) {
   await mkdir(join(f.repo, '.git/rein'), { recursive: true });
   await writeFile(
@@ -1493,61 +1393,6 @@ async function writeStaleResult(f: Fixture, kind: string, exit: number) {
     JSON.stringify({ kind, exit, report: filledBody(bodyHeadings.report) }),
   );
 }
-
-async function reportFile(f: Fixture, text = filledBody(bodyHeadings.report)) {
-  const path = join(f.signalsOutsideRepo, 'report.md');
-  await writeFile(path, text);
-  return path;
-}
-
-test('定期実行の各例は、対象の手順を渡し、finishが成功を返せば通り、結果がなければ止まる', async () => {
-  const guide = await readFile(join(import.meta.dir, '../README.md'), 'utf8');
-  const examples = guide
-    .split('\n')
-    .filter((line) => line.startsWith('node scripts/rein/runtime.mjs improve run '));
-  expect(examples).toHaveLength(3);
-  await installedFixture({ ...files, 'src/input.test.ts': passingTest }, async (f) => {
-    addOrigin(f);
-    const gh = await fakeGh(f, readyToRun);
-    const agent = await fakeAgent(f);
-    for (const [kind, command] of [
-      ['tests', 'claude -p --permission-mode bypassPermissions'],
-      ['tests', 'codex exec --sandbox danger-full-access'],
-      ['lint', 'claude -p --permission-mode bypassPermissions'],
-    ] as const) {
-      const example = examples.find(
-        (line) => line.endsWith(` -- ${command}`) && line.includes(` run ${kind} `),
-      );
-      assert(example !== undefined);
-      const [runtime] = example.split(' -- ');
-      assert(
-        runtime !== undefined && runtime.startsWith('node scripts/rein/runtime.mjs improve run '),
-      );
-      const args = [
-        ...runtime.slice(5).replaceAll("'", '').split(' '),
-        '--',
-        'agent',
-        ...command.split(' ').slice(1),
-      ];
-      const report = kind === 'lint' ? ['--body-file', await reportFile(f)] : [];
-      expectSuccess(
-        run(f, args, {
-          ...gh.env,
-          AGENT_FINISH: finishing([kind, '--exit', '0', ...report]),
-        }),
-      );
-      const modules = kind === 'tests' ? 'モジュール: src/input.ts' : '';
-      const prompt = (await agent.args()).at(-1);
-      expect(prompt).toContain(`finish ${kind}`);
-      expect(prompt).not.toContain('improve start');
-      if (modules) {
-        expect(prompt).toContain(modules);
-      }
-      expect(expectFailure(run(f, args, gh.env)).stderr).toContain('improve finish');
-      expect(existsSync(resultFile(f))).toBe(false);
-    }
-  });
-});
 
 test('improve run testsは、originの既定のブランチの最新のcommitをcheckoutし、7日より前の最後のcommitから追加・変更したモジュールだけを、手順と並べてエージェントのコマンドの最後の引数にする', async () => {
   await installedFixture(files, async (f) => {

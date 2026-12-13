@@ -3,10 +3,18 @@ import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { readdir } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { generate } from '../../scripts/build.ts';
 import { isRecord } from './json.ts';
+
+export const pluginSkills = join(import.meta.dir, '../../plugins/setup-rein/skills');
+
+export async function skillDirectories() {
+  const entries = await readdir(pluginSkills, { withFileTypes: true });
+  return entries.filter((entry) => entry.isDirectory()).map((entry) => entry.name);
+}
 
 export function pluginManifest() {
   const plugin: unknown = JSON.parse(
