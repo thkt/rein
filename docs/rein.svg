@@ -1,0 +1,36 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 200" width="960" height="200">
+  <title>rein</title>
+  <rect width="960" height="200" rx="20" fill="#101D30"/>
+  <g fill="none" stroke="#29505B" stroke-width="2">
+    <path d="M0 38H79C152 38 141 100 214 100H264M0 162H79C152 162 141 100 214 100"/>
+    <path d="M696 100H746C819 100 808 38 881 38H960M746 100C819 100 808 162 881 162H960"/>
+    <path stroke="#52E2BE" d="M0 100H264M696 100H746C819 100 808 38 881 38H960"/>
+  </g>
+  <g fill="#101D30" stroke="#52E2BE" stroke-width="3">
+    <circle cx="79" cy="100" r="6"/>
+    <circle cx="214" cy="100" r="6"/>
+    <circle cx="746" cy="100" r="6"/>
+    <circle cx="881" cy="38" r="6"/>
+  </g>
+  <g fill="#406571">
+    <circle cx="79" cy="38" r="5"/>
+    <circle cx="79" cy="162" r="5"/>
+    <circle cx="881" cy="162" r="5"/>
+  </g>
+  <g transform="translate(280 10) scale(.7)">
+    <g transform="translate(4 5)">
+      <path fill="#52E2BE" d="M28 144C29 96 68 50 128 44L112 60Q56 82 28 144Z"/>
+      <path fill="#FFF6DE" d="M47 165C57 118 86 81 127 67L154 34L154 68L175 86L179 102L214 135Q220 142 214 151L204 165Q199 172 191 168L181 163L195 146L160 128L115 164L98 148L125 121Q84 133 60 176Z"/>
+      <path fill="#101D30" d="M141 89L166 94L155 104Q145 106 141 89Z"/>
+      <circle cx="202" cy="139" r="5" fill="#101D30"/>
+      <path fill="#52E2BE" d="M70 171L86 152L114 178L163 141L184 151L114 215Z"/>
+    </g>
+  </g>
+  <g fill="#FFF6DE" transform="translate(460 72)">
+    <path d="M0 64V4H15V14Q22 1 38 3V19Q16 16 16 38V64Z"/>
+    <path fill-rule="evenodd" d="M102 39H58C60 55 81 57 91 46L101 55C82 77 42 67 42 34C42 -8 106 -10 102 39ZM58 28H87C85 10 61 10 58 28Z"/>
+    <path d="M113 4H129V64H113Z"/>
+    <circle cx="121" cy="-13" r="9.5" fill="#52E2BE"/>
+    <path d="M142 64V4H157V12C169 -4 199 -1 199 27V64H183V31C183 11 158 12 158 33V64Z"/>
+  </g>
+</svg>
