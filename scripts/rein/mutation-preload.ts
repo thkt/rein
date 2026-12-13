@@ -1,4 +1,4 @@
-export const reinVersion = '0.8.0';
+export const reinVersion = '0.9.0';
 import { beforeEach } from 'bun:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';

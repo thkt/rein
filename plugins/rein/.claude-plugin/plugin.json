@@ -1,6 +1,6 @@
 {
   "name": "rein",
-  "version": "0.8.0",
+  "version": "0.9.0",
   "icon": "./.claude-plugin/icon.png",
   "description": "JavaScript／TypeScriptのrepoへ静的検査と関連qualityテストの反復コマンドを導入するスキル",
   "author": {
