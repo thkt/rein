@@ -184,7 +184,7 @@ test('git commitで始まるコマンドを含まないコマンドでは、chec
       'echo git commit',
       "cat <<'EOF'\ngit commit -m x\nEOF",
       'cat <<-EOF\n\tgit commit -m x\n\tEOF',
-      'git -C sub commit -m x',
+      'echo "cd ../app && git commit -m x"',
       'git commit-tree HEAD^{tree}',
       'git status',
     ]) {
@@ -480,7 +480,7 @@ test('2つのディレクトリが両方とも長い出力で失敗すると、�
   });
 });
 
-const unreadCommit = 'git -C . commit -m x';
+const unreadCommit = 'bash -c "git commit -m x"';
 const firstSession = 'session-a';
 const preparationFailure = 'rein commit hook: commitの後の検査を準備できません';
 
@@ -1081,5 +1081,97 @@ test('agyの入力にconversationIdが無いとき、前の層はgit commitで�
     const after = agyAfter(f, { exit: 1, conversation: null });
     expect(after).toEqual({ ...noChecks, stdout: '{}\n' });
     expect(readdirSync(f.runnerTmpdirOutsideRepo)).toEqual([]);
+  });
+});
+
+function homeFixture(body: (home: Fixture, app: Fixture) => Promise<void>) {
+  return fixture(feedbackPackage(''), async (home) => {
+    const repo = join(dirname(home.repo), 'app');
+    git(home.repo, 'clone', '--quiet', '.', repo);
+    await change(home);
+    await body(home, { ...home, repo });
+  });
+}
+
+for (const command of ['git -C ../app commit -m x', 'cd ../app && git commit -m x']) {
+  test(`Home Repoから対象だけを事前検査し、同じ内容なら再検査しない ${command}`, async () => {
+    await homeFixture(async (home, app) => {
+      await change(app);
+      const denied = beforeBash(home, command, { exit: 1 });
+      expect(denied.ran).toEqual([app.repo]);
+      expect(denyOutput(denied.stdout)).toContain(checkOutput);
+      expect(beforeBash(home, command).ran).toEqual([app.repo]);
+      git(app.repo, 'add', '-A');
+      git(app.repo, 'commit', '-m', 'x');
+      expect(runHook(home, command, { event: 'PostToolUse', session: firstSession })).toEqual(
+        noChecks,
+      );
+      expect(beforeBash(home, command)).toEqual(noChecks);
+      const sha = commitChange(app);
+      const result = runHook(home, command, {
+        event: 'PostToolUseFailure',
+        session: firstSession,
+        exit: 1,
+      });
+      expect(result.ran).toEqual([app.repo]);
+      expect(blockReason(result.stdout)).toContain(failureHeadline(app, [sha]));
+    });
+  });
+}
+
+test('Home Repoの外の空白を含むworktreeを指定し、sessionを分けて事後検査する', async () => {
+  await homeFixture(async (home, app) => {
+    const other = join(dirname(home.repo), 'other tree');
+    git(app.repo, 'worktree', 'add', '--detach', other);
+    const command = 'git -C "../other tree" commit -m x';
+    beforeBash(home, command);
+    commitChange(app, 'elsewhere.txt');
+    commitChange(app, 'target.txt', other);
+    expect(runHook(home, command, { event: 'PostToolUse', session: 'second' })).toEqual(noChecks);
+    expect(runHook(home, command, { event: 'PostToolUse', session: firstSession }).ran).toEqual([
+      other,
+    ]);
+  });
+});
+
+test('動的な移動先や複数repoのcommitではHome Repoを代わりに検査せず、手動検査を案内する', async () => {
+  await homeFixture(async (home, app) => {
+    await change(app);
+    for (const command of [
+      'cd "$TARGET" && git commit',
+      'git -C "$TARGET" commit',
+      'git -C ../app commit && git commit',
+      'cd ../missing && git commit',
+    ]) {
+      const result = beforeBash(home, command);
+      expect(result.ran, command).toEqual([]);
+      expect(skipNotice(result.stdout)).toContain('check:feedback');
+    }
+  });
+});
+
+test('agyはCommandLineから移動先を読み、事前に読めないcommitも移動先のreflogで検査する', async () => {
+  await homeFixture(async (home, app) => {
+    const command = "cd '../app' && bash -c 'git commit -m x'";
+    expect(runAgy(home, command)).toEqual(noChecks);
+    commitChange(app);
+    expect(runAgy(home, command, { event: 'PostToolUse', result: agyResult }).ran).toEqual([
+      app.repo,
+    ]);
+    await change(app);
+    expect(runAgy(home, 'git -C ../app commit').ran).toEqual([app.repo]);
+  });
+});
+
+test('Home Repoからcdしてスクリプトがcommitした場合は移動先だけを事後検査する', async () => {
+  await homeFixture(async (home, app) => {
+    const command = 'cd ../app && ./release.sh';
+    beforeBash(home, 'git status');
+    expect(beforeBash(home, command)).toEqual(noChecks);
+    commitChange(home);
+    commitChange(app);
+    expect(runHook(home, command, { session: firstSession, event: 'PostToolUse' }).ran).toEqual([
+      app.repo,
+    ]);
   });
 });

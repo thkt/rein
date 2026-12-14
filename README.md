@@ -280,13 +280,24 @@ rein は故障ごとに正常版と故障版を別々の一時コピーで準備
 
 プラグインは、`Bash`の前に動く`PreToolUse` hook と、`Bash`の後に動く`PostToolUse`と`PostToolUseFailure`の hook を同梱しています。3 つとも同じスクリプトです。プラグインを有効にし、repo に`.rein.json`があれば、hook は既定で動きます。
 
-エージェントが`git commit`で始まるコマンドを実行する直前に、変更のあるディレクトリで`check:feedback`が実行されます。失敗したときは commit が止まり、エージェントは`check:feedback`の診断を受け取ります。検査対象は作業ディレクトリです。部分的にステージした場合、commit に入る内容と検査した内容が異なることがあります。
+次の表の最初の 3 例では、commit の直前に対象の Git worktree を特定し、変更のあるディレクトリで `check:feedback` を実行します。失敗すると commit を止め、診断をエージェントへ返します。部分的にステージした場合、検査した作業ツリーと commit の内容は異なることがあります。
 
-`git -C <サブディレクトリ> commit`、`bash -c 'git commit …'`、スクリプトの中の commit のように、コマンドが`git commit`で始まらない commit もあります。`Bash`の後の hook は、`Bash`の入力の`cwd`を含む worktree の HEAD の reflog を読み、前回読んだ位置より後に足された commit を見つけます。commit があると、その commit が変えたファイルを含むディレクトリと、変更の残るディレクトリで、`Bash`の後の作業ディレクトリに`check:feedback`を実行します。同じ session の`Bash`の前の hook が、そのディレクトリで最後に`check:feedback`を通したときの内容と、今の作業ディレクトリが同じなら、もう一度は実行しません。その内容は、後の`Bash`の呼び出しをまたいで残ります。失敗したときは、エージェントが commit の SHA と`check:feedback`の診断を受け取ります。commit は取り消されません。読んだ位置は session と worktree の組ごとに OS の一時ディレクトリへ置きます。
+| Home Repo で実行するコマンド | 検査する worktree |
+| --- | --- |
+| `git commit -m x` | hook 入力の `cwd` を含む worktree |
+| `git -C repos/app commit -m x` | `repos/app` を含む worktree |
+| `cd ../app && git commit -m x` | `../app` を含む worktree |
+| `cd "../my app" && ./release.sh` | 移動先で commit があれば事後に検査 |
 
-`Bash`の後の hook は、次の commit を検査しません。
+移動先は hook の `cwd` からの相対パスか絶対パスで指定します。空白を含むパスは引用符で囲んでください。hook はコマンドを実行して移動先を調べることはありません。変数で指定した移動先や、複数の異なるディレクトリでの commit を検出した場合は、自動検査を見送り、対象で `check:feedback` を手動実行するよう案内します。シェルの関数・別名・条件分岐や、スクリプト内部の移動は追跡できません。確実に検査するには、対象ごとに上表のコマンドを分けて実行してください。
 
-- 入力の`cwd`の worktree の外で作った commit。`git -C <別の worktree> commit`と`cd <別の repo> && git commit`が当たる
+事後 hook は同じ入力から対象を求め、HEAD の reflog で新しい commit を探します。commit するか事前に分からないスクリプトでも、対象の worktree が分かれば事後に検査できます。commit で変わったファイルを含むディレクトリと、変更が残るディレクトリが対象です。同じ session で事前検査に通った内容と一致すれば、二重に検査しません。失敗時は SHA と診断を返し、commit は残します。読み取った位置と検査済みの内容の指紋は session と worktree ごとに OS の一時ディレクトリで管理します。
+
+Claude Code 2.1.346 と Codex CLI 0.177.4 では、上表の `git -C` と `cd … && git commit` の事前入力に、移動前の `cwd`、`tool_input.command`、`session_id` があることを確認しました。Claude Code では移動先の検査が失敗すると `git -C` の commit が止まることも確認しました。事後にも同じ情報が届くことを Claude Code では `git -C` の commit、Codex では両形式の `git status` で確認しました。Claude Code の `cd` を伴う commit と Codex の両形式の commit は実行許可が下りず、事後入力は未確認です。agy の別 repo 操作は `toolCall.args.CommandLine` と `conversationId` を使った模擬入力で確認しています。
+
+事後 hook が検査できないものは次のとおりです。
+
+- hook 入力から特定した worktree の外で作った commit
 - reflog の action が`commit`で始まらない commit。衝突なしの`cherry-pick`、`revert`、`merge`、`rebase`が当たる
 - `GIT_REFLOG_ACTION`を変えて作った commit と、`git commit-tree`と`git update-ref`で作った commit
 - reflog を持たない repo の commit。`core.logAllRefUpdates`が`false`の repo が当たる
@@ -294,7 +305,7 @@ rein は故障ごとに正常版と故障版を別々の一時コピーで準備
 - 読んだ位置がまだ無い session と worktree で、最初に`Bash`の後の hook が動いた呼び出しの commit
 - hook の入力に`session_id`が無いときの commit
 
-質問に答えるだけの応答や、commit を含まないコマンドでは、`check:feedback`は実行されません。
+別の端末で作った commit も、同じ worktree に対する次の事後 hook が検出することがあります。
 
 `Bash`の前の hook で`check:feedback`が 600 秒で終わらないときも、commit は止まります。`Bash`の前の hook が異常終了したときも、`Bash`の実行は止まります。`Bash`の後の hook では、時間切れでも異常終了でも、`Bash`は止まらず、そのことがエージェントへ伝わるだけです。どれも、hook の`"onFailure": "block"`の指定によるものです。Claude Code では 2.1.295 以降が必要です。Codex でも`Bash`の前の hook が時間切れになるか異常終了すると、`Bash`は止まります。これは codex-cli 0.173.0 で実行して確かめた結果です。Codex の文書は`onFailure`を説明していません。`check:feedback`に 600 秒を超えて時間がかかる repo では、`check:feedback`を速くするか、`.rein.json`に`"commitHook": false`を書きます。
 

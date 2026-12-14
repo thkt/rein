@@ -1,3 +1,4 @@
+import { commitTarget } from './commit-target.ts';
 import { spawnSync } from 'node:child_process';
 import { createHash, randomUUID } from 'node:crypto';
 import {
@@ -23,30 +24,6 @@ const outputLimit = 64 * 1024 * 1024;
 const keptHeadLength = 2000;
 const keptTailLength = 8000;
 const reasonOutputLimit = keptHeadLength + keptTailLength;
-
-function invokesGitCommit(command: string) {
-  const pending: string[] = [];
-  for (const line of command.split('\n')) {
-    if (pending.length > 0) {
-      if (line.replace(/^\t+/, '') === pending[0]) {
-        pending.shift();
-      }
-      continue;
-    }
-    const commits = line
-      .split(/&&|\|\||[;|]/)
-      .some((segment) =>
-        /^(?:[A-Za-z_][A-Za-z0-9_]*=\S*\s+)*git\s+commit(?:\s|$)/.test(segment.trim()),
-      );
-    if (commits) {
-      return true;
-    }
-    for (const match of line.matchAll(/(?<!<)<<-?\s*(['"]?)([^\s'"<>;&|()]+)\1/g)) {
-      pending.push(String(match[2]));
-    }
-  }
-  return false;
-}
 
 function targetDirectories(top: string) {
   const listed = gitOutput(top, [
@@ -372,31 +349,31 @@ function blockReason({ top, commits, failures, notices }: AfterFindings) {
   return reason.join('\n\n');
 }
 
-type Location = { session: string | undefined; cwd: string | undefined };
+type Location = { command: unknown; session: string | undefined; cwd: string | undefined };
 
 type HookInput =
-  | ({ host: 'claude'; layer: 'front'; command: unknown } & Location)
+  | ({ host: 'claude'; layer: 'front' } & Location)
   | ({ host: 'claude'; layer: 'back' } & Location)
-  | ({ host: 'agy'; layer: 'front'; command: unknown } & Location)
+  | ({ host: 'agy'; layer: 'front' } & Location)
   | ({ host: 'agy'; layer: 'back'; result: string | undefined } & Location);
 
 function readInput(input: Record<string, unknown>): HookInput {
   const cwd = typeof input.cwd === 'string' ? input.cwd : undefined;
   if (isRecord(input.toolCall)) {
+    const command = isRecord(input.toolCall.args) ? input.toolCall.args.CommandLine : undefined;
     const session = typeof input.conversationId === 'string' ? input.conversationId : undefined;
     if (input.hookEventName === 'PostToolUse') {
       const result = typeof input.result === 'string' ? input.result : undefined;
-      return { host: 'agy', layer: 'back', session, cwd, result };
+      return { host: 'agy', layer: 'back', command, session, cwd, result };
     }
-    const command = isRecord(input.toolCall.args) ? input.toolCall.args.CommandLine : undefined;
     return { host: 'agy', layer: 'front', command, session, cwd };
   }
+  const command = isRecord(input.tool_input) ? input.tool_input.command : undefined;
   const session = typeof input.session_id === 'string' ? input.session_id : undefined;
   const event = input.hook_event_name;
   if (event === 'PostToolUse' || event === 'PostToolUseFailure') {
-    return { host: 'claude', layer: 'back', session, cwd };
+    return { host: 'claude', layer: 'back', command, session, cwd };
   }
-  const command = isRecord(input.tool_input) ? input.tool_input.command : undefined;
   return { host: 'claude', layer: 'front', command, session, cwd };
 }
 
@@ -438,17 +415,37 @@ function backOutput(hook: Extract<HookInput, { layer: 'back' }>, found: AfterFin
   return { overwriteResult: `${result}\n\n${message}` };
 }
 
+function unresolved(top: string): AfterFindings {
+  return {
+    top,
+    commits: [],
+    failures: [],
+    notices: [
+      'rein commit hook: commit先を特定できません。対象のリポジトリでcheck:feedbackを手動で実行してください',
+    ],
+  };
+}
+
 function inspectHook(hook: HookInput): AfterFindings | undefined {
   const { session } = hook;
-  const direct =
-    hook.layer === 'front' && typeof hook.command === 'string' && invokesGitCommit(hook.command);
+  const cwd = hook.cwd ?? process.cwd();
+  const target = commitTarget(cwd, typeof hook.command === 'string' ? hook.command : '');
+  if (target === undefined) {
+    return unresolved(cwd);
+  }
+  const direct = hook.layer === 'front' && target.direct;
   if (!direct && session === undefined) {
     return undefined;
   }
-  const top = worktreeOf(hook.cwd ?? process.cwd());
+  const top = worktreeOf(target.directory);
   if (top === undefined) {
-    return undefined;
+    return target.directory === cwd ? undefined : unresolved(cwd);
   }
+  return inspectWorktree(hook, top, direct);
+}
+
+function inspectWorktree(hook: HookInput, top: string, direct: boolean): AfterFindings | undefined {
+  const { session } = hook;
   const directories = targetDirectories(top);
   if (!directories.length) {
     return undefined;
