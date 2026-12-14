@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os';
 import { isAbsolute, join } from 'node:path';
 import { bunfigHasSettingsOutsideInstall } from './bunfig.ts';
 import { fullVariable } from './changes.ts';
+import { codexHooks } from './codex-hooks.ts';
 import { classification } from './classification.ts';
 import { configExample, readConfig } from './config.ts';
 import type { FeedbackConfig } from './config.ts';
@@ -25,7 +26,14 @@ import { readBunSuites } from './bun-report.ts';
 import { commandRunner, FailureAlreadyReported } from './command.ts';
 import { testTargets } from './test-targets.ts';
 import { unreadInputs } from './unread-inputs.ts';
-import { readObject, errorMessage, hasErrorCode, shellQuote, versionAtLeast } from './values.ts';
+import {
+  optionalObject,
+  readObject,
+  errorMessage,
+  hasErrorCode,
+  shellQuote,
+  versionAtLeast,
+} from './values.ts';
 
 declare const minimumBun: string;
 declare const mutatorVersion: string;
@@ -365,6 +373,59 @@ async function compareTests(root: string, argv: string[]) {
   }
 }
 
+async function verifyProject(repo: string) {
+  const { packageManager } = inspectManaged(repo);
+  const run = commandRunner('setup.mjs verifyを同じ引数で再実行');
+  async function check(script: 'check:classification' | 'check:affected' | 'check:feedback') {
+    const operation = script === 'check:classification' ? 'classification' : 'affected';
+    const directory = mkdtempSync(join(tmpdir(), 'rein-verify-'));
+    try {
+      const { code, stdout } = await run([packageManager, 'run', script], {
+        cwd: repo,
+        stdout: 'capture',
+        allowFailure: true,
+        env: {
+          ...process.env,
+          REIN_VERIFY_DIR: directory,
+          ...(operation === 'affected' ? { [fullVariable]: '1' } : {}),
+        },
+      });
+      assert(code === 0, `${script}が失敗しました\n${stdout}`);
+      const expected =
+        operation === 'classification' ? '分類' : 'check:affectedによる全qualityの実行';
+      assert(
+        existsSync(verificationPath(directory, repo, operation)),
+        `${script}は終了0でしたが、このpackageで${expected}を確認できません。package.jsonのscriptsと環境変数の引き継ぎを確認してください。古い実行部はapply --updateで更新してください`,
+      );
+    } finally {
+      rmSync(directory, { recursive: true, force: true });
+    }
+  }
+  await check('check:classification');
+  await check('check:affected');
+  await check('check:feedback');
+  return { unreadInputs: await unreadInputs(repo, run) };
+}
+
+async function verify(repo: string, codex: boolean) {
+  if (!codex || optionalObject(join(repo, '.rein.json'))?.commitHook === false) {
+    console.log(JSON.stringify(await verifyProject(repo), null, 2));
+    return;
+  }
+  let project;
+  try {
+    readConfig(repo);
+    project = { projectPassed: true, ...(await verifyProject(repo)) };
+  } catch (error) {
+    project = { projectPassed: false, projectError: errorMessage(error) };
+  }
+  const hooks = await codexHooks(repo);
+  console.log(JSON.stringify({ ...project, codexHooks: hooks }, null, 2));
+  if (!project.projectPassed || !hooks.ready) {
+    process.exitCode = 1;
+  }
+}
+
 const usage = `使い方: bun setup.mjs <操作> --repo <package.jsonがあるディレクトリの絶対パス> [引数]
 
 操作:
@@ -389,6 +450,7 @@ const usage = `使い方: bun setup.mjs <操作> --repo <package.jsonがある�
          --published <版をキー、公開日時を値とするJSONファイル> --before <待機期間を引いた日時。UTCか時差付き、当該日時を含む>
 
   verify  分類を実行し、check:affectedとcheck:feedbackの両方で全qualityの成功を確認して、未観測の入力をJSONで表示します。テストの依存記録を更新します
+          --codex  commitHookがfalseでなければreinのcommit前後のhookの有効化と承認も確認します
 
   unread-inputs  Gitが持つファイルと未追跡のファイルのうち、どのテストも読まず、設定にも当たらないものをJSONで表示します。ファイルは変更しません
 
@@ -409,7 +471,7 @@ function parseOptions(args: string[]) {
     assert(repeatable.has(key) || !values.has(key), `${key}が重複しています`);
     const supplied = values.get(key) ?? [];
     values.set(key, supplied);
-    if (key === '--update') {
+    if (key === '--update' || key === '--codex') {
       supplied.push('true');
     } else {
       const nextIsAnotherOption = args[i + 1]?.startsWith('-') === true;
@@ -470,39 +532,7 @@ async function setup() {
       '--lint-path',
     ),
     tools: setupOperation(() => toolVersions(published, before), '--published', '--before'),
-    verify: setupOperation(async (repo) => {
-      const { packageManager } = inspectManaged(repo);
-      const run = commandRunner('setup.mjs verifyを同じ引数で再実行');
-      async function check(script: 'check:classification' | 'check:affected' | 'check:feedback') {
-        const operation = script === 'check:classification' ? 'classification' : 'affected';
-        const directory = mkdtempSync(join(tmpdir(), 'rein-verify-'));
-        try {
-          const { code, stdout } = await run([packageManager, 'run', script], {
-            cwd: repo,
-            stdout: 'capture',
-            allowFailure: true,
-            env: {
-              ...process.env,
-              REIN_VERIFY_DIR: directory,
-              ...(operation === 'affected' ? { [fullVariable]: '1' } : {}),
-            },
-          });
-          assert(code === 0, `${script}が失敗しました\n${stdout}`);
-          const expected =
-            operation === 'classification' ? '分類' : 'check:affectedによる全qualityの実行';
-          assert(
-            existsSync(verificationPath(directory, repo, operation)),
-            `${script}は終了0でしたが、このpackageで${expected}を確認できません。package.jsonのscriptsと環境変数の引き継ぎを確認してください。古い実行部はapply --updateで更新してください`,
-          );
-        } finally {
-          rmSync(directory, { recursive: true, force: true });
-        }
-      }
-      await check('check:classification');
-      await check('check:affected');
-      await check('check:feedback');
-      console.log(JSON.stringify({ unreadInputs: await unreadInputs(repo, run) }, null, 2));
-    }),
+    verify: setupOperation((repo) => verify(repo, values.has('--codex')), '--codex'),
     'unread-inputs': setupOperation(async (repo) => {
       const run = commandRunner('setup.mjs unread-inputsを同じ引数で再実行');
       console.log(JSON.stringify(await unreadInputs(repo, run), null, 2));

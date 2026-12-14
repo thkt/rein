@@ -16,10 +16,14 @@ description: JS／TSのpackageにreinの静的検査と関連テストを導入�
 
 ## 導入したブランチで動作を確かめる
 
+導入・更新後に対象ごとに`verify`を実行する。Codexでは`verify --codex`を使う。`commitHook: false`ならhookの確認と承認案内は省く。
+
+`codexHooks`がある場合、プロジェクトの検査結果（`projectPassed`）と、PreToolUse（commit前）・PostToolUse（commit後）の有効化・承認状態を分けて報告する。未完了の項目は表示された対処を案内する。承認・再承認は利用者にCLIの`/hooks`かデスクトップの「Review hooks」で依頼する。対処後に同じコマンドを再実行し、両方が有効かつ承認済み（`codexHooks.ready`がtrue）と確認できるまでhookの導入は未完了とする。
+
 `verify`の未観測入力は子プロセス・動的読込・準備処理まで調べる。全体に関わる入力はglobalChanges、特定のqualityにはdependencies、未使用と確認できたものだけignoredChangesに入れる。変更後に再検証する。
 
 `apply`の案内に従い、`test-targets`で検査漏れを確認する。比較元を固定し、ソース変更で関連qualityだけが選ばれ、既知の違反でfeedbackが失敗することを確かめる。確認用差分だけ戻し、全段通す。
 
 ## エージェントへの指示と引き継ぎ
 
-差分・選択結果・対象外と未確認のパスと理由を報告する。AGENTS.mdの旧指示は削除前に確認する。旧feedback-hook.shと対応設定の二重実行を避ける。Codexでは導入・hook変更時に`/hooks`での承認を頼む。
+差分・選択結果・対象外と未確認のパスと理由を報告する。AGENTS.mdの旧指示は削除前に確認する。旧feedback-hook.shと対応設定の二重実行を避ける。

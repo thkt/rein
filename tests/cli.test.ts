@@ -1,3 +1,4 @@
+import { pre, post } from './support/codex.ts';
 import { expectOutputToContain, expectOutputNotToContain } from './support/command-output.ts';
 import {
   writeConfig,
@@ -781,5 +782,109 @@ test('toolsは公開期限以内の安定版だけを新しい版から返し、
     expectFailure(tools('x'));
     await writeFile(path, JSON.stringify({ ...published, '1.10.1': 'unknown' }));
     expectFailure(tools());
+  });
+});
+
+async function codexVerifier(f: Fixture) {
+  apply(f);
+  const command = join(f.signalsOutsideRepo, 'codex');
+  const marker = join(f.signalsOutsideRepo, 'started');
+  await writeFile(
+    command,
+    `#!${process.execPath}
+import {writeFileSync} from 'node:fs';
+writeFileSync(process.env.MARKER, '');
+if (process.argv[2] !== 'app-server') process.exit(1);
+for await (const line of console) {
+  const {id, method, params} = JSON.parse(line);
+  if (method === 'initialized') continue;
+  const cwd = process.cwd();
+  if (method !== 'initialize' && params.cwds[0] !== cwd) process.exit(1);
+  const {hooks, plugin} = JSON.parse(process.env.RESPONSE);
+  const results = {
+    initialize: {},
+    'hooks/list': {data: [{cwd, hooks, errors: []}]},
+    'plugin/list': {marketplaces: [{plugins: [plugin]}]},
+  };
+  console.log(JSON.stringify({method: 'notification'}));
+  console.log(JSON.stringify({id, result: results[method]}));
+}`,
+    { mode: 0o755 },
+  );
+  return {
+    marker,
+    verify: (hooks: unknown, plugin?: unknown, options = ['--codex']) =>
+      run(f, [setup, 'verify', '--repo', f.repo, ...options], {
+        PATH: f.signalsOutsideRepo + ':' + baseEnv(f).PATH,
+        MARKER: marker,
+        RESPONSE: JSON.stringify({ hooks, plugin }),
+      }),
+  };
+}
+
+test('verify --codexはcommit前後の承認と更新後の再承認を個別に再確認する', async () => {
+  await fixture(files, async (f) => {
+    const { verify } = await codexVerifier(f);
+    const pending = { ...post, trustStatus: 'untrusted' };
+    const both = expectFailure(verify([{ ...pre, trustStatus: 'untrusted' }, pending]));
+    expect(both.stdout).toContain('commit前の検査は動きません');
+    expect(both.stdout).toContain('commit後の検査は動きません');
+    const partial = expectFailure(verify([pre, pending, { ...post, pluginId: 'other@rein' }]));
+    expect(partial.stdout).not.toContain('commit前の検査は動きません');
+    expect(partial.stdout).toContain('/hooks');
+    expect(partial.stdout).toContain('Review hooks');
+    expect(object(partial.stdout)).toMatchObject({
+      projectPassed: true,
+      codexHooks: {
+        PreToolUse: { enabled: true, trustStatus: 'trusted' },
+        PostToolUse: { enabled: true, trustStatus: 'untrusted' },
+      },
+    });
+    expect(object(expectSuccess(verify([pre, post])).stdout).projectPassed).toBe(true);
+    expect(expectFailure(verify([{ ...pre, trustStatus: 'modified' }, post])).stdout).toContain(
+      '再承認',
+    );
+    expect(expectFailure(verify([pre, { ...post, enabled: false }])).stdout).toContain('無効');
+    await writeFile(join(f.repo, 'scripts/probe.ts'), 'process.exit(1);');
+    expect(object(expectFailure(verify([pre, post])).stdout)).toMatchObject({
+      projectPassed: false,
+      codexHooks: { ready: true },
+    });
+  });
+});
+
+test('verify --codexは未導入・無効・未検出・取得不能を区別する', async () => {
+  await fixture(files, async (f) => {
+    const { verify } = await codexVerifier(f);
+    const installed = { id: 'rein@rein', installed: true, enabled: true };
+    const other = [
+      { ...pre, pluginId: 'other@rein' },
+      { ...post, pluginId: 'other@rein' },
+    ];
+    expect(
+      expectFailure(verify(other, { ...installed, installed: false, enabled: false })).stdout,
+    ).toContain('未導入');
+    expect(expectFailure(verify([], { ...installed, enabled: false })).stdout).toContain('無効');
+    expect(expectFailure(verify([pre], installed)).stdout).toContain('未検出');
+    for (const result of [
+      verify([], { ...installed, id: 'other@rein' }),
+      verify(null, installed),
+    ]) {
+      expect(expectFailure(result).stdout).toContain('取得不能');
+      expect(result.stdout).not.toMatch(/未導入|未承認|Review hooks/);
+    }
+  });
+});
+
+test('verifyは対象外またはcommitHookがfalseならCodexを起動せずプロジェクトだけを検査する', async () => {
+  await fixture(files, async (f) => {
+    const { verify, marker } = await codexVerifier(f);
+    expectSuccess(verify([], undefined, []));
+    await writeConfig(f, { ...config, commitHook: false });
+    const result = expectSuccess(verify([]));
+    expect(result.stdout).not.toContain('codexHooks');
+    await writeFile(join(f.repo, 'scripts/probe.ts'), 'process.exit(1);');
+    expectFailure(verify([]));
+    expect(existsSync(marker)).toBe(false);
   });
 });
