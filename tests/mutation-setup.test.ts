@@ -67,7 +67,7 @@ async function applyWithFakeNpm(f: Fixture) {
 
 const npmInstall = ['install', '--save-dev', '--save-exact', `@mizchi/mutator@${mutatorVersion}`];
 const bunMutation = 'bun --no-env-file scripts/rein/runtime.mjs mutation';
-const vitestMutation = 'node scripts/rein/runtime.mjs mutation';
+const vitestMutation = 'bun --no-env-file scripts/rein/runtime.mjs mutation';
 
 test('mutationを省略したBunテストのrepoでは、applyが@mizchi/mutatorをreinのpackage.jsonと同じ固定版で入れ、check:affectedと同じ実行系でmutationを接続し、preloadのみを置く', async () => {
   await fixture(npmRepo(cliConfig), async (f) => {
@@ -84,7 +84,7 @@ test('mutationを省略したBunテストのrepoでは、applyが@mizchi/mutator
   });
 });
 
-test('mutationを省略したVitestのrepoでは、applyが@mizchi/mutatorを同じ固定版で入れ、nodeでmutationを接続し、改善の手順とpreloadを置かない', async () => {
+test('mutationを省略したVitestのrepoでは、applyが@mizchi/mutatorを同じ固定版で入れ、Bunでmutationを接続し、改善の手順とpreloadを置かない', async () => {
   await fixture(npmRepo(vitestConfig(cliConfig)), async (f) => {
     const { result, log } = await applyWithFakeNpm(f);
     expect(result.code, result.output).toBe(0);
@@ -93,7 +93,12 @@ test('mutationを省略したVitestのrepoでは、applyが@mizchi/mutatorを同
     const pkg = await packageJson(f);
     expect(pkg.devDependencies).toEqual({ '@mizchi/mutator': mutatorVersion });
     expect(pkg.scripts.mutation).toBe(vitestMutation);
-    expect(pkg.scripts['check:affected']).toBe('node scripts/rein/runtime.mjs affected');
+    expect(pkg.scripts['check:affected']).toBe(
+      'bun --no-env-file scripts/rein/runtime.mjs affected',
+    );
+    expect(pkg.scripts['check:classification']).toBe(
+      'bun --no-env-file scripts/rein/runtime.mjs classification',
+    );
     expect(existsSync(join(f.repo, improveTestsPath))).toBe(false);
     expect(existsSync(join(f.repo, preloadPath))).toBe(false);
   });

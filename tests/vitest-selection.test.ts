@@ -145,6 +145,34 @@ test('Vitestは、設定や外側のscriptから引き継いだnpm_config_base�
   });
 }, 120000);
 
+test('Vitestの設定とテストはreinをBunで起動してもNode.jsで動く', async () => {
+  await configuredFixture(
+    {
+      ...files,
+      'vitest.config.mjs':
+        "if (process.versions.bun) throw new Error('config ran in Bun'); export default {};",
+      'test/runtime.test.ts': quality(
+        'runtime',
+        sharedImport + "if (process.versions.bun) throw new Error('test ran in Bun');",
+      ),
+    },
+    async (f) => {
+      await writeFile(join(f.repo, 'src/shared.ts'), 'export const value = 3;');
+      const result = spawnSync(
+        process.execPath,
+        ['--no-env-file', 'scripts/rein/runtime.mjs', 'affected'],
+        { cwd: f.repo, encoding: 'utf8', env: { ...baseEnv(f), RAN_DIR: f.signalsOutsideRepo } },
+      );
+      expect(result.status, result.stdout + result.stderr).toBe(0);
+      expect((await readdir(f.signalsOutsideRepo)).toSorted()).toEqual([
+        'explicit',
+        'imported',
+        'runtime',
+      ]);
+    },
+  );
+});
+
 test('到達先の照会でVitestが書き換えた環境変数は、テストの実行へ渡らない', async () => {
   const nodeEnv = `import { writeFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -799,6 +827,35 @@ async function commitOnBranch(f: Fixture, change: () => Promise<void>) {
 
 const changeOrphan = (f: Fixture) => () =>
   writeFile(join(f.repo, 'src/orphan.ts'), 'export const orphan = 2;\n');
+
+test('Vitestを動かすNode.jsの版が変われば、同じ内容でも全件の成功記録を再利用しない', async () => {
+  await configuredFixture(files, async (f) => {
+    await commitOnBranch(f, changeOrphan(f));
+    const bin = join(f.runnerTmpdirOutsideRepo, 'bin');
+    await mkdir(bin);
+    const node = Bun.which('node');
+    assert(node !== null);
+    await writeFile(
+      join(bin, 'node'),
+      `#!/bin/sh
+if [ "$1" = "--version" ]; then echo "$TEST_NODE_VERSION"; else exec "$REAL_NODE" "$@"; fi
+`,
+      { mode: 0o755 },
+    );
+    const runWith = async (version: string) =>
+      expectSuccess(
+        await runAffected(f, {
+          ...baseEnv(f),
+          PATH: bin + ':' + process.env.PATH,
+          REAL_NODE: node,
+          TEST_NODE_VERSION: version,
+        }),
+      ).ran;
+    expect(await runWith('v22.23.5')).toEqual(allQuality);
+    expect(await runWith('v22.23.5')).toEqual([]);
+    expect(await runWith('v24.22.3')).toEqual(allQuality);
+  });
+}, 120000);
 
 test('Vitestは削除と届かない変更が同時でも削除だけでも、全件成功後に同じ変更を再利用する', async () => {
   await configuredFixture(

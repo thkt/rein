@@ -72,7 +72,7 @@ test('プラグインのhooks.jsonは、Bashの前と後と失敗の後にhooks/
 test('improve-testsスキルの開始コマンドは未導入なら何も書かずに失敗する', async () => {
   const body = await readFile(join(pluginSkills, 'improve-tests/SKILL.md'), 'utf8');
   expect(body).toContain('bun scripts/rein/runtime.mjs improve start speed');
-  const command = /`node ([^`]+)`/.exec(body)?.[1];
+  const command = /`bun ([^`]+ improve start tests)`/.exec(body)?.[1];
   assert(command === 'scripts/rein/runtime.mjs improve start tests');
   await fixture(files, async (f) => {
     const result = spawnSync(process.execPath, command.split(' '), {

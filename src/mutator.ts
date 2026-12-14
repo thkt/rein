@@ -392,7 +392,7 @@ export async function mutation(root: string, run: Run, request: MutationRequest)
       });
     }
     files = mutatorFiles(root);
-    const runtime = config.runner === 'bun' && !process.versions.bun ? 'bun' : process.execPath;
+    const runtime = bun ? 'bun' : 'node';
     const args = vitestArgs
       ? vitestArgs(tests, files.directory)
       : bunRunnerArgs(root, config, tests, files.directory);

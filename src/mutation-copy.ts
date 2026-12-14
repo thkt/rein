@@ -233,7 +233,7 @@ function vitestRunner(config: FeedbackConfig, tests: string[]): CopyRunner {
         throw new Unobserved(`写しからVitestのCLIを解決できません（${errorMessage(error)}）`);
       }
       return [
-        process.execPath,
+        'node',
         cli,
         'run',
         ...files,

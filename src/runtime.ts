@@ -19,7 +19,7 @@ import { runtimePath, verificationPath } from './installed.ts';
 import type { PackageManager } from './installed.ts';
 import { localFailedQuality, openVerified } from './records.ts';
 import { runBunTests } from './bun.ts';
-import { runVitestTests } from './vitest.ts';
+import { runVitestTests, queryVitestGraph } from './vitest.ts';
 import {
   commandRunner,
   FailureAlreadyReported,
@@ -279,7 +279,7 @@ async function runAffected(root: string, args: string[]) {
       `assuranceのテストファイルは、このコマンドの実行対象に選びません。全体checkとCIで実行します: ${assurance.join(', ')}`,
     );
   }
-  const verified = openVerified(root, changes);
+  const verified = openVerified(root, config.runner, changes);
   const ctx = {
     root,
     config,
@@ -454,6 +454,9 @@ try {
   const [operation, ...args] = process.argv.slice(2);
   if (operation === 'execute-child') {
     await runMonitor();
+  } else if (operation === 'vitest-graph') {
+    assert(args[0] !== undefined && args[0] !== '');
+    await queryVitestGraph(args[0]);
   } else {
     for (const output of [process.stdout, process.stderr]) {
       output.on('error', () => {});

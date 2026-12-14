@@ -1,12 +1,12 @@
 import assert from 'node:assert/strict';
 import type { parseCLI, Vitest } from 'vitest/node';
 import { dirname, join } from 'node:path';
-import { mkdtemp, readFile, rm } from 'node:fs/promises';
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { createRequire } from 'node:module';
-import { pathToFileURL } from 'node:url';
-import { readObject, assertObject, versionAtLeast } from './values.ts';
-import { isAssurance, repoPath, type FeedbackConfig } from './config.ts';
+import { pathToFileURL, fileURLToPath } from 'node:url';
+import { readObject, assertObject, assertStringArray, versionAtLeast } from './values.ts';
+import { isAssurance, readConfig, repoPath, type FeedbackConfig } from './config.ts';
 import { runtimePath } from './installed.ts';
 import { runSelection, selectQuality, type QualityRunInput } from './selection.ts';
 import type { Run } from './command.ts';
@@ -26,7 +26,10 @@ function vitestAPI(value: unknown): asserts value is VitestAPI {
 
 async function reachByImportGraphAndRecords(
   context: Vitest,
-  { root, config, quality, changes: { otherChangedOutsideRoot: outside } }: QualityRunInput,
+  root: string,
+  config: FeedbackConfig,
+  quality: string[],
+  outside: string[],
   inside: string[],
 ) {
   const reached = new Map<string, string[]>();
@@ -71,9 +74,10 @@ async function reachByImportGraphAndRecords(
     }
     return targets;
   };
-  await Array.fromAsync(inside, async (path) => {
+  for (const path of inside) {
+    // oxlint-disable-next-line no-await-in-loop
     reached.set(path, await targetsFor([path], path));
-  });
+  }
   const appearingInGraphForAnyInput = new Set(
     assuranceOnly.size ? await query([fileNoTestImports], 'importGraph') : [],
   );
@@ -88,43 +92,91 @@ async function reachByImportGraphAndRecords(
   );
   const outsideTargets = outside.length ? await targetsFor(outside) : [];
   return {
-    reached,
+    reached: Object.fromEntries(reached),
     alwaysSelected: [...unrecordedQuality, ...outsideTargets],
     unrecorded: unrecordedQuality,
-    reachingOnlyAssurance,
+    reachingOnlyAssurance: [...reachingOnlyAssurance],
   };
 }
 
-async function selectVitest(ctx: QualityRunInput, apiPath: string) {
-  const { config } = ctx;
+export async function queryVitestGraph(dir: string) {
+  const root = process.cwd();
+  const config = readConfig(root);
+  const { quality, inside, outside } = readObject(join(dir, 'input.json'));
+  assertStringArray(quality, 'quality');
+  assertStringArray(inside, 'inside');
+  assertStringArray(outside, 'outside');
+  const pending = [...inside, ...outside];
+  const apiPath = vitestPackage(root).require.resolve('vitest/node');
+  const api: unknown = await import(pathToFileURL(apiPath).href);
+  vitestAPI(api);
+  const parsed = api.parseCLI(['vitest', 'related', ...pending, ...config.testArgs, '--run']);
+  const { exclude: excludeThatWouldReplaceConfigExclude, ...parsedOptions } = parsed.options;
+  const options = Object.fromEntries(
+    Object.entries(parsedOptions).filter(([key]) => key !== 'related'),
+  );
+  const context = await api.createVitest('test', {
+    ...options,
+    ...(excludeThatWouldReplaceConfigExclude === undefined
+      ? {}
+      : { cliExclude: [excludeThatWouldReplaceConfigExclude].flat() }),
+    watch: false,
+  });
+  try {
+    const result = await reachByImportGraphAndRecords(
+      context,
+      root,
+      config,
+      quality,
+      outside,
+      inside,
+    );
+    await writeFile(join(dir, 'result.json'), JSON.stringify(result), { flag: 'wx' });
+  } finally {
+    await context.close();
+  }
+}
+
+function selectVitest(ctx: QualityRunInput) {
   return selectQuality(ctx, {
     async reach(changes, fullRunKnown) {
       if (fullRunKnown) {
         return undefined;
       }
       const inside = changes.filter(({ traceImports }) => traceImports).map(({ path }) => path);
-      const pending = [...inside, ...ctx.changes.otherChangedOutsideRoot];
-      if (pending.length === 0) {
+      const outside = ctx.changes.otherChangedOutsideRoot;
+      if (!inside.length && !outside.length) {
         return {};
       }
-      const api: unknown = await import(pathToFileURL(apiPath).href);
-      vitestAPI(api);
-      const parsed = api.parseCLI(['vitest', 'related', ...pending, ...config.testArgs, '--run']);
-      const { exclude: excludeThatWouldReplaceConfigExclude, ...parsedOptions } = parsed.options;
-      const options = Object.fromEntries(
-        Object.entries(parsedOptions).filter(([key]) => key !== 'related'),
-      );
-      const context = await api.createVitest('test', {
-        ...options,
-        ...(excludeThatWouldReplaceConfigExclude === undefined
-          ? {}
-          : { cliExclude: [excludeThatWouldReplaceConfigExclude].flat() }),
-        watch: false,
-      });
+      const dir = await mkdtemp(join(tmpdir(), 'rein-vitest-graph-'));
       try {
-        return await reachByImportGraphAndRecords(context, ctx, inside);
+        await writeFile(
+          join(dir, 'input.json'),
+          JSON.stringify({ inside, outside, quality: ctx.quality }),
+        );
+        await ctx.run(['node', fileURLToPath(import.meta.url), 'vitest-graph', dir], {
+          cwd: ctx.root,
+          stdout: 'ignore',
+        });
+        const result = readObject(join(dir, 'result.json'));
+        assertObject(result.reached);
+        const reached = new Map<string, string[]>();
+        for (const [path, files] of Object.entries(result.reached)) {
+          assertStringArray(files, path);
+          reached.set(path, files);
+        }
+        const { alwaysSelected, unrecorded, reachingOnlyAssurance } = result;
+        assertStringArray(alwaysSelected, 'alwaysSelected');
+        assertStringArray(unrecorded, 'unrecorded');
+        assertStringArray(reachingOnlyAssurance, 'reachingOnlyAssurance');
+        return {
+          reached,
+          alwaysSelected,
+          unrecorded,
+          reachingOnlyAssurance: new Set(reachingOnlyAssurance),
+        };
       } finally {
-        await context.close();
+        await rm(dir, { recursive: true, force: true });
       }
     },
   });
@@ -156,8 +208,7 @@ export async function listVitestTests(root: string, config: FeedbackConfig, run:
   const dir = await mkdtemp(join(tmpdir(), 'rein-vitest-list-'));
   try {
     const listed = join(dir, 'tests.json');
-    const node = process.versions.bun === undefined ? process.execPath : 'node';
-    await run([node, cli, 'list', '--filesOnly', `--json=${listed}`, ...config.testArgs], {
+    await run(['node', cli, 'list', '--filesOnly', `--json=${listed}`, ...config.testArgs], {
       cwd: root,
       stdout: 'capture',
     });
@@ -179,32 +230,28 @@ export async function listVitestTests(root: string, config: FeedbackConfig, run:
 
 export async function runVitestTests(ctx: QualityRunInput) {
   const { root, config, quality, run } = ctx;
-  const { require, cli, version } = vitestPackage(root);
+  const { cli, version } = vitestPackage(root);
   const relatedCommand = versionAtLeast(version, '5.1.0')
     ? ['related', '--no-since-last-run']
     : ['related'];
   const exclude = excludeArgs(root, config.assurance);
-  const envBeforeReachQuery = { ...process.env };
-  const selected = await selectVitest(ctx, require.resolve('vitest/node'));
+  const selected = await selectVitest(ctx);
   return runSelection(selected, async (ready) => {
     const selection =
       ready.kind === 'all' ? ['run', ...quality] : [...relatedCommand, ...ready.files, '--run'];
     const dir = await mkdtemp(join(tmpdir(), 'feedback-vitest-'));
     try {
       const report = join(dir, 'results.json');
-      await run(
-        [
-          process.execPath,
-          cli,
-          ...selection,
-          ...config.testArgs,
-          ...exclude,
-          '--reporter=default',
-          '--reporter=json',
-          `--outputFile=${report}`,
-        ],
-        { env: envBeforeReachQuery },
-      );
+      await run([
+        'node',
+        cli,
+        ...selection,
+        ...config.testArgs,
+        ...exclude,
+        '--reporter=default',
+        '--reporter=json',
+        `--outputFile=${report}`,
+      ]);
       const result: unknown = JSON.parse(await readFile(report, 'utf8'));
       assertObject(result);
       assert(

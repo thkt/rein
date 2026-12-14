@@ -129,7 +129,7 @@ test('定期実行の各例は、対象の手順を渡し、finishが成功を�
   const guide = await readFile(join(repoRoot, 'README.md'), 'utf8');
   const examples = guide
     .split('\n')
-    .filter((line) => line.startsWith('node scripts/rein/runtime.mjs improve run '));
+    .filter((line) => line.startsWith('bun scripts/rein/runtime.mjs improve run '));
   expect(examples).toHaveLength(3);
   await installedFixture({ ...files, 'src/input.test.ts': passingTest }, async (f) => {
     addOrigin(f);
@@ -146,10 +146,10 @@ test('定期実行の各例は、対象の手順を渡し、finishが成功を�
       assert(example !== undefined);
       const [runtime] = example.split(' -- ');
       assert(
-        runtime !== undefined && runtime.startsWith('node scripts/rein/runtime.mjs improve run '),
+        runtime !== undefined && runtime.startsWith('bun scripts/rein/runtime.mjs improve run '),
       );
       const args = [
-        ...runtime.slice(5).replaceAll("'", '').split(' '),
+        ...runtime.slice('bun '.length).replaceAll("'", '').split(' '),
         '--',
         'agent',
         ...command.split(' ').slice(1),

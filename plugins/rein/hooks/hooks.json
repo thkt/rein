@@ -6,7 +6,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "if command -v node >/dev/null 2>&1; then node \"${CLAUDE_PLUGIN_ROOT}/hooks/commit-hook.mjs\"; elif command -v bun >/dev/null 2>&1; then bun \"${CLAUDE_PLUGIN_ROOT}/hooks/commit-hook.mjs\"; fi",
+            "command": "if command -v bun >/dev/null 2>&1; then bun --no-env-file \"${CLAUDE_PLUGIN_ROOT}/hooks/commit-hook.mjs\"; else echo \"rein: Bun 1.4.5 以上が PATH にないため commit hook を実行できません\" >&2; fi",
             "timeout": 600,
             "onFailure": "block"
           }
@@ -19,7 +19,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "if command -v node >/dev/null 2>&1; then node \"${CLAUDE_PLUGIN_ROOT}/hooks/commit-hook.mjs\"; elif command -v bun >/dev/null 2>&1; then bun \"${CLAUDE_PLUGIN_ROOT}/hooks/commit-hook.mjs\"; fi",
+            "command": "if command -v bun >/dev/null 2>&1; then bun --no-env-file \"${CLAUDE_PLUGIN_ROOT}/hooks/commit-hook.mjs\"; else echo \"rein: Bun 1.4.5 以上が PATH にないため commit hook を実行できません\" >&2; fi",
             "timeout": 600,
             "onFailure": "block"
           }
@@ -32,7 +32,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "if command -v node >/dev/null 2>&1; then node \"${CLAUDE_PLUGIN_ROOT}/hooks/commit-hook.mjs\"; elif command -v bun >/dev/null 2>&1; then bun \"${CLAUDE_PLUGIN_ROOT}/hooks/commit-hook.mjs\"; fi",
+            "command": "if command -v bun >/dev/null 2>&1; then bun --no-env-file \"${CLAUDE_PLUGIN_ROOT}/hooks/commit-hook.mjs\"; else echo \"rein: Bun 1.4.5 以上が PATH にないため commit hook を実行できません\" >&2; fi",
             "timeout": 600,
             "onFailure": "block"
           }

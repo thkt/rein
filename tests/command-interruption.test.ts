@@ -20,7 +20,6 @@ import {
   affectedRuntimeArgvUnderBun,
   cancelWithoutLeftovers,
   forceKill,
-  affectedRuntimeArgvUnderNode,
   waitForPids,
 } from './support/rein-cancellation.ts';
 import { baseEnv, envWithoutOuterRecorder } from './support/runner-affected.ts';
@@ -99,7 +98,7 @@ test('a', async () => {
         const control = expectSuccess(run(f, ['run', 'check:affected']));
         expect(control.output).toContain('quality選択: 2');
         await rm(verifiedPath(f.repo), { force: true });
-        const cancelled = await cancelWithoutLeftovers(f, affectedRuntimeArgvUnderNode, how);
+        const cancelled = await cancelWithoutLeftovers(f, affectedRuntimeArgvUnderBun, how);
         expect(cancelled.aliveBefore).toEqual([true, true]);
         expect(cancelled.code, cancelled.output).toBe(code);
         if (how !== 'group SIGKILL') {

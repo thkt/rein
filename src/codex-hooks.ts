@@ -60,7 +60,7 @@ function matchesCommand(command: string, path: string, event: Event) {
   const template = manifest.hooks[event][0]?.hooks[0]?.command;
   return (
     command === template?.replaceAll('${CLAUDE_PLUGIN_ROOT}', () => root) ||
-    ['node', 'bun'].some(
+    ['bun', 'bun --no-env-file'].some(
       (runtime) =>
         command === runtime + ' "' + script + '"' ||
         (/^[\p{L}\p{M}\p{N}._@%+,=:/-]+$/u.test(script) && command === runtime + ' ' + script),

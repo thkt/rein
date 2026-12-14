@@ -10,7 +10,7 @@ rein は JavaScript / TypeScript プロジェクト向けの CLI と、Claude Co
 
 導入には Git 2.36 以上と Bun 1.4.5 以上が必要です。対象は npm・pnpm・Bun のいずれかと、Vitest または Bun テストを使うプロジェクトです。パッケージマネージャーは `package.json` の `packageManager` かロックファイルで指定します。
 
-commit 前後の hook は、PATH に `node` があれば Node.js を使い、なければ Bun を使います。`node` がある場合は Node.js 22 以上が必要です。Node.js 20 では、サブディレクトリの commit 後の検査が失敗します。
+rein の CLI と commit 前後の hook は Bun で動きます。エージェントと CI の PATH にも `bun` を通してください。hook が `bun` を見つけられないときは、標準エラーに理由を出し、検査を行わずに処理を続けます。Vitest の設定の読み込み、テストの実行、Vitest 用の mutator には、プロジェクトの PATH にある `node` を使います。
 
 ### Claude Code へ導入する
 
@@ -298,12 +298,12 @@ hook を切るには、`.rein.json`に`"commitHook": false`を書きます。rep
 
 以下の例はエージェントが確認なしで既定ブランチに切り替え、commit、push、draft PR の作成まで行える設定です。全履歴を取得した専用の checkout で、同時に 1 件だけ実行してください。エージェントと `gh` の認証を済ませ、Git と PR への書き込み権限を用意します。作成した PR で CI を起動するには GitHub App などのトークンを使います。
 
-対象の package 直下で、目的とエージェントに合わせて次のうち 1 行を実行します。Bun runner では先頭の `node` を `bun` に替えます。`tests` は mutation を接続してから、対象と除外を Git の pathspec で指定します。`lint` は単独で使えます。
+対象の package 直下で、目的とエージェントに合わせて次のうち 1 行を実行します。`tests` は mutation を接続してから、対象と除外を Git の pathspec で指定します。`lint` は単独で使えます。
 
 ```sh
-node scripts/rein/runtime.mjs improve run tests --module 'src/*.ts' --module ':!*.test.ts' -- claude -p --permission-mode bypassPermissions
-node scripts/rein/runtime.mjs improve run tests --module 'src/*.ts' --module ':!*.test.ts' -- codex exec --sandbox danger-full-access
-node scripts/rein/runtime.mjs improve run lint -- claude -p --permission-mode bypassPermissions
+bun scripts/rein/runtime.mjs improve run tests --module 'src/*.ts' --module ':!*.test.ts' -- claude -p --permission-mode bypassPermissions
+bun scripts/rein/runtime.mjs improve run tests --module 'src/*.ts' --module ':!*.test.ts' -- codex exec --sandbox danger-full-access
+bun scripts/rein/runtime.mjs improve run lint -- claude -p --permission-mode bypassPermissions
 ```
 
 ## 更新する
@@ -336,6 +336,8 @@ agy plugin install ./rein/plugins/rein
 更新で hook の定義か同梱のスクリプトが変わると、Codex はその hook の承認を求めます。hook を使う場合は、起動時に`/hooks`を開くよう警告が出たら、導入のときと同じ操作で承認し直します。承認し直すまで、hook は動きません。
 
 プラグインを更新しても、対象 repo の`scripts/rein/`は古いバージョンのままです。対象 repo で`setup-rein`スキルを呼び、導入済みの実行部の更新を頼みます。スキルは[`apply --update`](plugins/rein/skills/setup-rein/SKILL.md#導入済みのファイルを更新する)を実行し、`package.json`の scripts との差分を表示します。
+
+Vitest を使う既存のプロジェクトでは、表示された差分を確認し、`check:affected`・`check:classification`・`mutation` の `node scripts/rein/runtime.mjs` を `bun --no-env-file scripts/rein/runtime.mjs` に替えます。`apply --update` は `package.json` を変更しません。CI と定期実行でも rein の起動に Bun を使い、プロジェクトの Node.js 指定は維持します。
 
 0.6.4 以前の`mutation.md`の例に沿って、エージェントの出力の`improve-tests: exit`か`improve-lint: exit`の行を読む shell で CI を組んだ対象 repo は、更新の後、その CI が常に非ゼロで終わります。改善の手順は、終わり方を最後の行に書かず、`improve finish`で渡すようになったためです。CI のコマンドを、[定期実行の手順](#改善を定期実行する)の`improve run`の形へ替えます。
 
