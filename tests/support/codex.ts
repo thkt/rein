@@ -1,12 +1,24 @@
-import { spyOn } from 'bun:test';
-import { codexHooks } from '../../src/codex-hooks.ts';
+import { assessHooks } from '../../src/codex-hooks.ts';
+import manifest from '../../plugins/rein/hooks/hooks.json';
+
+export function definition(root: string) {
+  const command = manifest.hooks.PreToolUse[0]?.hooks[0]?.command;
+  if (command === undefined) {
+    throw new Error('PreToolUse');
+  }
+  return {
+    sourcePath: root + '/hooks/hooks.json',
+    command: command.replaceAll('${CLAUDE_PLUGIN_ROOT}', () => root),
+  };
+}
 
 export const pre = {
+  source: 'plugin',
+  ...definition('/plugins/cache/rein/rein/0.9.0'),
   pluginId: 'rein@rein',
   eventName: 'preToolUse',
   matcher: 'Bash',
   handlerType: 'command',
-  command: 'node /rein/hooks/commit-hook.mjs',
   enabled: true,
   trustStatus: 'trusted',
 };
@@ -21,28 +33,7 @@ export function report(
 }
 
 export async function reportProjects(data: unknown[], plugin = { installed: true, enabled: true }) {
-  const replies = [{}, { data }, { marketplaces: [{ plugins: [{ id: 'rein@rein', ...plugin }] }] }];
-  const spawn = Bun.spawn;
-  const mock = spyOn(Bun, 'spawn').mockImplementation(
-    <I extends Bun.Spawn.Writable, O extends Bun.Spawn.Readable, E extends Bun.Spawn.Readable>(
-      _: unknown,
-      options?: Bun.Spawn.SpawnOptions<I, O, E>,
-    ) =>
-      spawn(
-        [
-          process.execPath,
-          '-e',
-          `for await (const line of console) {
-    const {id}=JSON.parse(line);
-    if(id) console.log(JSON.stringify({id,result:${JSON.stringify(replies)}[id-1]}));
-  }`,
-        ],
-        options,
-      ),
-  );
-  try {
-    return await codexHooks(process.cwd());
-  } finally {
-    mock.mockRestore();
-  }
+  return assessHooks(process.cwd(), data, async () => ({
+    marketplaces: [{ plugins: [{ id: 'rein@rein', ...plugin }] }],
+  }));
 }

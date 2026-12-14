@@ -28,6 +28,8 @@ codex plugin add rein@rein
 
 導入・更新時に `$setup-rein` は `verify --codex` でプロジェクトの検査と hook の状態を別々に報告します。`PreToolUse` が未承認なら commit 前、`PostToolUse` が未承認なら commit 後の検査が動きません。CLI の `/hooks` かデスクトップアプリの「Review hooks」で内容を確認して承認し、同じコマンドで両方が有効かつ承認済みか再確認します。`.rein.json` で `"commitHook": false` を指定した場合はプロジェクトだけを検査します。
 
+`verify --codex` は対象プロジェクトの `hooks/list` から、`rein@rein` のプラグインが定義した commit 前後の hook を照合します。定義ファイルの場所を基準にコマンドを確認し、前後それぞれで対象が一つに定まり、有効かつ承認済みのときだけ hook の導入を完了とします。定義の読み取りエラーや識別情報の不足・矛盾は「取得不能」と表示します。対象が見つからない場合は `plugin/list` で未導入・無効・hook 未検出を区別します。
+
 対象プロジェクトで `$setup-rein` を呼びます。[導入後の動作確認](plugins/rein/skills/setup-rein/SKILL.md#導入したブランチで動作を確かめる)
 
 ### agy へ導入する

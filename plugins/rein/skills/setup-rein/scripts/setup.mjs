@@ -257,64 +257,51 @@ function records(value) {
   assert2(Array.isArray(value) && value.every(isRecord));
   return value;
 }
-function cachedPlugin(path) {
-  const cached = /\/plugins\/cache\/([^/]+)\/([^/]+)\//.exec(normalize(path));
-  return cached ? cached[2] + "@" + cached[1] : void 0;
+function definitionPath(value) {
+  return nonblank(value) && value.startsWith("/") ? normalize(value) : void 0;
 }
-function commandRoot(command) {
-  return /(?:node|bun) "?(\/[^"$`\\\r\n]+)\/hooks\/commit-hook\.mjs/.exec(command)?.[1];
+function cacheOwner(path) {
+  const cache = /\/plugins\/cache\/([^/]+)\/([^/]+)\/[^/]+\/hooks\/hooks\.json$/.exec(path);
+  return cache ? cache[2] + "@" + cache[1] : void 0;
 }
-function mayBelongToRein(hook) {
-  if (nonblank(hook.pluginId))
-    return hook.pluginId === pluginId;
-  const owner = nonblank(hook.sourcePath) ? cachedPlugin(hook.sourcePath) : void 0;
-  if (owner !== void 0)
-    return owner === pluginId;
-  const root = nonblank(hook.command) ? commandRoot(hook.command) : void 0;
-  return root !== void 0 && cachedPlugin(root + "/hooks/hooks.json") === pluginId;
+function projectHooks(entry) {
+  const hooks = records(entry.hooks), paths = new Set;
+  for (const hook of hooks) {
+    const path = definitionPath(hook.sourcePath);
+    if (hook.pluginId === pluginId && path !== void 0)
+      paths.add(path);
+  }
+  const belongs = (path) => paths.has(path) || cacheOwner(path) === pluginId, candidates = hooks.filter((hook) => {
+    if (nonblank(hook.pluginId))
+      return hook.pluginId === pluginId;
+    const path = definitionPath(hook.sourcePath);
+    return path === void 0 ? hook.source === "plugin" : belongs(path);
+  }), errors = new Set(records(entry.errors).map((error) => definitionPath(error.path))), failed = [...errors].some((path) => path === void 0 || belongs(path) || cacheOwner(path) === void 0 && paths.size === 0);
+  return { candidates, errors, failed };
 }
-function isCommitCommand(command, root, template) {
-  if (command === template?.replaceAll("${CLAUDE_PLUGIN_ROOT}", () => root))
-    return !0;
-  const script = root + "/hooks/commit-hook.mjs";
-  return ["node", "bun"].some((runtime) => command === `${runtime} "${script}"` || /^[\p{L}\p{M}\p{N}._@%+,=:/-]+$/u.test(script) && command === `${runtime} ${script}`);
+function matchesCommand(command, path, event) {
+  const root = path.slice(0, -17), script = root + "/hooks/commit-hook.mjs", template = hooks_default.hooks[event][0]?.hooks[0]?.command;
+  return command === template?.replaceAll("${CLAUDE_PLUGIN_ROOT}", () => root) || ["node", "bun"].some((runtime) => command === runtime + ' "' + script + '"' || /^[\p{L}\p{M}\p{N}._@%+,=:/-]+$/u.test(script) && command === runtime + " " + script);
 }
-function sourceIsUncertain(hook, root, errors) {
-  const path = root + "/hooks/hooks.json", owner = cachedPlugin(path);
-  if (owner !== void 0 && owner !== pluginId)
-    return !0;
-  if (hook.sourcePath !== void 0 && hook.sourcePath !== path)
-    return !0;
-  return records(errors).some((error) => !nonblank(error.path) || normalize(error.path) === normalize(path));
-}
-function commitHook(hook, event, errors) {
-  const definition = hooks_default.hooks[event][0], fields = [
-    [hook.pluginId, pluginId],
+function identify(hook, event, errors) {
+  const fields = [
     [hook.eventName, event === "PreToolUse" ? "preToolUse" : "postToolUse"],
-    [hook.matcher, definition?.matcher],
+    [hook.matcher, hooks_default.hooks[event][0]?.matcher],
     [hook.handlerType, "command"]
   ];
   if (fields.some(([actual, expected]) => nonblank(actual) && actual !== expected))
     return;
-  const command = hook.command;
-  if (!nonblank(command))
+  const path = definitionPath(hook.sourcePath);
+  if (path === void 0 || !path.endsWith("/hooks/hooks.json") || /["$`\\\r\n]/.test(path) || !nonblank(hook.command))
     return "unknown";
-  const root = commandRoot(command);
-  if (root === void 0 || !isCommitCommand(command, root, definition?.hooks[0]?.command))
+  const owner = cacheOwner(path);
+  if (hook.source !== "plugin" || hook.pluginId !== pluginId || owner !== void 0 && owner !== pluginId || errors.has(void 0) || errors.has(path))
+    return "unknown";
+  if (!matchesCommand(hook.command, path, event))
     return;
-  if (fields.some(([actual]) => !nonblank(actual)) || sourceIsUncertain(hook, root, errors))
-    return "unknown";
-  return hook;
+  return fields.some(([actual]) => !nonblank(actual)) ? "unknown" : hook;
 }
-function mayBeReinError(error) {
-  if (typeof error.path !== "string")
-    return !0;
-  const owner = cachedPlugin(error.path);
-  if (owner !== void 0)
-    return owner === pluginId;
-  return /(?:^|\/)rein(?:\/[^/]+)?\/hooks\/hooks\.json$/.test(error.path) || !error.path.endsWith("/hooks/hooks.json");
-}
-function missingReason(result, hasHooks, errors) {
+function missingReason(result, hasHooks, failed) {
   const plugins = records(result.marketplaces).flatMap((market) => records(market.plugins)).filter((plugin) => plugin.id === pluginId), [plugin] = plugins;
   if (plugins.length !== 1 || !plugin)
     return unavailable;
@@ -326,9 +313,9 @@ function missingReason(result, hasHooks, errors) {
     return unavailable;
   if (plugin.enabled === !1)
     return "rein@rein\u304C\u7121\u52B9\u3067\u3059\u3002Codex\u3067\u30D7\u30E9\u30B0\u30A4\u30F3\u3092\u6709\u52B9\u306B\u3057\u3066\u304F\u3060\u3055\u3044";
-  if (records(errors).some(mayBeReinError))
+  if (failed)
     return unavailable;
-  return plugin.enabled === !0 ? "hook\u672A\u691C\u51FA\u3002rein@rein\u306E\u30D0\u30FC\u30B8\u30E7\u30F3\u3068hooks/hooks.json\u3092\u78BA\u8A8D\u3057\u3066\u304F\u3060\u3055\u3044" : unavailable;
+  return plugin.enabled === !0 ? "hook\u672A\u691C\u51FA\u3002Codex\u306Efeatures.hooks\u8A2D\u5B9A\u3068\u8B66\u544A\u3001rein@rein\u306E\u30D0\u30FC\u30B8\u30E7\u30F3\u3068hooks/hooks.json\u3092\u78BA\u8A8D\u3057\u3066\u304F\u3060\u3055\u3044" : unavailable;
 }
 function hookStatus(matches, when, missing) {
   const [hook] = matches;
@@ -391,30 +378,34 @@ async function query(repo) {
     });
     await server.stdin.write(`{"method":"initialized"}
 `);
-    const cwds = [repo], result = await request(2, "hooks/list", { cwds }), entries = records(result.data).filter((item) => item.cwd === repo), [entry] = entries;
-    assert2(entries.length === 1 && entry);
-    const hooks = records(entry.hooks).filter(mayBelongToRein), candidates = (event) => hooks.map((hook) => commitHook(hook, event, entry.errors)).filter((hook) => hook !== void 0), pre = candidates("PreToolUse"), post = candidates("PostToolUse");
-    let missing = unavailable;
-    if (pre.length === 0 || post.length === 0)
-      try {
-        missing = missingReason(await request(3, "plugin/list", { cwds, marketplaceKinds: ["local"] }), hooks.length > 0, entry.errors);
-      } catch {
-        missing = unavailable;
-      }
-    return { pre, post, missing };
+    const cwds = [repo], result = await request(2, "hooks/list", { cwds });
+    return await assessHooks(repo, result.data, () => request(3, "plugin/list", { cwds, marketplaceKinds: ["local"] }));
   } finally {
     lines.close();
     await server.stdin.end();
     await server.exited;
   }
 }
-async function codexHooks(repo) {
-  const { pre, post, missing } = await query(repo).catch(() => ({
-    pre: [],
-    post: [],
-    missing: unavailable
-  })), PreToolUse = hookStatus(pre, "\u524D", missing), PostToolUse = hookStatus(post, "\u5F8C", missing);
+function report(pre, post, missing) {
+  const PreToolUse = hookStatus(pre, "\u524D", missing), PostToolUse = hookStatus(post, "\u5F8C", missing);
   return { ready: PreToolUse.ready && PostToolUse.ready, PreToolUse, PostToolUse };
+}
+async function assessHooks(repo, data, plugins) {
+  const entries = records(data).filter((item) => item.cwd === repo), [entry] = entries;
+  if (entries.length !== 1 || !entry)
+    return report([], [], unavailable);
+  const { candidates, errors, failed } = projectHooks(entry), matches = (event) => candidates.map((hook) => identify(hook, event, errors)).filter((hook) => hook !== void 0), pre = matches("PreToolUse"), post = matches("PostToolUse");
+  let missing = unavailable;
+  if (pre.length === 0 || post.length === 0)
+    try {
+      missing = missingReason(await plugins(), candidates.length > 0, failed);
+    } catch {
+      missing = unavailable;
+    }
+  return report(pre, post, missing);
+}
+function codexHooks(repo) {
+  return query(repo).catch(() => report([], [], unavailable));
 }
 import assert5 from "assert/strict";
 import { lstatSync, readdirSync, statSync as statSync2 } from "fs";
