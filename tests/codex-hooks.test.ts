@@ -144,6 +144,20 @@ test('読取エラーは定義元を共有する検査に適用し、欠落時�
   );
 });
 
+test('reinの定義の読取エラーと未導入の応答が矛盾したら再確認を案内する', async () => {
+  const plugin = { installed: false, enabled: false };
+  const result = await report([], plugin, [{ path: pre.sourcePath, message: 'invalid JSON' }]);
+  expect(result.ready).toBe(false);
+  for (const hook of [result.PreToolUse, result.PostToolUse]) {
+    expect(hook.message).toContain('取得不能');
+    expect(hook.message).toContain('再実行');
+    expect(hook.message).not.toContain('未導入');
+  }
+  const other = definition('/plugins/cache/rein/other/1');
+  const unrelated = await report([], plugin, [{ path: other.sourcePath, message: 'invalid JSON' }]);
+  expect(unrelated.PostToolUse.message).toContain('未導入');
+});
+
 test('plugin/list の未導入・無効は検出済みの hook と矛盾しない場合だけ報告する', async () => {
   const errors = [{ path: '/other-plugin/hooks/hooks.json', message: 'invalid JSON' }];
   for (const installed of [false, true]) {

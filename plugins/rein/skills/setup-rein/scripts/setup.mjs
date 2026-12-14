@@ -276,8 +276,8 @@ function projectHooks(entry) {
       return hook.pluginId === pluginId;
     const path = definitionPath(hook.sourcePath);
     return path === void 0 ? hook.source === "plugin" : belongs(path);
-  }), errors = new Set(records(entry.errors).map((error) => definitionPath(error.path))), failed = [...errors].some((path) => path === void 0 || belongs(path) || cacheOwner(path) === void 0 && paths.size === 0);
-  return { candidates, errors, failed };
+  }), errors = new Set(records(entry.errors).map((error) => definitionPath(error.path))), reinError = [...errors].some((path) => path !== void 0 && belongs(path)), failed = reinError || [...errors].some((path) => path === void 0 || cacheOwner(path) === void 0 && paths.size === 0);
+  return { candidates, errors, failed, reinError };
 }
 function matchesCommand(command, path, event) {
   const root = path.slice(0, -17), script = root + "/hooks/commit-hook.mjs", template = hooks_default.hooks[event][0]?.hooks[0]?.command;
@@ -301,19 +301,22 @@ function identify(hook, event, errors) {
     return;
   return fields.some(([actual]) => !nonblank(actual)) ? "unknown" : hook;
 }
-function missingReason(result, hasHooks, failed) {
+function missingReason(result, project) {
   const plugins = records(result.marketplaces).flatMap((market) => records(market.plugins)).filter((plugin) => plugin.id === pluginId), [plugin] = plugins;
   if (plugins.length !== 1 || !plugin)
     return unavailable;
-  if (hasHooks && (plugin.installed !== !0 || plugin.enabled !== !0))
+  if (project.candidates.length > 0 && (plugin.installed !== !0 || plugin.enabled !== !0))
     return unavailable;
-  if (plugin.installed === !1 && plugin.enabled === !1)
+  if (plugin.installed === !1 && plugin.enabled === !1) {
+    if (project.reinError)
+      return unavailable;
     return "rein@rein\u306F\u672A\u5C0E\u5165\u3067\u3059\u3002codex plugin add rein@rein\u3067\u5C0E\u5165\u3057\u3066\u304F\u3060\u3055\u3044";
+  }
   if (plugin.installed !== !0)
     return unavailable;
   if (plugin.enabled === !1)
     return "rein@rein\u304C\u7121\u52B9\u3067\u3059\u3002Codex\u3067\u30D7\u30E9\u30B0\u30A4\u30F3\u3092\u6709\u52B9\u306B\u3057\u3066\u304F\u3060\u3055\u3044";
-  if (failed)
+  if (project.failed)
     return unavailable;
   return plugin.enabled === !0 ? "hook\u672A\u691C\u51FA\u3002Codex\u306Efeatures.hooks\u8A2D\u5B9A\u3068\u8B66\u544A\u3001rein@rein\u306E\u30D0\u30FC\u30B8\u30E7\u30F3\u3068hooks/hooks.json\u3092\u78BA\u8A8D\u3057\u3066\u304F\u3060\u3055\u3044" : unavailable;
 }
@@ -394,11 +397,11 @@ async function assessHooks(repo, data, plugins) {
   const entries = records(data).filter((item) => item.cwd === repo), [entry] = entries;
   if (entries.length !== 1 || !entry)
     return report([], [], unavailable);
-  const { candidates, errors, failed } = projectHooks(entry), matches = (event) => candidates.map((hook) => identify(hook, event, errors)).filter((hook) => hook !== void 0), pre = matches("PreToolUse"), post = matches("PostToolUse");
+  const project = projectHooks(entry), { candidates, errors } = project, matches = (event) => candidates.map((hook) => identify(hook, event, errors)).filter((hook) => hook !== void 0), pre = matches("PreToolUse"), post = matches("PostToolUse");
   let missing = unavailable;
   if (pre.length === 0 || post.length === 0)
     try {
-      missing = missingReason(await plugins(), candidates.length > 0, failed);
+      missing = missingReason(await plugins(), project);
     } catch {
       missing = unavailable;
     }

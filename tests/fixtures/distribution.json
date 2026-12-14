@@ -3,7 +3,7 @@
   "plugins/rein/skills/setup-rein/scripts/mutation-preload.ts": "e36e162407736648464715f4f97b822d1b7f47cfff3b573505932216f18959a6",
   "plugins/rein/skills/setup-rein/scripts/record-modules.ts": "d2a03413024e2d348e4416005193de98cad9bfbecfb293a16d527fcec39be7c9",
   "plugins/rein/skills/setup-rein/scripts/runtime.mjs": "d717fe3c5075473a882c9fa612e97706f812a5bd73a6383a9c713c5e2abbbf21",
-  "plugins/rein/skills/setup-rein/scripts/setup.mjs": "d735ba46b12dce2af4ae19a154326e4ed7efdc94efe2fe1cda202cafda5404db",
+  "plugins/rein/skills/setup-rein/scripts/setup.mjs": "2e31a8509bc1385fdc7423daf96787157f1d88de3eabd6b537b384096e908185",
   "scripts/rein/mutation-preload.ts": "e36e162407736648464715f4f97b822d1b7f47cfff3b573505932216f18959a6",
   "scripts/rein/record-modules.ts": "d2a03413024e2d348e4416005193de98cad9bfbecfb293a16d527fcec39be7c9",
   "scripts/rein/runtime.mjs": "63c54d0b1d4937cda9d8a8dea686d038da3d7a0be4fcb08e8589d2bbbd17afeb"

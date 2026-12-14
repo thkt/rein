@@ -45,11 +45,13 @@ function projectHooks(entry: Metadata) {
     return path === undefined ? hook.source === 'plugin' : belongs(path);
   });
   const errors = new Set(records(entry.errors).map((error) => definitionPath(error.path)));
-  const failed = [...errors].some(
-    (path) =>
-      path === undefined || belongs(path) || (cacheOwner(path) === undefined && paths.size === 0),
-  );
-  return { candidates, errors, failed };
+  const reinError = [...errors].some((path) => path !== undefined && belongs(path));
+  const failed =
+    reinError ||
+    [...errors].some(
+      (path) => path === undefined || (cacheOwner(path) === undefined && paths.size === 0),
+    );
+  return { candidates, errors, failed, reinError };
 }
 
 function matchesCommand(command: string, path: string, event: Event) {
@@ -104,7 +106,7 @@ function identify(
   return fields.some(([actual]) => !nonblank(actual)) ? 'unknown' : hook;
 }
 
-function missingReason(result: Record<string, unknown>, hasHooks: boolean, failed: boolean) {
+function missingReason(result: Metadata, project: ReturnType<typeof projectHooks>) {
   const plugins = records(result.marketplaces)
     .flatMap((market) => records(market.plugins))
     .filter((plugin) => plugin.id === pluginId);
@@ -112,10 +114,13 @@ function missingReason(result: Record<string, unknown>, hasHooks: boolean, faile
   if (plugins.length !== 1 || !plugin) {
     return unavailable;
   }
-  if (hasHooks && (plugin.installed !== true || plugin.enabled !== true)) {
+  if (project.candidates.length > 0 && (plugin.installed !== true || plugin.enabled !== true)) {
     return unavailable;
   }
   if (plugin.installed === false && plugin.enabled === false) {
+    if (project.reinError) {
+      return unavailable;
+    }
     return 'rein@reinは未導入です。codex plugin add rein@reinで導入してください';
   }
   if (plugin.installed !== true) {
@@ -124,7 +129,7 @@ function missingReason(result: Record<string, unknown>, hasHooks: boolean, faile
   if (plugin.enabled === false) {
     return 'rein@reinが無効です。Codexでプラグインを有効にしてください';
   }
-  if (failed) {
+  if (project.failed) {
     return unavailable;
   }
   return plugin.enabled === true
@@ -228,7 +233,8 @@ export async function assessHooks(repo: string, data: unknown, plugins: () => Pr
   if (entries.length !== 1 || !entry) {
     return report([], [], unavailable);
   }
-  const { candidates, errors, failed } = projectHooks(entry);
+  const project = projectHooks(entry);
+  const { candidates, errors } = project;
   const matches = (event: Event) =>
     candidates.map((hook) => identify(hook, event, errors)).filter((hook) => hook !== undefined);
   const pre = matches('PreToolUse');
@@ -236,7 +242,7 @@ export async function assessHooks(repo: string, data: unknown, plugins: () => Pr
   let missing = unavailable;
   if (pre.length === 0 || post.length === 0) {
     try {
-      missing = missingReason(await plugins(), candidates.length > 0, failed);
+      missing = missingReason(await plugins(), project);
     } catch {
       missing = unavailable;
     }
