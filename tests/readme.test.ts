@@ -49,13 +49,15 @@ function headingAnchors(markdown: string) {
 
 async function relativeLinks(file: string) {
   const body = await readFile(file, 'utf8');
-  return [...body.matchAll(/\]\(([^)\s]+)\)/g)]
+  return body
+    .matchAll(/\]\(([^)\s]+)\)/g)
     .map((match) => String(match[1]))
     .filter((link) => !/^[a-z]+:/.test(link))
     .map((link) => {
       const [path = '', anchor] = link.split('#');
       return { file, link, target: path === '' ? file : join(dirname(file), path), anchor };
-    });
+    })
+    .toArray();
 }
 
 test('見出しのアンカーは、GitHubと同じく小文字にして記号を除き、空白をハイフンにし、コードブロックの行を見出しにしない', () => {
@@ -80,7 +82,8 @@ test('SKILL.md・README・CHANGELOGの相対リンクは、実在するファイ
   expect(anchored.length).toBeGreaterThan(0);
   const anchorsOf = new Map(
     await Promise.all(
-      [...new Set(anchored.map((link) => link.target))].map(
+      Array.from(
+        new Set(anchored.map((link) => link.target)),
         async (target) => [target, headingAnchors(await readFile(target, 'utf8'))] as const,
       ),
     ),

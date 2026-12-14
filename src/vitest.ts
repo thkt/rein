@@ -232,7 +232,7 @@ export async function runVitestTests(ctx: QualityRunInput) {
         }),
       );
       assert(
-        completed.size > 0 && [...completed].every((file) => quality.includes(file)),
+        completed.size > 0 && completed.isSubsetOf(new Set(quality)),
         'Vitestの実行結果がquality集合と一致しません',
       );
       assert(

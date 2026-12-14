@@ -393,7 +393,7 @@ function reviewOrigins(source: Record<string, unknown>, items: unknown) {
       origins.set(rule, candidate);
     }
   }
-  return [...origins].map(([rule, origin]) => ({
+  return Array.from(origins, ([rule, origin]) => ({
     rule,
     origin: origin.number,
     prs: merged.filter((entry) => entry.time > origin.time).map((entry) => entry.number),
@@ -503,7 +503,7 @@ function countFindings(source: Record<string, unknown>, items: unknown) {
     prs.add(number);
     groups.set(issue, prs);
   }
-  const counted = [...groups].map(([issue, prs]) => ({
+  const counted = Array.from(groups, ([issue, prs]) => ({
     issue,
     prs: [...prs].sort((a, b) => a - b),
   }));

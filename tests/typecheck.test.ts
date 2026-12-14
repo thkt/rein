@@ -98,7 +98,7 @@ for (const {
           compilerOptions: {
             strict: true,
             noEmit: true,
-            target: 'ESNext',
+            target: 'ES2025',
             module: 'Preserve',
             allowImportingTsExtensions: true,
             types: [],

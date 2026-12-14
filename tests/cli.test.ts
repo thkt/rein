@@ -476,7 +476,7 @@ test('再実行の案内は、package.jsonでruntimeを呼ぶscriptの名前を�
       writeFile(join(f.repo, 'package.json'), JSON.stringify({ ...pkg, scripts }));
     const hints = (args: string[], env: NodeJS.ProcessEnv = {}) => {
       const result = expectSuccess(run(f, args, env));
-      const found = [...result.output.matchAll(/再実行: ([^\r\n]+)/g)].map((match) => match[1]);
+      const found = Array.from(result.output.matchAll(/再実行: ([^\r\n]+)/g), (match) => match[1]);
       expect(found.length, result.output).toBeGreaterThan(0);
       return [...new Set(found)];
     };

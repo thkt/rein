@@ -45,12 +45,12 @@ function projectHooks(entry: Metadata) {
     return path === undefined ? hook.source === 'plugin' : belongs(path);
   });
   const errors = new Set(records(entry.errors).map((error) => definitionPath(error.path)));
-  const reinError = [...errors].some((path) => path !== undefined && belongs(path));
+  const reinError = errors.values().some((path) => path !== undefined && belongs(path));
   const failed =
     reinError ||
-    [...errors].some(
-      (path) => path === undefined || (cacheOwner(path) === undefined && paths.size === 0),
-    );
+    errors
+      .values()
+      .some((path) => path === undefined || (cacheOwner(path) === undefined && paths.size === 0));
   return { candidates, errors, failed, reinError };
 }
 

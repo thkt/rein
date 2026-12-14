@@ -342,7 +342,9 @@ async function typeErrors(root: string, mutatorEntry: string, candidates: Judged
     const value = check(changes);
     assert(
       value instanceof Map &&
-        [...value].every(([key, error]) => typeof key === 'string' && typeof error === 'string'),
+        value
+          .entries()
+          .every(([key, error]) => typeof key === 'string' && typeof error === 'string'),
       'createBunCheckerの検査の結果の形が想定と違います',
     );
     return new Map<string, string>(value);

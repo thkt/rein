@@ -388,7 +388,7 @@ function isFile(path) {
 }
 function relativeInside(root, absolute) {
   const local = relative(root, absolute);
-  return local === ".." || local.startsWith(`..${sep}`) || isAbsolute2(local) ? undefined : local.split(sep).join("/");
+  return local === ".." || local.startsWith(`..${sep}`) || isAbsolute2(local) ? undefined : local.replaceAll(sep, "/");
 }
 function repoPath(root, path) {
   const absolute = resolve2(root, path);
@@ -422,7 +422,7 @@ function nearestLockfiles(root, top, ancestor) {
   for (let directory = root;; directory = dirname3(directory)) {
     const files = Object.entries(names).flatMap(([manager, name]) => {
       const absolute = join4(directory, name);
-      const path = relative2(root, absolute).split(sep2).join("/");
+      const path = relative2(root, absolute).replaceAll(sep2, "/");
       const found = directory !== root && ancestor ? ancestor(manager, path) : existsSync3(absolute);
       return found ? [{ manager, path }] : [];
     });
@@ -805,7 +805,7 @@ async function runVitestTests(ctx) {
         assert5(typeof item.name === "string", "Vitest結果のファイル名が不正です");
         return repoPath(root, item.name);
       }));
-      assert5(completed.size > 0 && [...completed].every((file) => quality.includes(file)), "Vitestの実行結果がquality集合と一致しません");
+      assert5(completed.size > 0 && completed.isSubsetOf(new Set(quality)), "Vitestの実行結果がquality集合と一致しません");
       assert5(ready.files.every((file) => completed.has(file)), "Vitestの選択したテストの結果が欠落しています");
       console.log(`quality選択: ${completed.size}件（Vitestの実行結果）`);
     } finally {
@@ -929,11 +929,11 @@ async function classification(root, config, run) {
   }
   const assurance = new Set(config.assurance);
   assert6(assurance.size === config.assurance.length, "assurance指定が重複しています");
-  assert6([...assurance].every((path) => inExpected.has(path)), "assuranceに存在しないテストか集合外の指定があります");
+  assert6(assurance.isSubsetOf(inExpected), "assuranceに存在しないテストか集合外の指定があります");
   assert6(config.dependencies.every((item) => item.tests.every((path) => inExpected.has(path))), "依存対応に集合外のテストがあります");
   return {
     all: expected,
-    quality: expected.filter((path) => !assurance.has(path)),
+    quality: [...inExpected.difference(assurance)],
     assurance: [...assurance]
   };
 }
@@ -1233,7 +1233,7 @@ async function openRecords(root, current, testFiles) {
     inputsOf(file, { modules, reads, lists, trees, checks: observed }) {
       checks.set(file, observed);
       return new Set([
-        ...[...modules].map((module) => inputKey(root, module)),
+        ...Array.from(modules, (module) => inputKey(root, module)),
         ...readInputs(workspace, reads),
         ...readInputs(workspace, lists, "list"),
         ...readInputs(workspace, trees, "tree")
@@ -1838,12 +1838,12 @@ function batchRecorder({ root, config }, previous) {
     if (results === undefined) {
       return;
     }
-    const loaded = [...results.keys()].every((file) => recorded.has(file));
+    const loaded = results.keys().every((file) => recorded.has(file));
     const complete = partial || results.size === candidates.size;
     if (code === 0) {
       assert11(loaded && recorded.size === results.size, "読み込んだテストとJUnitのファイル集合が一致しません");
       assert11(complete, "指定したテストの結果が欠落しています");
-    } else if (!loaded || !complete || ![...results.values()].some((result) => result.failed)) {
+    } else if (!loaded || !complete || !results.values().some((result) => result.failed)) {
       return;
     }
     const update = (file) => {
@@ -3371,7 +3371,7 @@ function reviewOrigins(source, items) {
       origins.set(rule, candidate);
     }
   }
-  return [...origins].map(([rule, origin]) => ({
+  return Array.from(origins, ([rule, origin]) => ({
     rule,
     origin: origin.number,
     prs: merged.filter((entry) => entry.time > origin.time).map((entry) => entry.number)
@@ -3449,7 +3449,7 @@ function countFindings(source, items) {
     prs.add(number);
     groups.set(issue, prs);
   }
-  const counted = [...groups].map(([issue, prs]) => ({
+  const counted = Array.from(groups, ([issue, prs]) => ({
     issue,
     prs: [...prs].sort((a, b) => a - b)
   }));
@@ -4158,7 +4158,7 @@ async function typeErrors(root, mutatorEntry, candidates) {
       replacement: item.replacement
     }));
     const value = check(changes);
-    assert20(value instanceof Map && [...value].every(([key, error]) => typeof key === "string" && typeof error === "string"), "createBunCheckerの検査の結果の形が想定と違います");
+    assert20(value instanceof Map && value.entries().every(([key, error]) => typeof key === "string" && typeof error === "string"), "createBunCheckerの検査の結果の形が想定と違います");
     return new Map(value);
   } finally {
     close();

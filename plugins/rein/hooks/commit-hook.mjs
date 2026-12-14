@@ -84,7 +84,7 @@ function nearestLockfiles(root, top, ancestor) {
   for (let directory = root;; directory = dirname(directory)) {
     const files = Object.entries(names).flatMap(([manager, name]) => {
       const absolute = join(directory, name);
-      const path = relative(root, absolute).split(sep).join("/");
+      const path = relative(root, absolute).replaceAll(sep, "/");
       const found = directory !== root && ancestor ? ancestor(manager, path) : existsSync2(absolute);
       return found ? [{ manager, path }] : [];
     });
@@ -101,7 +101,7 @@ function detectPackageManager(root, top, localDeclaration) {
   let where = "";
   let inherited;
   if (directory !== root && files.length) {
-    const local = relative2(root, directory).split(sep2).join("/");
+    const local = relative2(root, directory).replaceAll(sep2, "/");
     source = local + "/package.json";
     const manifest = join2(directory, "package.json");
     declared = undefined;
@@ -380,7 +380,7 @@ function changedPaths(top, commits) {
   return paths;
 }
 function touches(paths, directory) {
-  return directory === "." ? paths.size > 0 : [...paths].some((path) => path.startsWith(`${directory}/`));
+  return directory === "." ? paths.size > 0 : paths.values().some((path) => path.startsWith(`${directory}/`));
 }
 function checkAfterCommit(session, top, directories, commits, failures, notices) {
   const touched = tryRead(() => changedPaths(top, commits));

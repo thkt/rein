@@ -192,7 +192,7 @@ var names = {
 function nearestLockfiles(root, top, ancestor) {
   for (let directory = root;; directory = dirname3(directory)) {
     const files = Object.entries(names).flatMap(([manager, name]) => {
-      const absolute = join4(directory, name), path = relative(root, absolute).split(sep).join("/");
+      const absolute = join4(directory, name), path = relative(root, absolute).replaceAll(sep, "/");
       return (directory !== root && ancestor ? ancestor(manager, path) : existsSync2(absolute)) ? [{ manager, path }] : [];
     });
     if (files.length || directory === top || !directory.startsWith(top + sep))
@@ -276,7 +276,7 @@ function projectHooks(entry) {
       return hook.pluginId === pluginId;
     const path = definitionPath(hook.sourcePath);
     return path === void 0 ? hook.source === "plugin" : belongs(path);
-  }), errors = new Set(records(entry.errors).map((error) => definitionPath(error.path))), reinError = [...errors].some((path) => path !== void 0 && belongs(path)), failed = reinError || [...errors].some((path) => path === void 0 || cacheOwner(path) === void 0 && paths.size === 0);
+  }), errors = new Set(records(entry.errors).map((error) => definitionPath(error.path))), reinError = errors.values().some((path) => path !== void 0 && belongs(path)), failed = reinError || errors.values().some((path) => path === void 0 || cacheOwner(path) === void 0 && paths.size === 0);
   return { candidates, errors, failed, reinError };
 }
 function matchesCommand(command, path, event) {
@@ -521,7 +521,7 @@ function matchesAny(path, globs) {
 var mutantsRecordFile = "mutator.accepted.json";
 function relativeInside(root, absolute) {
   const local = relative2(root, absolute);
-  return local === ".." || local.startsWith(`..${sep2}`) || isAbsolute2(local) ? void 0 : local.split(sep2).join("/");
+  return local === ".." || local.startsWith(`..${sep2}`) || isAbsolute2(local) ? void 0 : local.replaceAll(sep2, "/");
 }
 function repoPath(root, path) {
   const absolute = resolve(root, path), canonical = existsSync3(absolute) ? realpathSync(absolute) : absolute;
@@ -657,11 +657,11 @@ async function classification(root, config, run) {
     assert5.fail(mismatchDiagnostic(root, config, actual, expected));
   const assurance = new Set(config.assurance);
   assert5(assurance.size === config.assurance.length, "assurance\u6307\u5B9A\u304C\u91CD\u8907\u3057\u3066\u3044\u307E\u3059");
-  assert5([...assurance].every((path) => inExpected.has(path)), "assurance\u306B\u5B58\u5728\u3057\u306A\u3044\u30C6\u30B9\u30C8\u304B\u96C6\u5408\u5916\u306E\u6307\u5B9A\u304C\u3042\u308A\u307E\u3059");
+  assert5(assurance.isSubsetOf(inExpected), "assurance\u306B\u5B58\u5728\u3057\u306A\u3044\u30C6\u30B9\u30C8\u304B\u96C6\u5408\u5916\u306E\u6307\u5B9A\u304C\u3042\u308A\u307E\u3059");
   assert5(config.dependencies.every((item) => item.tests.every((path) => inExpected.has(path))), "\u4F9D\u5B58\u5BFE\u5FDC\u306B\u96C6\u5408\u5916\u306E\u30C6\u30B9\u30C8\u304C\u3042\u308A\u307E\u3059");
   return {
     all: expected,
-    quality: expected.filter((path) => !assurance.has(path)),
+    quality: [...inExpected.difference(assurance)],
     assurance: [...assurance]
   };
 }
@@ -680,7 +680,7 @@ function detectPackageManager(root, top, localDeclaration) {
   const { directory, files } = nearestLockfiles(root, typeof declared === "string" ? root : top);
   let source = "package.json", where = "", inherited;
   if (directory !== root && files.length) {
-    const local = relative3(root, directory).split(sep3).join("/");
+    const local = relative3(root, directory).replaceAll(sep3, "/");
     source = local + "/package.json";
     const manifest = join8(directory, "package.json");
     declared = void 0;
@@ -1191,7 +1191,7 @@ function readDependencyRecords(root, relocate) {
 }
 function recordedInputs(root) {
   const loaded = readDependencyRecords(root);
-  return loaded.kind === "valid" ? new Set([...loaded.entries.values()].flatMap(({ inputs }) => Object.keys(inputs))) : void 0;
+  return loaded.kind === "valid" ? new Set(loaded.entries.values().flatMap(({ inputs }) => Object.keys(inputs))) : void 0;
 }
 var outputLimit2 = 67108864, testNameNoTestHas = "^rein-never-matches$";
 async function unreadInputs(root, run) {
@@ -1440,7 +1440,7 @@ async function compareTests(root, argv) {
       stdout: "capture",
       allowFailure: !0
     });
-    const { suites } = readBunSuites(readJunit(report), root), listed = new Set(all), missing = all.filter((path) => !suites.has(path)), extra = [...suites.keys()].filter((path) => !listed.has(path)).sort();
+    const { suites } = readBunSuites(readJunit(report), root), listed = new Set(all), missing = [...listed.difference(suites)], extra = [...suites.keys()].filter((path) => !listed.has(path)).sort();
     console.log(JSON.stringify({ missing, extra }));
     process.exitCode = missing.length + extra.length === 0 ? 0 : 1;
   } finally {

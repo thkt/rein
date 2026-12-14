@@ -18,7 +18,7 @@ export function nearestLockfiles(
   for (let directory = root; ; directory = dirname(directory)) {
     const files = Object.entries(names).flatMap(([manager, name]) => {
       const absolute = join(directory, name);
-      const path = relative(root, absolute).split(sep).join('/');
+      const path = relative(root, absolute).replaceAll(sep, '/');
       const found = directory !== root && ancestor ? ancestor(manager, path) : existsSync(absolute);
       return found ? [{ manager, path }] : [];
     });

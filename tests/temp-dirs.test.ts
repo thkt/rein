@@ -23,7 +23,7 @@ const largeCommitTest =
   '変えたパスの一覧が1MiBを超えるcommitでも、git statusが空のとき、後ろの層はそのディレクトリを検査する';
 
 function exactName(...names: string[]) {
-  return `^(${names.map((name) => name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('|')})$`;
+  return `^(${names.map((name) => RegExp.escape(name)).join('|')})$`;
 }
 
 function runInOwnTmpdir(args: string[]) {
