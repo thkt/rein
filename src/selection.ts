@@ -1,4 +1,3 @@
-import { installedDirectory } from './installed.ts';
 import { lockfileNames } from './lockfiles.ts';
 import { existsSync } from 'node:fs';
 import { join } from 'node:path';
@@ -148,13 +147,7 @@ export async function selectQuality(ctx: SelectionInput, source: Source) {
     : { kind: 'none' as const };
 }
 
-const fullRunGlobs = [
-  'package.json',
-  ...lockfileNames,
-  'tsconfig.json',
-  '.rein.json',
-  `${installedDirectory}/**`,
-];
+const fullRunGlobs = ['package.json', ...lockfileNames, 'tsconfig.json', '.rein.json'];
 
 export function shownPath(path: string) {
   return /[,;"\p{Cc}]|^\s|\s$/u.test(path) ? JSON.stringify(path) : path;

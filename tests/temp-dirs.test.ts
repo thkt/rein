@@ -51,7 +51,7 @@ function startingWith(entries: string[], ...prefixes: string[]) {
 }
 
 for (const parallel of [[], ['--parallel=2']]) {
-  test(`スキルを使う2つのテストファイルを1件ずつ選んで走らせると、${parallel.length === 0 ? '直列' : '並列'}でも通り、rein-skill-の一時ディレクトリを残さない`, () => {
+  test(`スキルを使う2つのテストファイルを1件ずつ選んで走らせると、${parallel.length === 0 ? '直列' : '並列'}でも通り、runner-affected-の一時ディレクトリを残さない`, () => {
     const { result, left } = runInOwnTmpdir([
       ...parallel,
       '-t',
@@ -61,11 +61,11 @@ for (const parallel of [[], ['--parallel=2']]) {
     ]);
     expect(result.status, `${result.stdout}${result.stderr}`).toBe(0);
     expect(`${result.stdout}${result.stderr}`).toMatch(/^ 2 pass$/m);
-    expect(startingWith(left, 'rein-skill-')).toEqual([]);
+    expect(startingWith(left, 'runner-affected-')).toEqual([]);
   });
 }
 
-test('どのテストにも当たらない絞り込みで走らせても、rein-skill-とcommit-hook-とrein-selection-properties-の一時ディレクトリを残さない', () => {
+test('どのテストにも当たらない絞り込みで走らせても、runner-affected-とrein-selection-properties-の一時ディレクトリを残さない', () => {
   const { result, left } = runInOwnTmpdir([
     '-t',
     '^どのテストにも当たらない名前$',
@@ -74,9 +74,7 @@ test('どのテストにも当たらない絞り込みで走らせても、rein-
     selectionProperties,
   ]);
   expect(`${result.stdout}${result.stderr}`).toContain('matched 0 tests');
-  expect(startingWith(left, 'rein-skill-', 'commit-hook-', 'rein-selection-properties-')).toEqual(
-    [],
-  );
+  expect(startingWith(left, 'runner-affected-', 'rein-selection-properties-')).toEqual([]);
 });
 
 test('1MiBを超えるcommitをするテストは、通ってrunner-affected-の一時ディレクトリを残さない', () => {
@@ -85,7 +83,7 @@ test('1MiBを超えるcommitをするテストは、通ってrunner-affected-の
   expect(startingWith(left, 'runner-affected-')).toEqual([]);
 });
 
-test('.rein.jsonのdependenciesは、スキルの生成と子のbun testで走らせるテストファイルの全部を、過不足なくこのテストファイルに対応させる', () => {
+test('.rein.jsonのdependenciesは、スキルのヘルパーと子のbun testで走らせるテストファイルの全部を、過不足なくこのテストファイルに対応させる', () => {
   const inputs = config.dependencies
     .filter((entry) => entry.tests.includes('tests/temp-dirs.test.ts'))
     .flatMap((entry) => entry.inputs);

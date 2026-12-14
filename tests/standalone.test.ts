@@ -3,8 +3,8 @@ import { expect, test } from 'bun:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { existsSync } from 'node:fs';
-import { cp, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
+import { readFile, writeFile } from 'node:fs/promises';
+
 import { join, resolve } from 'node:path';
 import { versionAtLeast } from '../src/values.ts';
 import { isRecord } from './support/json.ts';
@@ -14,7 +14,6 @@ import {
   pluginSkills,
   skillDirectories,
   skillSetup as setup,
-  useGeneratedSkill,
 } from './support/rein-skill.ts';
 import { applyFeedback, files, fixture, run } from './support/rein-batch.ts';
 import { envWithoutOuterRecorder, commitFixture, git } from './support/runner-affected.ts';
@@ -23,7 +22,6 @@ import { expectFailure, expectSuccess } from './support/command-exit.ts';
 import { useDefaultTimeout } from './support/default-timeout.ts';
 
 useDefaultTimeout();
-useGeneratedSkill();
 
 const repoRoot = resolve(import.meta.dir, '..');
 
@@ -43,8 +41,8 @@ test('プラグインのスキルは、ディレクトリごとにSKILL.mdを持
   }
 });
 
-test('プラグインのhooks.jsonは、Bashの前と後と失敗の後にhooks/commit-hook.mjsを起こし、600秒の時間切れと異常終了でBashを止めるhookを1つずつ持つ', async () => {
-  const pluginRoot = join(repoRoot, 'plugins/rein');
+test('プラグインのhooks.jsonは、Bashの前と後と失敗の後にsrc/commit-hook.tsを起こし、600秒の時間切れと異常終了でBashを止めるhookを1つずつ持つ', async () => {
+  const pluginRoot = join(repoRoot, '.');
   const hooks: unknown = JSON.parse(await readFile(join(pluginRoot, 'hooks/hooks.json'), 'utf8'));
   assert(isRecord(hooks) && isRecord(hooks.hooks));
   expect(Object.keys(hooks.hooks).toSorted()).toEqual([
@@ -64,18 +62,18 @@ test('プラグインのhooks.jsonは、Bashの前と後と失敗の後にhooks/
     const scripts = Array.from(command.matchAll(/"\$\{CLAUDE_PLUGIN_ROOT\}\/([^"]+)"/g), (match) =>
       String(match[1]),
     );
-    expect(new Set(scripts), event).toEqual(new Set(['hooks/commit-hook.mjs']));
+    expect(new Set(scripts), event).toEqual(new Set(['src/commit-hook.ts']));
   }
-  expect(existsSync(join(pluginRoot, 'hooks/commit-hook.mjs'))).toBe(true);
+  expect(existsSync(join(pluginRoot, 'src/commit-hook.ts'))).toBe(true);
 });
 
 test('improve-testsスキルの開始コマンドは未導入なら何も書かずに失敗する', async () => {
   const body = await readFile(join(pluginSkills, 'improve-tests/SKILL.md'), 'utf8');
-  expect(body).toContain('bun scripts/rein/runtime.mjs improve start speed');
-  const command = /`bun ([^`]+ improve start tests)`/.exec(body)?.[1];
-  assert(command === 'scripts/rein/runtime.mjs improve start tests');
+  expect(body).toContain('rein improve start speed');
+  const command = /`(rein improve start tests)`/.exec(body)?.[1];
+  assert(command === 'rein improve start tests');
   await fixture(files, async (f) => {
-    const result = spawnSync(process.execPath, command.split(' '), {
+    const result = spawnSync(join(repoRoot, 'bin/rein'), command.split(' ').slice(1), {
       cwd: f.repo,
       encoding: 'utf8',
     });
@@ -85,8 +83,8 @@ test('improve-testsスキルの開始コマンドは未導入なら何も書か�
 });
 
 test('mutationは一覧・鍵指定・比較の使い方を表示する', async () => {
-  const usage = spawnSync(process.execPath, [join(setup, '../runtime.mjs'), 'mutation'], {
-    cwd: tmpdir(),
+  const usage = spawnSync(process.execPath, [join(setup, '../runtime.ts'), 'mutation'], {
+    cwd: repoRoot,
     encoding: 'utf8',
     env: envWithoutOuterRecorder(),
   });
@@ -110,9 +108,11 @@ test('このrepoのcheck:feedbackは関連テストへ接続し、全体checkに
   expect(pkg.scripts.check).toContain('bun run check:classification');
 });
 
-test('変更履歴の先頭のバージョンはプラグインのバージョンと一致する', async () => {
+test('変更履歴の最新リリースとプラグインとCLIの版が一致する', async () => {
   const changelog = await readFile(join(repoRoot, 'CHANGELOG.md'), 'utf8');
-  const latest = changelog.split('\n').find((line) => line.startsWith('## '));
+  const latest = changelog.split('\n').find((line) => /^## \d/.test(line));
+  const pkg: unknown = JSON.parse(await readFile(join(repoRoot, 'package.json'), 'utf8'));
+  expect(pkg).toMatchObject({ version: pluginManifest().version });
   expect(latest).toBe(`## ${pluginManifest().version}`);
 });
 
@@ -200,7 +200,7 @@ test('セットアップのヘルプは--help・-h・apply --helpのどれでも
   const usage = setupHelp('--help');
   expect(setupHelp('-h')).toBe(usage);
   expect(setupHelp('apply', '--help')).toBe(usage);
-  expect(usage).toStartWith('使い方: bun setup.mjs <操作> --repo ');
+  expect(usage).toStartWith('使い方: rein setup <操作> --repo ');
   expect(usage).toMatch(/^  inspect /m);
   expect(usage).toMatch(/^  install /m);
   expect(usage).toMatch(/^  apply /m);
@@ -412,185 +412,5 @@ test('compare-testsは、比較のコマンドがシグナルで終わってJUni
       'setup-rein未完了: 比較のコマンドがJUnitを書かずに終わりました\n',
     );
     expect(result.stderr).not.toContain('ENOENT');
-  });
-});
-
-async function withBuildCheckout(body: (root: string) => Promise<void>) {
-  const root = await realpath(await mkdtemp(join(tmpdir(), 'rein-build-')));
-  try {
-    const paths = git(
-      repoRoot,
-      'ls-files',
-      '-z',
-      '--cached',
-      '--others',
-      '--exclude-standard',
-      '--',
-      ':!tests/',
-      ':!README.md',
-    )
-      .split('\0')
-      .filter((path) => path !== '' && !path.endsWith('/') && existsSync(join(repoRoot, path)));
-    await Promise.all(paths.map((path) => cp(join(repoRoot, path), join(root, path))));
-    git(root, 'init', '-b', 'main');
-    commitFixture(root, 'copy');
-    await body(root);
-  } finally {
-    await rm(root, { recursive: true, force: true });
-  }
-}
-
-function build(root: string, ...args: string[]) {
-  const result = spawnSync(process.execPath, [join(root, 'scripts/build.ts'), ...args], {
-    cwd: root,
-    encoding: 'utf8',
-    env: envWithoutOuterRecorder(),
-  });
-  return { code: result.status, stderr: result.stderr };
-}
-
-function buildGenerated(root: string) {
-  const built = build(root);
-  expect(built.code, built.stderr).toBe(0);
-}
-
-const skillPath = 'plugins/rein/skills/setup-rein';
-
-test('並行ビルドの成功・失敗は呼出し元の作業ディレクトリと相対パスの解決を変えない', async () => {
-  await withBuildCheckout(async (root) => {
-    const probe = `
-      import assert from 'node:assert/strict';
-      import { readFileSync, writeFileSync, mkdirSync, realpathSync } from 'node:fs';
-      import { join } from 'node:path';
-      import { generate, generateCommitHook } from './scripts/build.ts';
-      const root = process.cwd();
-      const skill = join(root, '${skillPath}');
-      const hook = readFileSync('plugins/rein/hooks/commit-hook.mjs', 'utf8');
-      const caller = realpathSync(process.env.TMPDIR || '/tmp');
-      const project = join(root, 'caller');
-      mkdirSync(project);
-      writeFileSync(join(project, 'tsconfig.json'), JSON.stringify({
-        compilerOptions: { baseUrl: '.', paths: { '*': ['./trap.ts'] } }
-      }));
-      writeFileSync(join(project, 'trap.ts'), 'throw Error("caller configuration used")');
-      process.chdir(project);
-      process.env.BUN_OPTIONS = '--minify';
-      for (const broken of [false, true]) {
-        if (broken) writeFileSync(join(root, 'src/commit-hook.ts'), 'const =');
-        const tasks = [generate(), generateCommitHook(), generateCommitHook()];
-        assert.equal(process.cwd(), project);
-        assert.equal(readFileSync('trap.ts','utf8'), 'throw Error("caller configuration used")');
-        process.chdir(caller);
-        const [files, ...hooks] = await Promise.allSettled(tasks);
-        assert.equal(process.cwd(), caller);
-        assert.equal(files.status, 'fulfilled');
-        for (const [name, body] of files.value) assert.equal(body, readFileSync(join(skill,name),'utf8'));
-        for (const result of hooks) {
-          assert.equal(result.status, broken ? 'rejected' : 'fulfilled');
-          if (!broken) assert.equal(result.value, hook);
-          else {
-            assert(result.reason instanceof AggregateError);
-            assert(result.reason.errors.length > 0);
-            for (const error of result.reason.errors) {
-              assert(error instanceof BuildMessage);
-              assert.equal(error.position.file, join(root, 'src/commit-hook.ts'));
-              assert.equal(error.position.line, 1);
-            }
-          }
-        }
-        process.chdir(project);
-      }
-    `;
-    const result = spawnSync(process.execPath, ['--no-env-file', '-e', probe], {
-      cwd: root,
-      env: envWithoutOuterRecorder(),
-      encoding: 'utf8',
-    });
-    expect(result.status, result.stderr).toBe(0);
-  });
-});
-
-test('ビルドの未対応引数は生成前に診断だけを出して終了1になる', async () => {
-  await withBuildCheckout(async (root) => {
-    const stale = join(root, skillPath, 'scripts/runtime.mjs');
-    await writeFile(stale, 'stale');
-    for (const args of [
-      ['--unsupported'],
-      ['--check', '--unsupported'],
-      ['--a b'],
-      ['--a', 'b'],
-      ['--bad\nsecond'],
-    ]) {
-      expect(build(root, ...args)).toEqual({
-        code: 1,
-        stderr: `未対応の引数: ${JSON.stringify(args)}\n`,
-      });
-    }
-    expect(await readFile(stale, 'utf8')).toBe('stale');
-  });
-});
-
-test('生成物が正本と食い違うと、checkは書き換えずに食い違いと余分なファイルを示して失敗する', async () => {
-  await withBuildCheckout(async (root) => {
-    buildGenerated(root);
-    expect(build(root, '--check')).toEqual({ code: 0, stderr: '' });
-
-    await writeFile(join(root, skillPath, 'scripts/runtime.mjs'), '// 手で編集した\n');
-    await writeFile(join(root, skillPath, 'scripts/extra.mjs'), '\n');
-    await writeFile(join(root, skillPath, 'SKILL.md'), '新しい手順\n');
-    await writeFile(join(root, 'plugins/rein/hooks/commit-hook.mjs'), '// 手で編集した\n');
-    const checked = build(root, '--check');
-    expect(checked.code).toBe(1);
-    const checkedLines = checked.stderr.split('\n');
-    expect(checkedLines).toContain('正本と食い違う生成物: scripts/runtime.mjs');
-    expect(checkedLines).toContain('正本と食い違う生成物: plugins/rein/hooks/commit-hook.mjs');
-    expect(checkedLines).toContain('生成対象外のファイル: scripts/extra.mjs');
-    expect(checkedLines).toContain(
-      '生成物が正本と一致しません。bun run build:reinで再生成してください',
-    );
-    expect(await readFile(join(root, skillPath, 'scripts/runtime.mjs'), 'utf8')).toBe(
-      '// 手で編集した\n',
-    );
-
-    const regenerated = build(root);
-    expect(regenerated.code).toBe(1);
-    expect(regenerated.stderr.split('\n')).toContain('生成対象外のファイル: scripts/extra.mjs');
-    expect(await readFile(join(root, skillPath, 'SKILL.md'), 'utf8')).toBe('新しい手順\n');
-  });
-});
-
-test('checkは導入版の変更・欠落を報告するだけで、再生成は未commitの変更と欠落を直して対象外のファイルを残す', async () => {
-  await withBuildCheckout(async (root) => {
-    buildGenerated(root);
-    const runtime = join(root, 'scripts/rein/runtime.mjs');
-    const recordModules = join(root, 'scripts/rein/record-modules.ts');
-    const expectedRuntime = await readFile(runtime, 'utf8');
-    const expectedRecordModules = await readFile(recordModules, 'utf8');
-    await writeFile(runtime, '// 手で編集した\n');
-    await rm(recordModules);
-
-    expect(git(root, 'status', '--porcelain', '--', 'scripts/rein/runtime.mjs')).not.toBe('');
-    const checked = build(root, '--check');
-    expect(checked.code).toBe(1);
-    const checkedLines = checked.stderr.split('\n');
-    expect(checkedLines).toContain('生成物と食い違う導入版: scripts/rein/runtime.mjs');
-    expect(checkedLines).toContain('生成物と食い違う導入版: scripts/rein/record-modules.ts');
-    expect(checkedLines).toContain('導入版を更新してください: bun run build:rein');
-    expect(await readFile(join(root, 'scripts/rein/runtime.mjs'), 'utf8')).toBe(
-      '// 手で編集した\n',
-    );
-    expect(existsSync(join(root, 'scripts/rein/record-modules.ts'))).toBe(false);
-    const extra = join(root, 'scripts/rein/extra.mjs');
-    await writeFile(extra, '// 生成物に無い\n');
-
-    const regenerated = build(root);
-    expect(regenerated.code, regenerated.stderr).toBe(0);
-    expect(await readFile(extra, 'utf8')).toBe('// 生成物に無い\n');
-    const lines = regenerated.stderr.split('\n');
-    expect(lines).toContain('生成: scripts/rein/runtime.mjs');
-    expect(lines).toContain('生成: scripts/rein/record-modules.ts');
-    expect(await readFile(runtime, 'utf8')).toBe(expectedRuntime);
-    expect(await readFile(recordModules, 'utf8')).toBe(expectedRecordModules);
-    expect(build(root, '--check')).toEqual({ code: 0, stderr: '' });
   });
 });

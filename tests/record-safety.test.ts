@@ -4,11 +4,9 @@ import { join } from 'node:path';
 import { commitFixture, git, internalRecordFile } from './support/runner-affected.ts';
 import { files, header, installedFixture, run, type Fixture } from './support/rein-batch.ts';
 import { expectSuccess } from './support/command-exit.ts';
-import { useGeneratedSkill } from './support/rein-skill.ts';
 import { useDefaultTimeout } from './support/default-timeout.ts';
 
 useDefaultTimeout();
-useGeneratedSkill();
 
 const affected = (f: Fixture) => run(f, ['run', 'check:affected']);
 const direct = (f: Fixture, path: string) => run(f, ['--no-env-file', 'test', `./${path}`]);

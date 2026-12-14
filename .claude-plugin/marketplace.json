@@ -9,7 +9,7 @@
   "plugins": [
     {
       "name": "rein",
-      "source": "./plugins/rein",
+      "source": "./",
       "description": "JavaScript／TypeScriptのrepoへ静的検査と関連qualityテストの反復コマンドを導入するスキル"
     }
   ]

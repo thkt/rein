@@ -3,11 +3,9 @@ import { chmod, mkdir, symlink, writeFile } from 'node:fs/promises';
 import { delimiter, dirname, join, resolve } from 'node:path';
 import { fixture, run, setup, snapshot } from './support/rein-batch.ts';
 import type { Fixture } from './support/rein-batch.ts';
-import { useGeneratedSkill } from './support/rein-skill.ts';
 import { useDefaultTimeout } from './support/default-timeout.ts';
 
 useDefaultTimeout();
-useGeneratedSkill();
 
 const repoModules = resolve(import.meta.dir, '../node_modules');
 const realTools = { tsc: 'typescript/bin/tsc', oxlint: 'oxlint/bin/oxlint' };

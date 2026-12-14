@@ -34,7 +34,12 @@ export function internalRecordFile(repo: string): string {
 }
 
 export function baseEnv(f: Fixture): NodeJS.ProcessEnv {
-  const env: NodeJS.ProcessEnv = { ...process.env, CI: 'true', TMPDIR: f.runnerTmpdirOutsideRepo };
+  const env: NodeJS.ProcessEnv = {
+    ...process.env,
+    PATH: join(import.meta.dir, '../../bin') + ':' + process.env.PATH,
+    CI: 'true',
+    TMPDIR: f.runnerTmpdirOutsideRepo,
+  };
   for (const key of [
     'CLAUDECODE',
     'AGENT',

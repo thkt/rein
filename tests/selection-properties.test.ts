@@ -22,7 +22,6 @@ const globals = [
   'package.json',
   'tsconfig.json',
   '.rein.json',
-  'scripts/rein/input.ts',
   'bun.lock',
   'package-lock.json',
   'pnpm-lock.yaml',

@@ -1,4 +1,4 @@
-import { afterAll, beforeAll, expect, test } from 'bun:test';
+import { expect, test } from 'bun:test';
 import { randomUUID } from 'node:crypto';
 import { execFileSync, spawnSync } from 'node:child_process';
 import {
@@ -15,26 +15,14 @@ import {
 import { writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
-import manifest from '../plugins/rein/hooks/hooks.json';
-import { generateCommitHook } from '../scripts/build.ts';
+import manifest from '../hooks/hooks.json';
+
 import { baseEnv, fixture, git } from './support/runner-affected.ts';
 import type { Fixture } from './support/runner-affected.ts';
 import { isRecord } from './support/json.ts';
 import { useDefaultTimeout } from './support/default-timeout.ts';
 
 useDefaultTimeout();
-
-const hookRoot = join(tmpdir(), `commit-hook-${randomUUID()}`);
-const hookScript = join(hookRoot, 'hooks/commit-hook.mjs');
-
-beforeAll(async () => {
-  mkdirSync(dirname(hookScript), { recursive: true });
-  writeFileSync(hookScript, await generateCommitHook());
-});
-
-afterAll(() => {
-  rmSync(hookRoot, { recursive: true, force: true });
-});
 
 const noChecks = { code: 0, stdout: '', stderr: '', ran: [] };
 const checkOutput = 'CHECK_FEEDBACK_OUTPUT';
@@ -112,7 +100,7 @@ function spawnHook(
     maxBuffer: 256 * 1024 * 1024,
     env: {
       ...baseEnv(f),
-      CLAUDE_PLUGIN_ROOT: hookRoot,
+      CLAUDE_PLUGIN_ROOT: join(import.meta.dir, '..'),
       FEEDBACK_HOOK_MARK: markFile(f),
       FEEDBACK_HOOK_EXIT: String(options.exit ?? 0),
       FEEDBACK_HOOK_LENGTH: String(options.length ?? 0),

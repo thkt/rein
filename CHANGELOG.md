@@ -2,6 +2,11 @@
 
 [更新手順](README.md#更新する) · [リリース日と関連PR](https://github.com/thkt/rein/releases) · [過去の検証条件と詳細](https://github.com/thkt/feedback-loop/blob/b10493236f1932f00203186eccad25c50c53d45f/CHANGELOG.md)
 
+## 未リリース
+
+- CLI を共有 checkout または Git のコミットに固定した開発依存から実行できるようにしました。各プロジェクトへの実行部のコピーと `.mjs` の生成を廃止しました。
+- 既存のプロジェクトでは [更新手順](README.md#更新する) に従って scripts と CI を切り替えてください。旧ファイルは自動削除しません。プラグインも更新し、Codex の hook を再承認してください。
+
 ## 0.9.0
 
 ### 更新のときに確認する点

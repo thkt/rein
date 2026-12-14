@@ -1,0 +1,7 @@
+#!/usr/bin/env -S bun --no-env-file
+if (process.argv[2] === 'setup') {
+  process.argv.splice(2, 1);
+  await import('../src/setup.ts');
+} else {
+  await import('../src/runtime.ts');
+}

@@ -4,7 +4,7 @@ import { spawnSync } from 'node:child_process';
 import { existsSync } from 'node:fs';
 import { mkdir, readFile, unlink, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import { packageManagerToken } from '../src/installed.ts';
+
 import {
   addOrigin,
   authenticated,
@@ -32,12 +32,11 @@ import {
   run,
 } from './support/rein-batch.ts';
 import type { Fixture } from './support/rein-batch.ts';
-import { skillSetup, useGeneratedSkill } from './support/rein-skill.ts';
+
 import { commitFixture, git } from './support/runner-affected.ts';
 import { useDefaultTimeout } from './support/default-timeout.ts';
 
 useDefaultTimeout();
-useGeneratedSkill();
 
 const pullRequestUrl = 'https://github.com/owner/repo/pull/7';
 
@@ -58,14 +57,12 @@ writeFileSync('package.json', JSON.stringify(pkg));
 }
 
 async function installRuntimeFor(f: Fixture, manager: string) {
-  const generated = await readFile(join(skillSetup, '../runtime.mjs'), 'utf8');
+  const pkg = await readPackage(f);
   await writeFile(
-    join(f.repo, 'scripts/rein/runtime.mjs'),
-    generated.replaceAll(packageManagerToken, manager),
+    join(f.repo, 'package.json'),
+    JSON.stringify({ ...pkg, packageManager: manager + '@1.0.0' }),
   );
-  if (manager !== 'bun') {
-    commitFixture(f.repo, `${manager}のruntime`);
-  }
+  commitFixture(f.repo, manager);
 }
 
 async function readPackage(f: Fixture) {
@@ -75,7 +72,7 @@ async function readPackage(f: Fixture) {
 }
 
 function improve(f: Fixture, args: string[], env: NodeJS.ProcessEnv) {
-  return run(f, ['scripts/rein/runtime.mjs', 'improve', ...args], env, 60_000);
+  return run(f, [join(import.meta.dir, '../src/runtime.ts'), 'improve', ...args], env, 60_000);
 }
 
 function parsed(stdout: string): Record<string, unknown> {

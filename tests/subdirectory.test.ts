@@ -4,10 +4,10 @@ import { expect, test } from 'bun:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { existsSync } from 'node:fs';
-import { appendFile, mkdtemp, readFile, realpath, rm, symlink, writeFile } from 'node:fs/promises';
+import { mkdtemp, readFile, realpath, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { mutatorVersion, useGeneratedSkill } from './support/rein-skill.ts';
+import { mutatorVersion } from './support/rein-skill.ts';
 import { isRecord } from './support/json.ts';
 import {
   cliClassification,
@@ -25,7 +25,6 @@ import { expectFailure, expectSuccess } from './support/command-exit.ts';
 import { useDefaultTimeout } from './support/default-timeout.ts';
 
 useDefaultTimeout();
-useGeneratedSkill();
 
 function underScriptlessGitRoot(files: Record<string, string>, directory = 'workspace') {
   return {
@@ -79,11 +78,11 @@ test('inspectはGitのルートより下のpackageを調べ、設定ファイル
   });
 });
 
-test('applyは補助ファイルをpackageのディレクトリへ置き、エージェントの指示を置かない', async () => {
+test('applyはpackageのscriptsだけを設定し、エージェントの指示を置かない', async () => {
   await fixture(underScriptlessGitRoot(cliFiles), async (f) => {
     const rootPackage = await readFile(join(f.repo, 'package.json'), 'utf8');
     apply(f, 'bun');
-    expect(existsSync(join(f.repo, 'workspace/scripts/rein/runtime.mjs'))).toBe(true);
+    expect(existsSync(join(f.repo, 'workspace/scripts/rein/runtime.mjs'))).toBe(false);
     expect(existsSync(join(f.repo, 'scripts'))).toBe(false);
     expect(await readFile(join(f.repo, 'package.json'), 'utf8')).toBe(rootPackage);
     expect(
@@ -162,21 +161,6 @@ test('gitのdiff.relativeが有効でも、packageのディレクトリの中の
     await writeFile(join(f.repo, 'workspace/src/input.ts'), 'export const value = 2;\n');
     const result = expectSuccess(run(inWorkspace(f), ['run', 'check:affected']));
     expectOutputToContain(result, 'QUALITY_A', 'quality選択: 2');
-  });
-});
-
-test('apply --updateはpackageのディレクトリの生成物をgitの状態で判定して置き換える', async () => {
-  await fixture(underScriptlessGitRoot(cliFiles), async (f) => {
-    apply(f, 'bun');
-    const runtime = join(f.repo, 'workspace/scripts/rein/runtime.mjs');
-    const current = await readFile(runtime, 'utf8');
-    await appendFile(runtime, '// older version\n');
-    const update = [setup, 'apply', '--update', '--repo', join(f.repo, 'workspace')];
-    const uncommitted = expectFailure(run(f, update));
-    expect(uncommitted.output).toContain('scripts/rein/runtime.mjs');
-    commitFixture(f.repo, 'installed from an older version');
-    expectSuccess(run(f, update));
-    expect(await readFile(runtime, 'utf8')).toBe(current);
   });
 });
 
@@ -522,7 +506,7 @@ const recorderAtGitRootAndPackage = {
       packageManager: 'bun@1.4.4',
       scripts: {
         check: 'bun test test',
-        'lint:root': 'bun scripts/rein/runtime.mjs changed --git-root -- bun tools/record-args.ts',
+        'lint:root': 'rein changed --git-root -- bun tools/record-args.ts',
       },
       devDependencies: { '@mizchi/mutator': mutatorVersion },
     }),
@@ -544,7 +528,7 @@ function changedIn(f: Fixture, options: string[], env: NodeJS.ProcessEnv = {}) {
   return run(
     f,
     [
-      'scripts/rein/runtime.mjs',
+      join(import.meta.dir, '../src/runtime.ts'),
       'changed',
       ...options,
       '--',
@@ -609,7 +593,7 @@ test('--git-rootを付けたchangedを直接起動してコマンドが失敗し
     await changedInAndOut(f);
     const result = expectFailure(changedIn(workspace, ['--git-root'], { RECORD_EXIT: '3' }));
     expect(result.output).toMatch(
-      /再実行: bun \S+runtime\.mjs changed --git-root -- \S+ tools\/record-args\.ts\n/,
+      /再実行: bun \S+runtime\.ts changed --git-root -- \S+ tools\/record-args\.ts\n/,
     );
   });
 }, 60000);

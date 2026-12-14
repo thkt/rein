@@ -23,11 +23,9 @@ import {
 
 import { commitFixture, git, bunPassedLine } from './support/runner-affected.ts';
 import { expectFailure, expectSuccess } from './support/command-exit.ts';
-import { useGeneratedSkill } from './support/rein-skill.ts';
 import { useDefaultTimeout } from './support/default-timeout.ts';
 
 useDefaultTimeout();
-useGeneratedSkill();
 
 const environment = { CLAUDECODE: '1' };
 
@@ -292,7 +290,7 @@ const unsupportedOptions = ['--dry-run', '--list', '--version', '-V', '--explan'
 
 test('check:affectedは設定がなくても使用法か未対応のオプションを示す', async () => {
   await fixture({ 'package.json': '{}' }, (f) => {
-    const runtime = join(import.meta.dir, '../scripts/rein/runtime.mjs');
+    const runtime = join(import.meta.dir, '../src/runtime.ts');
     for (const option of helpOptions) {
       const { stdout } = expectSuccess(run(f, [runtime, 'affected', option]));
       expect(stdout).toContain('使い方');

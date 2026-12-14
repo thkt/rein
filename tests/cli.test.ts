@@ -18,7 +18,7 @@ import { spawnSync } from 'node:child_process';
 import { existsSync } from 'node:fs';
 import { cp, readFile, rename, rm, symlink, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import { mutatorVersion, useGeneratedSkill } from './support/rein-skill.ts';
+import { mutatorVersion } from './support/rein-skill.ts';
 import { isRecord } from './support/json.ts';
 import { verifiedPath } from '../src/records.ts';
 import { baseEnv, commitFixture, fixture, header } from './support/runner-affected.ts';
@@ -27,7 +27,6 @@ import { expectFailure, expectSuccess } from './support/command-exit.ts';
 import { useDefaultTimeout } from './support/default-timeout.ts';
 
 useDefaultTimeout();
-useGeneratedSkill();
 
 function object(text: string): Record<string, unknown> {
   const parsed: unknown = JSON.parse(text);
@@ -36,7 +35,7 @@ function object(text: string): Record<string, unknown> {
 }
 
 function installedRuntimeBypassingScripts(operation: string) {
-  return ['--no-env-file', 'scripts/rein/runtime.mjs', operation];
+  return ['--no-env-file', join(import.meta.dir, '../src/runtime.ts'), operation];
 }
 
 test('setupは操作に使えないオプションをファイル変更前に拒否する', async () => {
@@ -219,7 +218,9 @@ test('分類検査は既定で件数、--jsonで一覧を表示し、不正な�
     expect(counted.stdout).not.toContain('test/a.test.ts');
 
     for (const args of [['--json'], ['--', '--json'], ['--json', '--json']]) {
-      const listed = expectSuccess(run(f, ['scripts/rein/runtime.mjs', 'classification', ...args]));
+      const listed = expectSuccess(
+        run(f, [join(import.meta.dir, '../src/runtime.ts'), 'classification', ...args]),
+      );
       expect(JSON.parse(listed.stdout), args.join(' ')).toEqual(cliClassification);
       expect(listed.stderr).toContain('再実行: bun run check:classification --json\n');
     }
@@ -227,7 +228,9 @@ test('分類検査は既定で件数、--jsonで一覧を表示し、不正な�
     await writeFile(join(f.repo, 'scripts/collect.ts'), "throw new Error('COLLECT_RAN');\n");
     const before = await snapshot(f.repo);
     for (const args of [['--', 'value'], ['--json', 'value'], ['--json=true']]) {
-      const result = expectFailure(run(f, ['scripts/rein/runtime.mjs', 'classification', ...args]));
+      const result = expectFailure(
+        run(f, [join(import.meta.dir, '../src/runtime.ts'), 'classification', ...args]),
+      );
       expect(result.stderr).toContain(`classificationの指定は--jsonだけです: ${args.join(' ')}`);
       expect(result.stdout).toBe('');
       expectOutputNotToContain(result, 'COLLECT_RAN', 'QUALITY_A');
@@ -312,7 +315,7 @@ async function failApplyAtCollectionThenRetryAsGuidedOnceCollectable(f: Fixture,
     'check:affected': anyString,
     'check:classification': anyString,
   });
-  expect(existsSync(join(f.repo, 'scripts/rein/runtime.mjs'))).toBe(true);
+  expect(existsSync(join(f.repo, 'scripts/rein/runtime.mjs'))).toBe(false);
 }
 
 for (const { manager, packageManager } of [
@@ -399,10 +402,9 @@ test('applyは不正なassuranceとallowSkippedや既存コマンドとの衝突
 
 test('applyは生成するコマンドを包んだ既存scriptを保持し、包んだ環境でテストを実行する', async () => {
   const wrapped = {
-    'check:affected': 'env FEEDBACK_WRAPPED=1 bun --no-env-file scripts/rein/runtime.mjs affected',
-    'check:classification':
-      'env FEEDBACK_WRAPPED=1 bun --no-env-file scripts/rein/runtime.mjs classification',
-    mutation: 'env FEEDBACK_WRAPPED=1 bun --no-env-file scripts/rein/runtime.mjs mutation',
+    'check:affected': 'env FEEDBACK_WRAPPED=1 rein affected',
+    'check:classification': 'env FEEDBACK_WRAPPED=1 rein classification',
+    mutation: 'env FEEDBACK_WRAPPED=1 rein mutation',
   };
   await fixture(
     {
@@ -460,7 +462,7 @@ test('--repoはシンボリックリンクでも受け付ける', async () => {
         'bun run check:affected',
       ]);
       expect(applied.code, applied.output).toBe(0);
-      expect(existsSync(join(f.repo, 'scripts/rein/runtime.mjs'))).toBe(true);
+      expect(existsSync(join(f.repo, 'scripts/rein/runtime.mjs'))).toBe(false);
     },
   );
 }, 60000);
@@ -534,7 +536,7 @@ test('再実行の案内は、package.jsonでruntimeを呼ぶscriptの名前を�
       'npxが設定するnpxという名前は、同じ操作を呼ぶscriptでないので使わない',
     ).toEqual(['bun run test:affected']);
 
-    const runtime = 'scripts/rein/runtime.mjs';
+    const runtime = 'rein';
     assert(affected.includes(runtime), affected);
     await withScripts({
       ...withoutConnectedNames,
@@ -563,7 +565,7 @@ test('pnpm-lock.yamlだけのrepoはpnpmと判定し、再実行の案内をpnpm
     expect(object(inspected.stdout)).toMatchObject({ packageManager: 'pnpm', diagnostics: [] });
     expectSuccess(applyFeedback(f, 'pnpm run check:affected', run));
     const classifiedDirectlyWithoutPnpmExecutable = expectSuccess(
-      run(f, ['scripts/rein/runtime.mjs', 'classification']),
+      run(f, [join(import.meta.dir, '../src/runtime.ts'), 'classification']),
     );
     expect(classifiedDirectlyWithoutPnpmExecutable.stderr).toContain(
       '再実行: pnpm run check:classification',

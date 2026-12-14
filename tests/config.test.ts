@@ -16,11 +16,9 @@ import {
 import { fixture } from './support/runner-affected.ts';
 import type { Fixture } from './support/runner-affected.ts';
 import { expectFailure, expectSuccess } from './support/command-exit.ts';
-import { useGeneratedSkill } from './support/rein-skill.ts';
 import { useDefaultTimeout } from './support/default-timeout.ts';
 
 useDefaultTimeout();
-useGeneratedSkill();
 
 const requiredOnlyConfig = {
   runner: cliConfig.runner,
@@ -146,7 +144,7 @@ async function runRuntimeDirectlyWithCollected(f: Fixture, collected: string[], 
     join(f.repo, 'scripts/collect.ts'),
     `console.log(${JSON.stringify(JSON.stringify(collected))});\n`,
   );
-  return run(f, ['--no-env-file', 'scripts/rein/runtime.mjs', operation]);
+  return run(f, ['--no-env-file', join(import.meta.dir, '../src/runtime.ts'), operation]);
 }
 
 const fixGuidanceForCollectedPathsOutsideTestGlobs =

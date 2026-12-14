@@ -12,11 +12,9 @@ import {
   affectedRuntimeArgvUnderBun,
   cancelWithoutLeftovers,
 } from './support/rein-cancellation.ts';
-import { useGeneratedSkill } from './support/rein-skill.ts';
 import { useDefaultTimeout } from './support/default-timeout.ts';
 
 useDefaultTimeout();
-useGeneratedSkill();
 
 const vitestConfig = createVitestConfig(config);
 const vitestFiles = {
@@ -29,7 +27,7 @@ const timeoutWithoutRealVitestRunsMs = 20000;
 function generated(f: Fixture, mode: 'affected' | 'classification', ...args: string[]) {
   const result = spawnSync(
     process.execPath,
-    ['--no-env-file', 'scripts/rein/runtime.mjs', mode, ...args],
+    ['--no-env-file', join(import.meta.dir, '../src/runtime.ts'), mode, ...args],
     {
       cwd: f.repo,
       encoding: 'utf8',

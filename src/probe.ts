@@ -2,12 +2,10 @@ import assert from 'node:assert/strict';
 import { mkdtempSync, readFileSync, rmSync, writeFileSync, existsSync, mkdirSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
-import { pathToFileURL } from 'node:url';
 import { isDeepStrictEqual } from 'node:util';
 import { probeCases, probeCommand } from './bun-report.ts';
 import { commandRunner } from './command.ts';
 import { matchesAny, readConfig, repoPath } from './config.ts';
-import { recorderPath } from './installed.ts';
 import { withTemporaryDirectory } from './mutation-copy.ts';
 import type { ProbeFault, ProbeTarget } from './record-modules.ts';
 import { assertRepoRelativePath, readObject, assertObject, nonblank } from './values.ts';
@@ -35,7 +33,7 @@ export async function probe(
   }
   const dir = mkdtempSync(join(tmpdir(), 'rein-probe-'));
   function writePreload(target: ProbeTarget, log: string, preload: string) {
-    const recorder = pathToFileURL(join(root, recorderPath)).href;
+    const recorder = new URL('./record-modules.ts', import.meta.url).href;
     if (target.fault === 'value') {
       writeFileSync(
         log + '.ts',

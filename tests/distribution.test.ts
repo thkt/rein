@@ -1,99 +1,50 @@
 import { expect, test } from 'bun:test';
-import { createHash } from 'node:crypto';
-import { readFile, readdir, rm, writeFile } from 'node:fs/promises';
-import { join, relative, resolve } from 'node:path';
-import { isRecord } from './support/json.ts';
-import expectedDigests from './fixtures/distribution.json';
-import { files, header, installedFixture, run } from './support/rein-batch.ts';
-import {
-  bunFailedLine,
-  bunPassedLine,
-  git,
-  internalRecordFile,
-} from './support/runner-affected.ts';
-import { useGeneratedSkill } from './support/rein-skill.ts';
+import { spawnSync } from 'node:child_process';
+import { writeFile } from 'node:fs/promises';
+import { join } from 'node:path';
+import { fixture, files, baseEnv } from './support/rein-batch.ts';
 import { useDefaultTimeout } from './support/default-timeout.ts';
 
 useDefaultTimeout();
-useGeneratedSkill();
 
-const runtime = 'scripts/rein/runtime.mjs';
-
-test('配布物と導入版のスクリプトの一覧とSHA-256がビルドとは別に記録した値に一致する', async () => {
-  const root = resolve(import.meta.dir, '..');
-  const plugin = 'plugins/rein';
-  const skill = join(plugin, 'skills/setup-rein');
-  const paths = [join(plugin, 'hooks/commit-hook.mjs')];
-  for (const dir of [join(skill, 'scripts'), 'scripts/rein']) {
-    const entries = await readdir(join(root, dir), { recursive: true, withFileTypes: true });
-    for (const entry of entries) {
-      if (!entry.isDirectory()) {
-        paths.push(relative(root, join(entry.parentPath, entry.name)));
-      }
-    }
-  }
-  const actual = Object.fromEntries(
-    await Promise.all(
-      paths.map(
-        async (path) =>
-          [
-            path,
-            createHash('sha256')
-              .update(await readFile(join(root, path)))
-              .digest('hex'),
-          ] as const,
-      ),
-    ),
-  );
-  expect(actual).toEqual(expectedDigests);
-});
-
-test('同じ依存記録作成手順とリリース変更で、配布物へのコメント追記だけを検出する', async () => {
-  await installedFixture(
+test('単独利用ではローカルにインストールしたCLIがPATHの共有版より優先され、対象に実行部を置かない', async () => {
+  await fixture(
     {
       ...files,
-      '.gitignore': 'scripts/rein/\n',
-      'release-mode': 'off',
-      'expected.sha256': expectedDigests[runtime],
-      'test/a.test.ts':
-        header +
-        `
-import { createHash } from 'node:crypto';
-import { readFileSync } from 'node:fs';
-test('release checksum', () => {
-  const actual = createHash('sha256').update(readFileSync('${runtime}')).digest('hex');
-  const digest = readFileSync('expected.sha256', 'utf8');
-  if (readFileSync('release-mode', 'utf8') === 'on') expect(actual).toBe(digest);
-});`,
+      'package.json': JSON.stringify({
+        packageManager: 'npm@11.0.0',
+        scripts: { check: 'bun test' },
+      }),
+      '.rein.json': JSON.stringify({ ...JSON.parse(files['.rein.json']), mutation: false }),
     },
     async (f) => {
-      const file = join(f.repo, runtime);
-      const original = await readFile(file, 'utf8');
-      const head = git(f.repo, 'rev-parse', 'HEAD');
-      for (const changed of [false, true]) {
-        await rm(join(f.repo, '.rein-records'), { recursive: true, force: true });
-        await writeFile(
-          file,
-          changed ? original + '\n// Release checksum negative control\n' : original,
-        );
-        await writeFile(join(f.repo, 'release-mode'), 'warm');
-        const first = run(f, ['run', 'check:affected']);
-        expect(first.code, first.output).toBe(0);
-        const record: unknown = JSON.parse(await readFile(internalRecordFile(f.repo), 'utf8'));
-        expect(
-          isRecord(record) && isRecord(record.tests) && Object.keys(record.tests).toSorted(),
-        ).toEqual(['test/a.test.ts', 'test/b.test.ts']);
-        await writeFile(join(f.repo, 'release-mode'), 'on');
-        expect(git(f.repo, 'rev-parse', 'HEAD')).toBe(head);
-        expect(git(f.repo, 'status', '--porcelain')).toBe('M release-mode');
-        const second = run(f, ['run', 'check:affected']);
-        expect(second.code, second.output).toBe(changed ? 1 : 0);
-        expect(second.output).toContain(
-          changed ? bunFailedLine('release checksum') : bunPassedLine('release checksum'),
-        );
-        expect(second.output).not.toContain('依存記録が古いため採用しません');
-        expect(second.output).not.toContain(bunPassedLine('b'));
-      }
+      const options = { cwd: f.repo, encoding: 'utf8', env: baseEnv(f) } as const;
+      const archive = join(f.runnerTmpdirOutsideRepo, 'rein.tgz');
+      const packed = spawnSync(process.execPath, ['pm', 'pack', '--filename', archive], {
+        ...options,
+        cwd: join(import.meta.dir, '..'),
+      });
+      expect(packed.status, packed.stderr).toBe(0);
+      const installed = spawnSync(
+        'npm',
+        ['install', '--offline', '--ignore-scripts', '--save-dev', archive],
+        options,
+      );
+      expect(installed.status, installed.stderr).toBe(0);
+      const local = join(f.repo, 'node_modules/.bin/rein');
+      const applied = spawnSync(
+        local,
+        ['setup', 'apply', '--repo', f.repo, '--feedback-command', 'bun run check:affected'],
+        options,
+      );
+      expect(applied.status, applied.stderr).toBe(0);
+      await writeFile(join(f.signalsOutsideRepo, 'rein'), '#!/bin/sh\nexit 71\n', { mode: 0o755 });
+      const checked = spawnSync('npm', ['run', 'check:classification'], {
+        ...options,
+        env: { ...options.env, PATH: f.signalsOutsideRepo + ':' + options.env.PATH },
+      });
+      expect(checked.status, checked.stdout + checked.stderr).toBe(0);
+      expect(await Bun.file(join(f.repo, 'scripts/rein/runtime.mjs')).exists()).toBe(false);
     },
   );
 });

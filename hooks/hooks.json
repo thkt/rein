@@ -1,0 +1,43 @@
+{
+  "hooks": {
+    "PreToolUse": [
+      {
+        "matcher": "Bash",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "if command -v bun >/dev/null 2>&1; then bun --no-env-file \"${CLAUDE_PLUGIN_ROOT}/src/commit-hook.ts\"; else echo \"rein: Bun 1.4.5 以上が PATH にないため commit hook を実行できません\" >&2; fi",
+            "timeout": 600,
+            "onFailure": "block"
+          }
+        ]
+      }
+    ],
+    "PostToolUse": [
+      {
+        "matcher": "Bash",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "if command -v bun >/dev/null 2>&1; then bun --no-env-file \"${CLAUDE_PLUGIN_ROOT}/src/commit-hook.ts\"; else echo \"rein: Bun 1.4.5 以上が PATH にないため commit hook を実行できません\" >&2; fi",
+            "timeout": 600,
+            "onFailure": "block"
+          }
+        ]
+      }
+    ],
+    "PostToolUseFailure": [
+      {
+        "matcher": "Bash",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "if command -v bun >/dev/null 2>&1; then bun --no-env-file \"${CLAUDE_PLUGIN_ROOT}/src/commit-hook.ts\"; else echo \"rein: Bun 1.4.5 以上が PATH にないため commit hook を実行できません\" >&2; fi",
+            "timeout": 600,
+            "onFailure": "block"
+          }
+        ]
+      }
+    ]
+  }
+}

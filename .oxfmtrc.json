@@ -1,4 +1,4 @@
 {
   "singleQuote": true,
-  "ignorePatterns": ["**/*", "!**/", "!**/*.ts", "plugins/**"]
+  "ignorePatterns": ["**/*", "!**/", "!**/*.ts"]
 }

@@ -7,7 +7,6 @@ import { classification } from './classification.ts';
 import type { Run } from './command.ts';
 import { matchesAny, mutantsRecordFile, readConfig } from './config.ts';
 import { gitText } from './git.ts';
-import { installedDirectory } from './installed.ts';
 import { lockfileNames } from './lockfiles.ts';
 import { recordedInputs } from './records.ts';
 import { assertObject, errorMessage, existingText } from './values.ts';
@@ -35,13 +34,7 @@ export async function unreadInputs(root: string, run: Run) {
   ];
   const candidates = gitText(root, ['ls-files', '-z', '--cached', '--others', '--exclude-standard'])
     .split('\0')
-    .filter(
-      (path) =>
-        path !== '' &&
-        !settled.has(path) &&
-        !path.startsWith(`${installedDirectory}/`) &&
-        !matchesAny(path, configured),
-    )
+    .filter((path) => path !== '' && !settled.has(path) && !matchesAny(path, configured))
     .sort();
   if (config.runner === 'bun') {
     const read = recordedInputs(root);

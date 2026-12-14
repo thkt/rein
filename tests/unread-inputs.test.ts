@@ -12,13 +12,11 @@ import {
   setup,
 } from './support/rein-batch.ts';
 import type { Fixture } from './support/rein-batch.ts';
-import { useGeneratedSkill } from './support/rein-skill.ts';
 import { commitFixture } from './support/runner-affected.ts';
 import { vitestHeader, vitestModules } from './support/vitest.ts';
 import { useDefaultTimeout } from './support/default-timeout.ts';
 
 useDefaultTimeout();
-useGeneratedSkill();
 
 function unreadInputs(f: Fixture) {
   return runSetup(f, [setup, 'unread-inputs', '--repo', f.repo]);
@@ -44,7 +42,7 @@ const bunFiles = {
   'docs/guide.md': 'guide\n',
 };
 
-test('unread-inputsは、Bunの依存記録にあるファイル、テスト、設定に当たるファイル、導入版のファイルを除き、どのテストも読まないファイルを未追跡のものも含めて並べる', async () => {
+test('unread-inputsは、Bunの依存記録にあるファイル、テスト、設定に当たるファイルを除き、どのテストも読まないファイルを未追跡のものも含めて並べる', async () => {
   await seededFixture(bunFiles, async (f) => {
     await writeFile(join(f.repo, 'untracked.txt'), 'new\n');
 

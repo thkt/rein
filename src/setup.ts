@@ -1,6 +1,13 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { existsSync, mkdtempSync, rmSync, readFileSync, realpathSync } from 'node:fs';
+import {
+  writeFileSync,
+  existsSync,
+  mkdtempSync,
+  rmSync,
+  readFileSync,
+  realpathSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
 import { isAbsolute, join } from 'node:path';
 import { bunfigHasSettingsOutsideInstall } from './bunfig.ts';
@@ -10,17 +17,10 @@ import { classification } from './classification.ts';
 import { configExample, readConfig } from './config.ts';
 import type { FeedbackConfig } from './config.ts';
 import { reportLegacyInstructions } from './agents.ts';
-import { gitOutput } from './git.ts';
+import pkg from '../package.json' with { type: 'json' };
 import { gitRoot, inspect, inspectManaged } from './inspect.ts';
 import type { ManagedInspection } from './inspect.ts';
-import {
-  generatedVersion,
-  installedFiles,
-  changedPlacements,
-  runtimePath,
-  verificationPath,
-  writePlaced,
-} from './installed.ts';
+import { callsOperation, verificationPath } from './installed.ts';
 import type { PackageManager } from './installed.ts';
 import { readBunSuites } from './bun-report.ts';
 import { commandRunner, FailureAlreadyReported } from './command.ts';
@@ -35,8 +35,8 @@ import {
   versionAtLeast,
 } from './values.ts';
 
-declare const minimumBun: string;
-declare const mutatorVersion: string;
+const minimumBun = pkg.packageManager.slice('bun@'.length);
+const mutatorVersion = pkg.devDependencies['@mizchi/mutator'];
 
 function publicationTime(value: unknown) {
   assert(
@@ -134,18 +134,11 @@ function needsMutator(config: FeedbackConfig, inspected: ManagedInspection) {
   return declared.every((version) => version === undefined);
 }
 
-const affectedScriptNameUntil021 = 'test:affected';
-const affectedScript = `${runtimePath} affected`;
-
 function reconcileCommands(
   config: FeedbackConfig,
   scripts: Record<string, string>,
   feedback?: string,
 ) {
-  const prefix =
-    config.runner === 'vitest' || config.bunArgs.includes('--no-env-file')
-      ? 'bun --no-env-file'
-      : 'bun';
   const commands: Record<string, string> = {};
   function propose(name: string, command: string) {
     commands[name] = command;
@@ -163,14 +156,12 @@ function reconcileCommands(
       assert(current === undefined, `既存コマンドと衝突しています: ${name}${optOut}`);
     }
   }
-  function connect(name: string, operation: string, legacy?: string) {
-    const command = `${prefix} ${runtimePath} ${operation}`;
-    propose(
-      name,
-      [scripts[name], legacy].find((value) => value?.includes(command) === true) ?? command,
-    );
+  function connect(name: string, operation: string) {
+    const command = 'rein ' + operation;
+    const current = scripts[name];
+    propose(name, callsOperation(current, operation) ? current : command);
   }
-  connect('check:affected', 'affected', scripts[affectedScriptNameUntil021]);
+  connect('check:affected', 'affected');
   connect('check:classification', 'classification');
   if (config.mutation) {
     connect('mutation', 'mutation');
@@ -181,108 +172,6 @@ function reconcileCommands(
     console.log('package.jsonは変更しません。差分: check:feedback: (未定義)');
   }
   return commands;
-}
-
-function writeFiles(root: string, updates: Map<string, string>) {
-  for (const [path, body] of updates) {
-    console.log(`配置: ${path}`);
-    writePlaced(join(root, path), body);
-  }
-}
-
-function planGeneratedFiles(
-  root: string,
-  config: FeedbackConfig,
-  manager: PackageManager,
-  mode: 'apply' | 'update',
-) {
-  const generated = installedFiles(
-    (path) => readFileSync(join(import.meta.dir, '..', path), 'utf8'),
-    manager,
-    config.runner,
-    config.mutation,
-  );
-  const version =
-    mode === 'update' ? generatedVersion(generated.get(runtimePath) ?? '') : undefined;
-  const newer: string[] = [];
-  const updates = new Map<string, string>();
-  const conflicts: string[] = [];
-  for (const { path, previous, body } of changedPlacements(root, generated)) {
-    const placed = mode === 'update' ? generatedVersion(previous ?? '') : undefined;
-    const bundled = generatedVersion(body);
-    if (placed !== undefined && bundled !== undefined && !versionAtLeast(bundled, placed)) {
-      newer.push(`${path}（${placed}）`);
-      continue;
-    }
-    if (
-      previous !== undefined &&
-      (mode === 'apply' ||
-        gitOutput(root, [
-          'status',
-          '--porcelain',
-          '--untracked-files=all',
-          '--ignored',
-          '--',
-          path,
-        ]) !== '')
-    ) {
-      conflicts.push(path);
-    } else {
-      updates.set(path, body);
-    }
-  }
-  assert(
-    newer.length === 0,
-    `配置済みの生成物が、このプラグインのバージョン（${version}）より新しいため、どのファイルも更新しません。プラグインを更新してから再実行してください: ${newer.join(', ')}`,
-  );
-  assert(
-    conflicts.length === 0,
-    mode === 'apply'
-      ? `配置済みファイルと衝突しています: ${conflicts.join(', ')}`
-      : `未コミットの変更または未追跡のファイルがあるため、どのファイルも更新しません。Gitが無視するファイルは退避し、ほかの変更はコミットまたは退避してから再実行してください: ${conflicts.join(', ')}`,
-  );
-  return { updates, version };
-}
-
-const renameDiff = (name: string, from: string, to: string) =>
-  console.log(`改名前のscriptは変更しません。差分: ${name}: ${from} → ${to}`);
-
-function reportRenameDiffs(scripts: Record<string, string>) {
-  const legacy = scripts[affectedScriptNameUntil021];
-  if (legacy !== undefined) {
-    const definedByTheRepoItself = !legacy.includes(affectedScript);
-    if (definedByTheRepoItself) {
-      return;
-    }
-    renameDiff(affectedScriptNameUntil021, legacy, '(削除。check:affectedへ改名)');
-    for (const hook of ['pre', 'post']) {
-      const value = scripts[`${hook}${affectedScriptNameUntil021}`];
-      if (value !== undefined) {
-        renameDiff(`${hook}${affectedScriptNameUntil021}`, value, `(${hook}check:affectedへ改名)`);
-      }
-    }
-  }
-  const callOfExactLegacyName = /(?<![\w:-])test:affected(?![\w:-])/g;
-  for (const [name, value] of Object.entries(scripts)) {
-    const renamed = value.replace(callOfExactLegacyName, 'check:affected');
-    if (name !== affectedScriptNameUntil021 && name !== 'check:affected' && renamed !== value) {
-      renameDiff(name, value, renamed);
-    }
-  }
-}
-
-function update(root: string, inspected: ManagedInspection) {
-  const config = readConfig(root);
-  const { updates, version } = planGeneratedFiles(root, config, inspected.packageManager, 'update');
-  reconcileCommands(config, inspected.scripts);
-  reportRenameDiffs(inspected.scripts);
-  writeFiles(root, updates);
-  reportLegacyInstructions(root);
-  console.log(
-    updates.size === 0
-      ? `生成物は最新です（${version}）。変更しません`
-      : '生成物を更新しました。check:classificationとcheck:feedbackを実行して確認してください',
-  );
 }
 
 function feedbackExample(manager: PackageManager) {
@@ -314,20 +203,19 @@ async function apply(root: string, inspected: ManagedInspection, feedback: strin
   const run = commandRunner(retryCommand);
   await classification(root, config, run);
   const commands = reconcileCommands(config, inspected.scripts, feedback);
-  const { updates } = planGeneratedFiles(root, config, inspected.packageManager, 'apply');
+
   const installMutator = needsMutator(config, inspected);
   const current = installMutator
     ? addDevDependencies(root, inspected.packageManager, [[mutator, mutatorVersion]])
     : inspected;
   const nextPackage = { ...current.pkg, scripts: { ...current.scripts, ...commands } };
   if (JSON.stringify(nextPackage) !== JSON.stringify(current.pkg)) {
-    updates.set('package.json', `${JSON.stringify(nextPackage, null, 2)}\n`);
+    writeFileSync(join(root, 'package.json'), `${JSON.stringify(nextPackage, null, 2)}\n`);
   }
   console.log(JSON.stringify({ scripts: commands }));
-  reportRenameDiffs(nextPackage.scripts);
-  writeFiles(root, updates);
+
   reportLegacyInstructions(root);
-  console.log('補助ファイルを配置しました');
+  console.log('package scriptsを設定しました');
   console.log(
     '導入したブランチでcheck:affectedとcheck:feedbackを実行し、check:affectedが全qualityで成功してassuranceを実行しないこと、check:feedbackが全段通ることを確かめてください',
   );
@@ -354,7 +242,7 @@ async function compareTests(root: string, argv: string[]) {
   assert(argv[0] === 'bun' && argv.includes('test'), '--の後にbun testのargvが必要です');
   const config = readConfig(root);
   assert(config.runner === 'bun', 'compare-testsはBunだけで使用できます');
-  const run = commandRunner('setup.mjs compare-testsを同じ引数で再実行');
+  const run = commandRunner('rein setup compare-testsを同じ引数で再実行');
   const { all } = await classification(root, config, run);
   const temp = mkdtempSync(join(tmpdir(), 'rein-compare-'));
   try {
@@ -377,7 +265,7 @@ async function compareTests(root: string, argv: string[]) {
 
 async function verifyProject(repo: string) {
   const { packageManager } = inspectManaged(repo);
-  const run = commandRunner('setup.mjs verifyを同じ引数で再実行');
+  const run = commandRunner('rein setup verifyを同じ引数で再実行');
   async function check(script: 'check:classification' | 'check:affected' | 'check:feedback') {
     const operation = script === 'check:classification' ? 'classification' : 'affected';
     const directory = mkdtempSync(join(tmpdir(), 'rein-verify-'));
@@ -397,7 +285,7 @@ async function verifyProject(repo: string) {
         operation === 'classification' ? '分類' : 'check:affectedによる全qualityの実行';
       assert(
         existsSync(verificationPath(directory, repo, operation)),
-        `${script}は終了0でしたが、このpackageで${expected}を確認できません。package.jsonのscriptsと環境変数の引き継ぎを確認してください。古い実行部はapply --updateで更新してください`,
+        `${script}は終了0でしたが、このpackageで${expected}を確認できません。package.jsonのscriptsと環境変数の引き継ぎを確認してください。reinの導入とPATHを確認してください`,
       );
     } finally {
       rmSync(directory, { recursive: true, force: true });
@@ -428,17 +316,17 @@ async function verify(repo: string, codex: boolean) {
   }
 }
 
-const usage = `使い方: bun setup.mjs <操作> --repo <package.jsonがあるディレクトリの絶対パス> [引数]
+const usage = `使い方: rein setup <操作> --repo <package.jsonがあるディレクトリの絶対パス> [引数]
 
 操作:
   inspect   構成を調べてJSONで表示します。ファイルは変更しません
   install   不足する固定バージョンの依存を導入します
             --package <oxlint|oxfmt|fallow>@<バージョン>（複数指定可）
-  apply     .rein.jsonを読み、補助ファイルとpackage scriptsを配置します
+  apply     .rein.jsonを読み、package scriptsを設定します
             mutationを接続するとき、@mizchi/mutatorを固定バージョンで導入します
             --feedback-command <check:feedbackに設定する診断用コマンド>
             ${feedbackExample('bun')}
-            --update  導入済みの生成物を更新します。--feedback-commandとは併用しません
+            --update  現在のscriptsとの差分を表示します。--feedback-commandとは併用しません
 
   compare-tests  通常checkのBun実行と分類の一覧を照合します
                 -- bun test [通常checkと同じ引数]
@@ -517,7 +405,10 @@ async function setup() {
       (repo) => apply(repo, inspectManaged(repo), feedback),
       '--feedback-command',
     ),
-    'apply --update': setupOperation((repo) => update(repo, inspectManaged(repo))),
+    'apply --update': setupOperation((repo) => {
+      reconcileCommands(readConfig(repo), inspectManaged(repo).scripts);
+      reportLegacyInstructions(repo);
+    }),
     'compare-tests': setupOperation(
       (repo) => compareTests(repo, separator < 0 ? [] : argv.slice(separator + 1)),
       '--',
@@ -527,7 +418,7 @@ async function setup() {
         testTargets(
           repo,
           { tsconfigs, linter, lintPaths },
-          commandRunner('setup.mjs test-targetsを同じ引数で再実行'),
+          commandRunner('rein setup test-targetsを同じ引数で再実行'),
         ),
       '--tsconfig',
       '--linter',
@@ -536,7 +427,7 @@ async function setup() {
     tools: setupOperation(() => toolVersions(published, before), '--published', '--before'),
     verify: setupOperation((repo) => verify(repo, values.has('--codex')), '--codex'),
     'unread-inputs': setupOperation(async (repo) => {
-      const run = commandRunner('setup.mjs unread-inputsを同じ引数で再実行');
+      const run = commandRunner('rein setup unread-inputsを同じ引数で再実行');
       console.log(JSON.stringify(await unreadInputs(repo, run), null, 2));
     }),
   };

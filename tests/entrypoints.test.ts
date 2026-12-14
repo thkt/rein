@@ -7,7 +7,7 @@ import {
   vitestModules,
   vitestHeader,
 } from './support/vitest.ts';
-import { mutatorVersion, useGeneratedSkill } from './support/rein-skill.ts';
+import { mutatorVersion } from './support/rein-skill.ts';
 import {
   applyFeedback,
   applyWithProbe as apply,
@@ -26,7 +26,6 @@ import { expectFailure, expectSuccess } from './support/command-exit.ts';
 import { useDefaultTimeout } from './support/default-timeout.ts';
 
 useDefaultTimeout();
-useGeneratedSkill();
 
 for (const [manager, runner] of [
   ['bun', 'bun'],
@@ -34,7 +33,7 @@ for (const [manager, runner] of [
   ['npm', 'bun'],
   ['bun', 'vitest'],
 ] as const) {
-  test(`生成入口は${manager}管理・${runner} runnerに対応する再実行方法を案内する`, async () => {
+  test(`共有CLIは${manager}管理・${runner} runnerに対応する再実行方法を案内する`, async () => {
     const otherManager = manager === 'bun' ? 'npm' : 'bun';
     const packageManager = manager === 'bun' ? 'bun@1.4.4' : 'npm@11.0.0';
     const runnerConfig = runner === 'bun' ? config : createVitestConfig(config);
@@ -107,7 +106,7 @@ for (const [manager, runner] of [
   });
 }
 
-test('生成入口は準備を一度だけ完了してからテストを実行し、準備失敗を伝える', async () => {
+test('共有CLIは準備を一度だけ完了してからテストを実行し、準備失敗を伝える', async () => {
   await fixture(
     {
       ...files,
@@ -166,7 +165,7 @@ test('prepared', () => {
   );
 });
 
-test('生成入口は、最初の全件実行で依存記録を作った後に、新規qualityを収集し、未知入力を既知依存と混ぜても全qualityへ広げる', async () => {
+test('共有CLIは、最初の全件実行で依存記録を作った後に、新規qualityを収集し、未知入力を既知依存と混ぜても全qualityへ広げる', async () => {
   await fixture(files, async (f) => {
     apply(f);
     commitFixture(f.repo, 'configured');
@@ -273,7 +272,7 @@ for (const { allowSkipped, setting } of [
   const mixedDiagnostic = allowSkipped === false ? forbidden : '選択したqualityが成功しました';
   const noneDiagnostic =
     allowSkipped === false ? forbidden : '未実行: 選択したテストがすべてskipされています';
-  test(`Bun生成入口はallowSkipped=${setting}でskipとtodoの混在と全件未実行を区別する`, async () => {
+  test(`Bun共有CLIはallowSkipped=${setting}でskipとtodoの混在と全件未実行を区別する`, async () => {
     await fixture(
       { ...files, '.rein.json': JSON.stringify({ ...config, allowSkipped }) },
       async (f) => {
@@ -404,7 +403,7 @@ test('未commitの設定Bで取得した記録を、設定Aへ戻して部分選
   });
 }, 60000);
 
-test('bunArgsの--no-env-fileを生成入口でも保ち、外側のBunによる先行読込みを防ぐ', async () => {
+test('bunArgsの--no-env-fileを共有CLIでも保ち、外側のBunによる先行読込みを防ぐ', async () => {
   const sentinel = 'REIN_ENV_SENTINEL';
   await fixture(
     {
@@ -445,3 +444,59 @@ test('bunArgsの--no-env-fileを生成入口でも保ち、外側のBunによる
     },
   );
 }, 60000);
+
+test('共有のruntime.tsは起動先のpackageManagerと親のlockfileから再実行方法を選ぶ', async () => {
+  const runtime = join(import.meta.dir, '../src/runtime.ts');
+  await fixture(
+    {
+      'pnpm-lock.yaml': '',
+      'packages/a/package.json': '{}',
+      'packages/b/package.json': JSON.stringify({ packageManager: 'npm@11.0.0' }),
+    },
+    async (f) => {
+      for (const [directory, expected] of [
+        ['a', 'pnpm run check:affected ['],
+        ['b', 'npm run check:affected -- ['],
+      ] as const) {
+        const result = spawnSync(
+          process.execPath,
+          ['--no-env-file', runtime, 'affected', '--help'],
+          { cwd: join(f.repo, 'packages', directory), encoding: 'utf8', env: baseEnv(f) },
+        );
+        expect(result.status, result.stderr).toBe(0);
+        expect(result.stdout).toContain(expected);
+      }
+      expect(git(f.repo, 'status', '--porcelain')).toBe('');
+    },
+  );
+});
+
+test('共有のruntime.tsは対象に実行部を置かずBunテストの依存記録を対象に保存する', async () => {
+  await fixture(
+    {
+      'package.json': JSON.stringify({ packageManager: 'bun@1.4.5' }),
+      '.rein.json': JSON.stringify({
+        runner: 'bun',
+        base: 'main',
+        testGlobs: ['test/*.test.ts'],
+        mutation: false,
+      }),
+      'src/input.ts': 'export const input = 1;',
+      'test/example.test.ts':
+        header + "import {input} from '../src/input.ts'; test('shared',()=>expect(input).toBe(2));",
+    },
+    async (f) => {
+      await writeFile(join(f.repo, 'src/input.ts'), 'export const input = 2;');
+      const result = spawnSync(
+        process.execPath,
+        ['--no-env-file', join(import.meta.dir, '../src/runtime.ts'), 'affected'],
+        { cwd: f.repo, encoding: 'utf8', env: baseEnv(f) },
+      );
+      expect(result.status, result.stdout + result.stderr).toBe(0);
+      expect(await Bun.file(join(f.repo, '.rein-records/records.json')).text()).toContain(
+        'test/example.test.ts',
+      );
+      expect(await Bun.file(join(f.repo, 'scripts/rein/runtime.mjs')).exists()).toBe(false);
+    },
+  );
+});

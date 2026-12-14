@@ -1,5 +1,5 @@
 import { changesSince } from './git.ts';
-import { packageScripts } from './inspect.ts';
+import { detectPackageManager, gitRoot as findGitRoot, packageScripts } from './inspect.ts';
 import assert from 'node:assert/strict';
 import { mkdirSync } from 'node:fs';
 import { basename, join } from 'node:path';
@@ -15,23 +15,33 @@ import {
 import type { ComparisonBase, RuntimeBase } from './changes.ts';
 import { classification } from './classification.ts';
 import { isAssurance, isFile, readConfig } from './config.ts';
-import { runtimePath, verificationPath } from './installed.ts';
+import { callsOperation, verificationPath } from './installed.ts';
 import type { PackageManager } from './installed.ts';
 import { localFailedQuality, openVerified } from './records.ts';
 import { runBunTests } from './bun.ts';
-import { runVitestTests, queryVitestGraph } from './vitest.ts';
-import {
-  commandRunner,
-  FailureAlreadyReported,
-  reportedFailureExitCode,
-  runMonitor,
-} from './command.ts';
+import { runVitestTests } from './vitest.ts';
+import { commandRunner, FailureAlreadyReported } from './command.ts';
 import { improve } from './improve.ts';
 import { mutation } from './mutator.ts';
 import type { KeyReport, MutationReport, MutationRequest } from './mutator.ts';
-import { errorMessage, optionValues, shellQuote } from './values.ts';
+import { errorMessage, optionValues, readObject, shellQuote, tryRead } from './values.ts';
 
-declare const targetPackageManager: PackageManager;
+let detected: PackageManager | undefined;
+function targetManager() {
+  return (detected ??= managerFor(process.cwd()));
+}
+
+function managerFor(root: string) {
+  const manager = detectPackageManager(
+    root,
+    findGitRoot(root),
+    readObject(join(root, 'package.json')).packageManager,
+  );
+  if (manager.packageManager === null) {
+    assert.fail(manager.reason);
+  }
+  return manager.packageManager;
+}
 
 type Operation = 'affected' | 'classification' | 'changed' | 'mutation';
 
@@ -42,16 +52,6 @@ function confirmVerification(root: string, operation: 'classification' | 'affect
   if (verificationDir !== undefined && verificationDir !== '') {
     mkdirSync(verificationPath(verificationDir, root, operation), { recursive: true });
   }
-}
-
-function callsOperation(script: unknown, operation: Operation) {
-  return (
-    typeof script === 'string' &&
-    script
-      .split(runtimePath)
-      .slice(1)
-      .some((rest) => new RegExp(`^["']?\\s+${operation}(\\s|$)`).test(rest))
-  );
 }
 
 const argumentSeparator: Record<PackageManager, string> = { bun: '', npm: ' --', pnpm: '' };
@@ -67,7 +67,7 @@ function retryCommand(root: string, operation: Operation, options: string[]) {
   if (operation === 'changed') {
     const name = process.env.npm_lifecycle_event ?? '';
     return callsOperation(packageScripts(root)[name], operation)
-      ? `${targetPackageManager} run ${name}`
+      ? `${targetManager()} run ${name}`
       : directCommand();
   }
   const scripts = packageScripts(root);
@@ -83,9 +83,9 @@ function retryCommand(root: string, operation: Operation, options: string[]) {
       candidates.find((candidate) => callsOperation(scripts[candidate], operation)) ?? connected;
   }
   const suffix = options.length
-    ? argumentSeparator[targetPackageManager] + ' ' + options.map(shellQuote).join(' ')
+    ? argumentSeparator[targetManager()] + ' ' + options.map(shellQuote).join(' ')
     : '';
-  return `${targetPackageManager} run ${name}${suffix}`;
+  return `${targetManager()} run ${name}${suffix}`;
 }
 
 function showBase(base: ComparisonBase, evenWhenNotGivenAtRuntime = false) {
@@ -98,7 +98,7 @@ function baseOverride(args: string[]) {
   const lastGiven = [...optionValues(args, '--base')].at(-1);
   if (!lastGiven) {
     const npmConsumedBaseAndPassedOnlyTheRef =
-      argumentSeparator[targetPackageManager] !== '' &&
+      argumentSeparator[targetManager()] !== '' &&
       process.env.npm_config_base === 'true' &&
       args.length > 0;
     assert(
@@ -255,7 +255,7 @@ async function runAffected(root: string, args: string[]) {
   const { run, config, base } = comparisonRun(root, 'affected', option, full, flags);
   const [collected, compared] = await Promise.allSettled([
     classification(root, config, run),
-    affectedChanges(root, base, targetPackageManager),
+    affectedChanges(root, base, targetManager()),
   ]);
   const { quality } = settledValue(collected);
   const changes = settledValue(compared);
@@ -408,7 +408,11 @@ const operations: Record<Operation | 'improve', (root: string, args: string[]) =
   },
   async affected(root, args) {
     if (args.includes('-h') || args.includes('--help')) {
-      console.log(`使い方: ${targetPackageManager} run check:affected${argumentSeparator[targetPackageManager]} [オプション]
+      const manager = tryRead(targetManager);
+      const usage = manager
+        ? `${manager} run check:affected${argumentSeparator[manager]}`
+        : 'rein affected (check:affected)';
+      console.log(`使い方: ${usage} [オプション]
 
   -h, --help       この一覧を表示します
   --base <参照>    比較元を指定します（--base=<参照>も可）
@@ -439,7 +443,7 @@ const operations: Record<Operation | 'improve', (root: string, args: string[]) =
     reportMutation(await mutation(root, run, request));
   },
   async improve(root, args) {
-    const result = await improve(root, args, targetPackageManager);
+    const result = await improve(root, args, targetManager());
     if (result !== undefined) {
       console.log(typeof result === 'string' ? result : JSON.stringify(result, null, 2));
     }
@@ -452,24 +456,20 @@ function isOperation(name: string | undefined): name is keyof typeof operations 
 
 try {
   const [operation, ...args] = process.argv.slice(2);
-  if (operation === 'execute-child') {
-    await runMonitor();
-  } else if (operation === 'vitest-graph') {
-    assert(args[0] !== undefined && args[0] !== '');
-    await queryVitestGraph(args[0]);
-  } else {
-    for (const output of [process.stdout, process.stderr]) {
-      output.on('error', () => {});
-    }
-    assert(
-      isOperation(operation),
-      '操作はclassification・affected・changed・mutation・improveのいずれかです',
-    );
-    await operations[operation](process.cwd(), args);
+
+  for (const output of [process.stdout, process.stderr]) {
+    output.on('error', () => {});
   }
+  assert(
+    isOperation(operation),
+    '操作はclassification・affected・changed・mutation・improveのいずれかです',
+  );
+  const root = process.cwd();
+
+  await operations[operation](root, args);
 } catch (error) {
   if (!(error instanceof FailureAlreadyReported)) {
     console.error(`rein未完了: ${errorMessage(error)}`);
   }
-  process.exitCode = process.argv[2] === 'execute-child' ? reportedFailureExitCode : 1;
+  process.exitCode = 1;
 }

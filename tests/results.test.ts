@@ -4,7 +4,7 @@ import { readFile, unlink, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import {
   type Fixture,
-  bunArgsOfGeneratedAffected,
+  affectedArgs,
   config,
   files,
   header,
@@ -17,11 +17,9 @@ import assert from 'node:assert/strict';
 import { isRecord } from './support/json.ts';
 import { bunFailedLine, bunPassedLine } from './support/runner-affected.ts';
 import { expectFailure, expectSuccess } from './support/command-exit.ts';
-import { useGeneratedSkill } from './support/rein-skill.ts';
 import { useDefaultTimeout } from './support/default-timeout.ts';
 
 useDefaultTimeout();
-useGeneratedSkill();
 
 const reportFault = `const cp = require('node:child_process');
 const fs = require('node:fs');
@@ -114,17 +112,13 @@ for (const { mode, report, diagnostic } of [
       await writeFile(join(f.repo, 'new-input.txt'), 'unknown input\n');
       const pkg: unknown = JSON.parse(await readFile(join(f.repo, 'package.json'), 'utf8'));
       expect(pkg).toMatchObject({
-        scripts: { 'check:affected': ['bun', ...bunArgsOfGeneratedAffected].join(' ') },
+        scripts: { 'check:affected': 'rein affected' },
       });
       const marker = join(f.signalsOutsideRepo, 'fault.log');
-      const result = run(
-        f,
-        ['--preload', './scripts/report-fault.cjs', ...bunArgsOfGeneratedAffected],
-        {
-          REPORT_FAULT: mode,
-          REPORT_FAULT_MARKER: marker,
-        },
-      );
+      const result = run(f, ['--preload', './scripts/report-fault.cjs', ...affectedArgs], {
+        REPORT_FAULT: mode,
+        REPORT_FAULT_MARKER: marker,
+      });
       expect(await readFile(marker, 'utf8'), result.output).toContain(mode);
       expect(result.code, result.output).not.toBe(0);
       expect(result.output).toContain(`rein未完了: ${diagnostic}`);
@@ -245,12 +239,7 @@ describe('group', () => {
       'test/d.test.ts': header + "test('d', () => {});\ntest('missing-line', () => {});\n",
     },
     async (f) => {
-      const args = [
-        '--preload',
-        './scripts/report-fault.cjs',
-        ...bunArgsOfGeneratedAffected,
-        '--explain',
-      ];
+      const args = ['--preload', './scripts/report-fault.cjs', ...affectedArgs, '--explain'];
       const env = {
         REPORT_FAULT: 'timing',
         REPORT_FAULT_MARKER: join(f.signalsOutsideRepo, 'timing.log'),

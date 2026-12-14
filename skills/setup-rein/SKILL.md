@@ -5,7 +5,7 @@ description: JS／TSのpackageにreinの静的検査と関連テストを導入�
 
 エージェントとCIでBun 1.4.5以上がPATHにあることを確認する。commit hookはbunがなければ警告して検査を省く。Vitestとそのmutatorにはプロジェクトのnodeを使う。
 
-対象ごとに指示・差分・通常check・CIを確認し、`bun ${CLAUDE_SKILL_DIR}/scripts/setup.mjs inspect --repo /absolute/project`を実行する。変数がなければスキルの絶対パスを使う。各操作は同じCLIの`--help`を参照。
+対象ごとに指示・差分・通常check・CIを確認する。単独利用なら合意したコミットの github:thkt/rein#<SHA> を開発依存に固定して対象の node_modules/.bin を PATH の先頭に置く。Home Repo なら共有 checkout の bin を PATH に追加する。CI でも同じ版を用意する。対象の package で `rein setup inspect --repo "$PWD"` を実行する。各操作は `rein setup --help` を参照。
 
 - 既存のlint・型検査・coverage・build・収集範囲を保つ。workspaceと比較元を確認し、不明なら尋ねる。依存追加は相談し、公開待機期間を守って`tools`で選び`install`する。
 - `.rein.json`は通常のrunner・引数・準備に合わせ、既存の`assurance`を保つ。独自収集だけ`collect`、Bunでは`compare-tests`で照合する。テスト改善が不要なら`mutation: false`。
@@ -14,7 +14,7 @@ description: JS／TSのpackageにreinの静的検査と関連テストを導入�
 
 ## 導入済みのファイルを更新する
 
-手編集と未追跡の内容を退避し、`apply --update`後にscriptsの差分を確認する。Vitestでもreinの起動を`node scripts/rein/runtime.mjs`から`bun --no-env-file scripts/rein/runtime.mjs`に替え、既存の前後の処理とプロジェクトのNode.js指定を保つ。mutationの新規接続には現在のfeedbackを渡して`apply`する。
+開発依存または共有 checkout の版を更新し、`rein setup apply --update --repo "$PWD"` で差分を確認する。従来の runtime.mjs の呼び出しを `rein affected` などに替え、前後の処理とプロジェクトのNode.js指定を保つ。古いファイルは自動削除しない。mutationの新規接続には現在のfeedbackを渡して`apply`する。
 
 ## 導入したブランチで動作を確かめる
 

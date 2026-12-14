@@ -3,7 +3,6 @@ import { expect, test } from 'bun:test';
 import { existsSync } from 'node:fs';
 import { chmod, mkdir, readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import { useGeneratedSkill } from './support/rein-skill.ts';
 import { baseEnv, commitFixture, git } from './support/runner-affected.ts';
 import {
   writeConfig,
@@ -27,7 +26,6 @@ import { useDefaultTimeout } from './support/default-timeout.ts';
 import { vitestConfig } from './support/vitest.ts';
 
 useDefaultTimeout();
-useGeneratedSkill();
 
 const names = ['a', 'b', 'c', 'd', 'e'];
 
@@ -202,7 +200,7 @@ for (const { name, value } of [
       const applied = applyFeedback(f, 'bun run check:affected', run);
       expect(applied.output).not.toContain('setup-rein未完了');
       expect(applied.code, applied.output).toBe(0);
-      expect(existsSync(join(f.repo, 'scripts/rein'))).toBe(true);
+      expect(existsSync(join(f.repo, 'scripts/rein'))).toBe(false);
     });
   });
 }

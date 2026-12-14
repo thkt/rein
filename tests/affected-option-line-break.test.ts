@@ -9,7 +9,7 @@ for (const option of ['-\nfoo', '-\rbar']) {
   test(`ハイフン直後に改行を含む未対応の引数${JSON.stringify(option)}を設定を読む前に拒否する`, () => {
     const result = spawnSync(
       process.execPath,
-      [join(import.meta.dir, '../scripts/rein/runtime.mjs'), 'affected', option],
+      [join(import.meta.dir, '../src/runtime.ts'), 'affected', option],
       { cwd: import.meta.dir, encoding: 'utf8' },
     );
     expect(result.status).toBe(1);

@@ -11,13 +11,13 @@ import {
 import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve, sep } from 'node:path';
-import { pathToFileURL } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import { classification, mutationTestFiles } from './classification.ts';
 import type { Run } from './command.ts';
 import { bunfigHasSettingsOutsideInstall } from './bunfig.ts';
 import { isFile, mutantsRecordFile, readConfig, repoPath } from './config.ts';
 import type { FeedbackConfig } from './config.ts';
-import { mutationPreloadPath, writePlaced } from './installed.ts';
+import { writePlaced } from './installed.ts';
 import {
   bunDefaultTimeoutMs,
   mutationEnvironment,
@@ -99,13 +99,15 @@ function mutatorFiles(root: string) {
   return { directory, config, report };
 }
 
+const mutationPreloadPath = fileURLToPath(new URL('./mutation-preload.ts', import.meta.url));
+
 function bunRunnerArgs(root: string, config: FeedbackConfig, tests: string[], directory: string) {
   const testSet = new Set(tests);
   const ignored = mutationTestFiles(root).filter((file) => !testSet.has(file));
   const bunfig = join(directory, 'bunfig.toml');
   writeFileSync(
     bunfig,
-    `[test]\npreload = [${JSON.stringify(join(root, mutationPreloadPath))}]\npathIgnorePatterns = [${ignored.map((file) => JSON.stringify(escapeGlob(file))).join(', ')}]\n`,
+    `[test]\npreload = [${JSON.stringify(mutationPreloadPath)}]\npathIgnorePatterns = [${ignored.map((file) => JSON.stringify(escapeGlob(file))).join(', ')}]\n`,
   );
   const workers = String(config.bunWorkers);
   return [
@@ -130,7 +132,7 @@ function bunTestEnvironment(root: string, config: FeedbackConfig) {
     `bunArgsの「${offending}」は、mutationでは渡せません。壊し方を実行せずに止めます。bunArgsの各要素は-で始め、空白を含めず、値を取る引数は--env-file=.env.testのように=でつないでください。スクリプトなら、${wrappingGuide}`,
   );
   const options = [
-    `"--preload=${join(root, mutationPreloadPath)}"`,
+    `"--preload=${mutationPreloadPath}"`,
     ...(user === undefined || user.trim() === '' ? [] : [user]),
     `--timeout=${timeout}`,
     ...config.bunArgs.filter((arg) => !arg.startsWith(userPreloadPrefix)),
@@ -367,8 +369,8 @@ export async function mutation(root: string, run: Run, request: MutationRequest)
   const entry = resolveMutator(root);
   if (bun) {
     assert(
-      isFile(join(root, mutationPreloadPath)),
-      `${mutationPreloadPath}がありません。setup-reinのapply --updateで置いてください`,
+      isFile(mutationPreloadPath),
+      `${mutationPreloadPath}がありません。reinを再インストールしてください`,
     );
   }
   const environment =
@@ -398,7 +400,7 @@ export async function mutation(root: string, run: Run, request: MutationRequest)
       : bunRunnerArgs(root, config, tests, files.directory);
     const argv = [
       runtime,
-      ...(bun ? ['--preload', join(root, mutationPreloadPath)] : []),
+      ...(bun ? ['--preload', mutationPreloadPath] : []),
       join(dirname(entry), 'cli.js'),
       ...args,
       '--include',
