@@ -1,0 +1,141 @@
+import { realpathSync } from 'node:fs';
+import { tryRead } from './values.ts';
+import { isAbsolute, resolve } from 'node:path';
+
+function withoutHereDocs(command: string) {
+  const pending: string[] = [];
+  const lines: string[] = [];
+  for (const line of command.split('\n')) {
+    if (pending.length > 0) {
+      if (line.replace(/^\t+/, '') === pending[0]) {
+        pending.shift();
+      }
+      continue;
+    }
+    lines.push(line);
+    for (const match of line.matchAll(/(?<!<)<<-?\s*(['"]?)([^\s'"<>;&|()]+)\1/g)) {
+      pending.push(String(match[2]));
+    }
+  }
+  return lines.join('\n');
+}
+
+function* commands(command: string) {
+  const tokens = /&&|\|\||[;&|\n]|#[^\n]*|(?:'[^']*'|"(?:\\.|[^"\\])*"|\\.|[^\s;&|'"\\])+/g;
+  let words: string[] = [];
+  for (const [word] of withoutHereDocs(command).matchAll(tokens)) {
+    if (/^[;&|\n]/.test(word)) {
+      yield { words, separator: word };
+      words = [];
+    } else if (!word.startsWith('#')) {
+      words.push(word);
+    }
+  }
+  yield { words, separator: '' };
+}
+
+function literal(word: string | undefined) {
+  if (word === undefined) {
+    return undefined;
+  }
+  if (/^'[^']+'$/.test(word) || /^"[^"$`\\]+"$/.test(word)) {
+    return word.slice(1, -1);
+  }
+  return /^[\p{L}\p{M}\p{N}._@%+,=:/-]+$/u.test(word) ? word : undefined;
+}
+
+function changeDirectory(cwd: string | undefined, words: string[], separator: string) {
+  const path = literal(words[1]);
+  if (
+    words[0] !== 'cd' ||
+    cwd === undefined ||
+    path === undefined ||
+    path.startsWith('-') ||
+    words.length !== 2 ||
+    separator !== '&&'
+  ) {
+    return undefined;
+  }
+  return resolve(cwd, path);
+}
+
+function gitTarget(cwd: string | undefined, args: string[]) {
+  let directory = cwd;
+  while (args[0] === '-C') {
+    args.shift();
+    const path = literal(args.shift());
+    if (path === undefined || directory === undefined) {
+      return { directory: undefined, direct: false };
+    }
+    directory = isAbsolute(path) ? path : directory + '/' + path;
+  }
+  return { directory, direct: args[0] === 'commit' };
+}
+
+function indirectMove(words: string[]) {
+  const [program = '', ...args] = words;
+  if (!/(?:^|\/)(?:bash|zsh|sh|dash)$/.test(program)) {
+    return false;
+  }
+  const script = args.join(' ');
+  return /\b(?:cd|pushd|popd)\b|\bgit\s+-C\b/.test(script) && /\bcommit\b/.test(script);
+}
+
+function differentDirectory(selected: string | undefined, directory: string) {
+  if (selected === undefined || selected === directory) {
+    return false;
+  }
+  return tryRead(() => realpathSync(selected) === realpathSync(directory)) !== true;
+}
+
+function commandTarget(cwd: string | undefined, words: string[]) {
+  const [program, ...args] = words;
+  if (program === 'git') {
+    const target = gitTarget(cwd, args);
+    if (target.direct) {
+      return target;
+    }
+    if (args.includes('commit')) {
+      const redirected = args.some(
+        (arg) => arg === '-C' || /^--(?:git-dir|work-tree)(?:=|$)/.test(arg),
+      );
+      return { directory: redirected ? undefined : target.directory, direct: false };
+    }
+  }
+  if (indirectMove(words) || (cwd === undefined && /\bgit\s+commit\b/.test(words.join(' ')))) {
+    return { directory: undefined, direct: false };
+  }
+  return undefined;
+}
+
+function stripAssignments(words: string[]) {
+  let redirected = false;
+  while (/^[A-Za-z_][A-Za-z0-9_]*=/.test(words[0] ?? '')) {
+    redirected ||= /^GIT_(DIR|WORK_TREE)=/.test(words[0] ?? '');
+    words.shift();
+  }
+  return redirected;
+}
+
+export function commitTarget(cwd: string, command: string) {
+  let current: string | undefined = cwd;
+  let selected: string | undefined;
+  let direct = false;
+  for (const { words, separator } of commands(command)) {
+    const redirected = stripAssignments(words);
+    if (/^\(*(?:cd|pushd|popd)$/.test(words[0] ?? '')) {
+      current = changeDirectory(current, words, separator);
+      continue;
+    }
+    const target = commandTarget(redirected ? undefined : current, words);
+    if (!target) {
+      continue;
+    }
+    if (target.directory === undefined || differentDirectory(selected, target.directory)) {
+      return undefined;
+    }
+    selected = target.directory;
+    direct ||= target.direct;
+  }
+  return { directory: selected ?? current ?? cwd, direct };
+}
