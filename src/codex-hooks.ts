@@ -24,7 +24,7 @@ function commitHook(hook: Record<string, unknown>, event: 'PreToolUse' | 'PostTo
   ) {
     return false;
   }
-  const root = /(?:node|bun) "?(\/[^"\n]+)\/hooks\/commit-hook\.mjs/.exec(command)?.[1];
+  const root = /(?:node|bun) "?(\/[^"$`\\\r\n]+)\/hooks\/commit-hook\.mjs/.exec(command)?.[1];
   if (
     root === undefined ||
     (hook.sourcePath !== undefined && hook.sourcePath !== root + '/hooks/hooks.json')
@@ -38,7 +38,7 @@ function commitHook(hook: Record<string, unknown>, event: 'PreToolUse' | 'PostTo
   return ['node', 'bun'].some(
     (runtime) =>
       command === `${runtime} "${script}"` ||
-      (!/\s/.test(script) && command === `${runtime} ${script}`),
+      (/^[\p{L}\p{M}\p{N}._@%+,=:/-]+$/u.test(script) && command === `${runtime} ${script}`),
   );
 }
 

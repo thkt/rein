@@ -260,13 +260,13 @@ function commitHook(hook, event) {
   const definition = hooks_default.hooks[event][0], command = hook.command;
   if (hook.eventName !== (event === "PreToolUse" ? "preToolUse" : "postToolUse") || hook.matcher !== definition?.matcher || hook.handlerType !== "command" || typeof command !== "string")
     return !1;
-  const root = /(?:node|bun) "?(\/[^"\n]+)\/hooks\/commit-hook\.mjs/.exec(command)?.[1];
+  const root = /(?:node|bun) "?(\/[^"$`\\\r\n]+)\/hooks\/commit-hook\.mjs/.exec(command)?.[1];
   if (root === void 0 || hook.sourcePath !== void 0 && hook.sourcePath !== root + "/hooks/hooks.json")
     return !1;
   if (command === definition?.hooks[0]?.command.replaceAll("${CLAUDE_PLUGIN_ROOT}", () => root))
     return !0;
   const script = root + "/hooks/commit-hook.mjs";
-  return ["node", "bun"].some((runtime) => command === `${runtime} "${script}"` || !/\s/.test(script) && command === `${runtime} ${script}`);
+  return ["node", "bun"].some((runtime) => command === `${runtime} "${script}"` || /^[\p{L}\p{M}\p{N}._@%+,=:/-]+$/u.test(script) && command === `${runtime} ${script}`);
 }
 function mayBeReinError(error) {
   if (typeof error.path !== "string")
