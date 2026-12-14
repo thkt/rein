@@ -1,8 +1,9 @@
 import assert from 'node:assert/strict';
+import { normalize } from 'node:path';
 import { createInterface } from 'node:readline';
 import { Readable } from 'node:stream';
 import manifest from '../plugins/rein/hooks/hooks.json';
-import { assertObject, isRecord } from './values.ts';
+import { assertObject, isRecord, nonblank } from './values.ts';
 
 const pluginId = 'rein@rein';
 const unavailable =
@@ -13,25 +14,13 @@ function records(value: unknown) {
   return value;
 }
 
-function commitHook(hook: Record<string, unknown>, event: 'PreToolUse' | 'PostToolUse') {
-  const definition = manifest.hooks[event][0];
-  const command = hook.command;
-  if (
-    hook.eventName !== (event === 'PreToolUse' ? 'preToolUse' : 'postToolUse') ||
-    hook.matcher !== definition?.matcher ||
-    hook.handlerType !== 'command' ||
-    typeof command !== 'string'
-  ) {
-    return false;
-  }
-  const root = /(?:node|bun) "?(\/[^"$`\\\r\n]+)\/hooks\/commit-hook\.mjs/.exec(command)?.[1];
-  if (
-    root === undefined ||
-    (hook.sourcePath !== undefined && hook.sourcePath !== root + '/hooks/hooks.json')
-  ) {
-    return false;
-  }
-  if (command === definition?.hooks[0]?.command.replaceAll('${CLAUDE_PLUGIN_ROOT}', () => root)) {
+function cachedPlugin(path: string) {
+  const cached = /\/plugins\/cache\/([^/]+)\/([^/]+)\//.exec(normalize(path));
+  return cached ? cached[2] + '@' + cached[1] : undefined;
+}
+
+function isCommitCommand(command: string, root: string, template: string | undefined) {
+  if (command === template?.replaceAll('${CLAUDE_PLUGIN_ROOT}', () => root)) {
     return true;
   }
   const script = root + '/hooks/commit-hook.mjs';
@@ -42,13 +31,57 @@ function commitHook(hook: Record<string, unknown>, event: 'PreToolUse' | 'PostTo
   );
 }
 
+function sourceIsUncertain(hook: Record<string, unknown>, root: string, errors: unknown) {
+  const path = root + '/hooks/hooks.json';
+  const owner = cachedPlugin(path);
+  if (owner !== undefined && owner !== pluginId) {
+    return true;
+  }
+  if (hook.sourcePath !== undefined && hook.sourcePath !== path) {
+    return true;
+  }
+  return records(errors).some(
+    (error) => !nonblank(error.path) || normalize(error.path) === normalize(path),
+  );
+}
+
+type Candidate = Record<string, unknown> | 'unknown';
+
+function commitHook(
+  hook: Record<string, unknown>,
+  event: 'PreToolUse' | 'PostToolUse',
+  errors: unknown,
+): Candidate | undefined {
+  const definition = manifest.hooks[event][0];
+  const fields = [
+    [hook.eventName, event === 'PreToolUse' ? 'preToolUse' : 'postToolUse'],
+    [hook.matcher, definition?.matcher],
+    [hook.handlerType, 'command'],
+  ];
+  if (fields.some(([actual, expected]) => nonblank(actual) && actual !== expected)) {
+    return undefined;
+  }
+  const command = hook.command;
+  if (!nonblank(command)) {
+    return 'unknown';
+  }
+  const root = /(?:node|bun) "?(\/[^"$`\\\r\n]+)\/hooks\/commit-hook\.mjs/.exec(command)?.[1];
+  if (root === undefined || !isCommitCommand(command, root, definition?.hooks[0]?.command)) {
+    return undefined;
+  }
+  if (fields.some(([actual]) => !nonblank(actual)) || sourceIsUncertain(hook, root, errors)) {
+    return 'unknown';
+  }
+  return hook;
+}
+
 function mayBeReinError(error: Record<string, unknown>) {
   if (typeof error.path !== 'string') {
     return true;
   }
-  const cached = /\/plugins\/cache\/([^/]+)\/([^/]+)\//.exec(error.path);
-  if (cached) {
-    return cached[2] + '@' + cached[1] === pluginId;
+  const owner = cachedPlugin(error.path);
+  if (owner !== undefined) {
+    return owner === pluginId;
   }
   return (
     /(?:^|\/)rein(?:\/[^/]+)?\/hooks\/hooks\.json$/.test(error.path) ||
@@ -84,9 +117,9 @@ function missingReason(result: Record<string, unknown>, hasHooks: boolean, error
     : unavailable;
 }
 
-function hookStatus(matches: Record<string, unknown>[], when: string, missing: string) {
+function hookStatus(matches: Candidate[], when: string, missing: string) {
   const [hook] = matches;
-  if (!hook || matches.length !== 1) {
+  if (hook === undefined || hook === 'unknown' || matches.length !== 1) {
     return {
       enabled: null,
       trustStatus: null,
@@ -162,8 +195,12 @@ async function query(repo: string) {
     const [entry] = entries;
     assert(entries.length === 1 && entry);
     const hooks = records(entry.hooks).filter((hook) => hook.pluginId === pluginId);
-    const pre = hooks.filter((hook) => commitHook(hook, 'PreToolUse'));
-    const post = hooks.filter((hook) => commitHook(hook, 'PostToolUse'));
+    const candidates = (event: 'PreToolUse' | 'PostToolUse') =>
+      hooks
+        .map((hook) => commitHook(hook, event, entry.errors))
+        .filter((hook) => hook !== undefined);
+    const pre = candidates('PreToolUse');
+    const post = candidates('PostToolUse');
     let missing = unavailable;
     if (pre.length === 0 || post.length === 0) {
       try {

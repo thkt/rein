@@ -207,6 +207,7 @@ var baseVariable = "REIN_BASE", fullVariable = "REIN_FULL", runtimeSources = {
   }
 };
 import assert2 from "assert/strict";
+import { normalize } from "path";
 import { createInterface } from "readline";
 import { Readable } from "stream";
 var hooks_default = {
@@ -256,24 +257,48 @@ function records(value) {
   assert2(Array.isArray(value) && value.every(isRecord));
   return value;
 }
-function commitHook(hook, event) {
-  const definition = hooks_default.hooks[event][0], command = hook.command;
-  if (hook.eventName !== (event === "PreToolUse" ? "preToolUse" : "postToolUse") || hook.matcher !== definition?.matcher || hook.handlerType !== "command" || typeof command !== "string")
-    return !1;
-  const root = /(?:node|bun) "?(\/[^"$`\\\r\n]+)\/hooks\/commit-hook\.mjs/.exec(command)?.[1];
-  if (root === void 0 || hook.sourcePath !== void 0 && hook.sourcePath !== root + "/hooks/hooks.json")
-    return !1;
-  if (command === definition?.hooks[0]?.command.replaceAll("${CLAUDE_PLUGIN_ROOT}", () => root))
+function cachedPlugin(path) {
+  const cached = /\/plugins\/cache\/([^/]+)\/([^/]+)\//.exec(normalize(path));
+  return cached ? cached[2] + "@" + cached[1] : void 0;
+}
+function isCommitCommand(command, root, template) {
+  if (command === template?.replaceAll("${CLAUDE_PLUGIN_ROOT}", () => root))
     return !0;
   const script = root + "/hooks/commit-hook.mjs";
   return ["node", "bun"].some((runtime) => command === `${runtime} "${script}"` || /^[\p{L}\p{M}\p{N}._@%+,=:/-]+$/u.test(script) && command === `${runtime} ${script}`);
 }
+function sourceIsUncertain(hook, root, errors) {
+  const path = root + "/hooks/hooks.json", owner = cachedPlugin(path);
+  if (owner !== void 0 && owner !== pluginId)
+    return !0;
+  if (hook.sourcePath !== void 0 && hook.sourcePath !== path)
+    return !0;
+  return records(errors).some((error) => !nonblank(error.path) || normalize(error.path) === normalize(path));
+}
+function commitHook(hook, event, errors) {
+  const definition = hooks_default.hooks[event][0], fields = [
+    [hook.eventName, event === "PreToolUse" ? "preToolUse" : "postToolUse"],
+    [hook.matcher, definition?.matcher],
+    [hook.handlerType, "command"]
+  ];
+  if (fields.some(([actual, expected]) => nonblank(actual) && actual !== expected))
+    return;
+  const command = hook.command;
+  if (!nonblank(command))
+    return "unknown";
+  const root = /(?:node|bun) "?(\/[^"$`\\\r\n]+)\/hooks\/commit-hook\.mjs/.exec(command)?.[1];
+  if (root === void 0 || !isCommitCommand(command, root, definition?.hooks[0]?.command))
+    return;
+  if (fields.some(([actual]) => !nonblank(actual)) || sourceIsUncertain(hook, root, errors))
+    return "unknown";
+  return hook;
+}
 function mayBeReinError(error) {
   if (typeof error.path !== "string")
     return !0;
-  const cached = /\/plugins\/cache\/([^/]+)\/([^/]+)\//.exec(error.path);
-  if (cached)
-    return cached[2] + "@" + cached[1] === pluginId;
+  const owner = cachedPlugin(error.path);
+  if (owner !== void 0)
+    return owner === pluginId;
   return /(?:^|\/)rein(?:\/[^/]+)?\/hooks\/hooks\.json$/.test(error.path) || !error.path.endsWith("/hooks/hooks.json");
 }
 function missingReason(result, hasHooks, errors) {
@@ -294,7 +319,7 @@ function missingReason(result, hasHooks, errors) {
 }
 function hookStatus(matches, when, missing) {
   const [hook] = matches;
-  if (!hook || matches.length !== 1)
+  if (hook === void 0 || hook === "unknown" || matches.length !== 1)
     return {
       enabled: null,
       trustStatus: null,
@@ -355,7 +380,7 @@ async function query(repo) {
 `);
     const cwds = [repo], result = await request(2, "hooks/list", { cwds }), entries = records(result.data).filter((item) => item.cwd === repo), [entry] = entries;
     assert2(entries.length === 1 && entry);
-    const hooks = records(entry.hooks).filter((hook) => hook.pluginId === pluginId), pre = hooks.filter((hook) => commitHook(hook, "PreToolUse")), post = hooks.filter((hook) => commitHook(hook, "PostToolUse"));
+    const hooks = records(entry.hooks).filter((hook) => hook.pluginId === pluginId), candidates = (event) => hooks.map((hook) => commitHook(hook, event, entry.errors)).filter((hook) => hook !== void 0), pre = candidates("PreToolUse"), post = candidates("PostToolUse");
     let missing = unavailable;
     if (pre.length === 0 || post.length === 0)
       try {
