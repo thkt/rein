@@ -10,6 +10,8 @@ rein は JavaScript / TypeScript プロジェクト向けの CLI と、Claude Co
 
 導入には Git 2.36 以上と Bun 1.4.5 以上が必要です。対象は npm・pnpm・Bun のいずれかと、Vitest または Bun テストを使うプロジェクトです。パッケージマネージャーは `package.json` の `packageManager` かロックファイルで指定します。
 
+commit 前後の hook は、PATH に `node` があれば Node.js を使い、なければ Bun を使います。`node` がある場合は Node.js 22 以上が必要です。Node.js 20 では、サブディレクトリの commit 後の検査が失敗します。
+
 ### Claude Code へ導入する
 
 ```bash

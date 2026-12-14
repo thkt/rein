@@ -396,7 +396,7 @@ export async function openRecords(root: string, current: AffectedChanges, testFi
     inputsOf(file: string, { modules, reads, lists, trees, checks: observed }: RecordedInputs) {
       checks.set(file, observed);
       return new Set([
-        ...[...modules].map((module) => inputKey(root, module)),
+        ...Array.from(modules, (module) => inputKey(root, module)),
         ...readInputs(workspace, reads),
         ...readInputs(workspace, lists, 'list'),
         ...readInputs(workspace, trees, 'tree'),

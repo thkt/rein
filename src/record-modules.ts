@@ -399,13 +399,13 @@ export async function probeChild(command: string[], probe: ProbeTarget, log: str
         }
       }
     }
-    return [...destinations].some((target) => {
+    return destinations.values().some((target) => {
       const state = statSync(target, { throwIfNoEntry: false });
       if (state === undefined) {
         return false;
       }
       if (state.isDirectory()) {
-        return [...paths].some((path) => path === target || path.startsWith(target + sep));
+        return paths.values().some((path) => path === target || path.startsWith(target + sep));
       }
       return paths.has(target) || (dirname(target) !== cwd && paths.has(dirname(target)));
     });

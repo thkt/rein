@@ -331,7 +331,7 @@ function changedPaths(top: string, commits: Entry[]) {
 function touches(paths: Set<string>, directory: string) {
   return directory === '.'
     ? paths.size > 0
-    : [...paths].some((path) => path.startsWith(`${directory}/`));
+    : paths.values().some((path) => path.startsWith(`${directory}/`));
 }
 
 function checkAfterCommit(

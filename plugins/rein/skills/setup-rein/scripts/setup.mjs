@@ -276,7 +276,7 @@ function projectHooks(entry) {
       return hook.pluginId === pluginId;
     const path = definitionPath(hook.sourcePath);
     return path === void 0 ? hook.source === "plugin" : belongs(path);
-  }), errors = new Set(records(entry.errors).map((error) => definitionPath(error.path))), reinError = [...errors].some((path) => path !== void 0 && belongs(path)), failed = reinError || [...errors].some((path) => path === void 0 || cacheOwner(path) === void 0 && paths.size === 0);
+  }), errors = new Set(records(entry.errors).map((error) => definitionPath(error.path))), reinError = errors.values().some((path) => path !== void 0 && belongs(path)), failed = reinError || errors.values().some((path) => path === void 0 || cacheOwner(path) === void 0 && paths.size === 0);
   return { candidates, errors, failed, reinError };
 }
 function matchesCommand(command, path, event) {

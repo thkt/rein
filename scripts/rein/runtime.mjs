@@ -805,7 +805,7 @@ async function runVitestTests(ctx) {
         assert5(typeof item.name === "string", "Vitest結果のファイル名が不正です");
         return repoPath(root, item.name);
       }));
-      assert5(completed.size > 0 && [...completed].every((file) => quality.includes(file)), "Vitestの実行結果がquality集合と一致しません");
+      assert5(completed.size > 0 && completed.isSubsetOf(new Set(quality)), "Vitestの実行結果がquality集合と一致しません");
       assert5(ready.files.every((file) => completed.has(file)), "Vitestの選択したテストの結果が欠落しています");
       console.log(`quality選択: ${completed.size}件（Vitestの実行結果）`);
     } finally {
@@ -1233,7 +1233,7 @@ async function openRecords(root, current, testFiles) {
     inputsOf(file, { modules, reads, lists, trees, checks: observed }) {
       checks.set(file, observed);
       return new Set([
-        ...[...modules].map((module) => inputKey(root, module)),
+        ...Array.from(modules, (module) => inputKey(root, module)),
         ...readInputs(workspace, reads),
         ...readInputs(workspace, lists, "list"),
         ...readInputs(workspace, trees, "tree")
@@ -3371,7 +3371,7 @@ function reviewOrigins(source, items) {
       origins.set(rule, candidate);
     }
   }
-  return [...origins].map(([rule, origin]) => ({
+  return Array.from(origins, ([rule, origin]) => ({
     rule,
     origin: origin.number,
     prs: merged.filter((entry) => entry.time > origin.time).map((entry) => entry.number)
@@ -3449,7 +3449,7 @@ function countFindings(source, items) {
     prs.add(number);
     groups.set(issue, prs);
   }
-  const counted = [...groups].map(([issue, prs]) => ({
+  const counted = Array.from(groups, ([issue, prs]) => ({
     issue,
     prs: [...prs].sort((a, b) => a - b)
   }));
@@ -4158,7 +4158,7 @@ async function typeErrors(root, mutatorEntry, candidates) {
       replacement: item.replacement
     }));
     const value = check(changes);
-    assert20(value instanceof Map && [...value].every(([key, error]) => typeof key === "string" && typeof error === "string"), "createBunCheckerの検査の結果の形が想定と違います");
+    assert20(value instanceof Map && value.entries().every(([key, error]) => typeof key === "string" && typeof error === "string"), "createBunCheckerの検査の結果の形が想定と違います");
     return new Map(value);
   } finally {
     close();

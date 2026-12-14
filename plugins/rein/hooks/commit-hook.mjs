@@ -380,7 +380,7 @@ function changedPaths(top, commits) {
   return paths;
 }
 function touches(paths, directory) {
-  return directory === "." ? paths.size > 0 : [...paths].some((path) => path.startsWith(`${directory}/`));
+  return directory === "." ? paths.size > 0 : paths.values().some((path) => path.startsWith(`${directory}/`));
 }
 function checkAfterCommit(session, top, directories, commits, failures, notices) {
   const touched = tryRead(() => changedPaths(top, commits));
