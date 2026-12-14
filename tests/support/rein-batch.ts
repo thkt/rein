@@ -10,7 +10,11 @@ import { mutatorVersion, skillSetup } from './rein-skill.ts';
 export { baseEnv, fixture, header, internalRecordFile };
 export type { Fixture };
 export const setup = skillSetup;
-export const bunArgsOfGeneratedAffected = ['--no-env-file', 'scripts/rein/runtime.mjs', 'affected'];
+export const affectedArgs = [
+  '--no-env-file',
+  join(import.meta.dir, '../../src/runtime.ts'),
+  'affected',
+];
 
 export const config = {
   runner: 'bun',

@@ -86,7 +86,7 @@ test('Node.jsを直接使う旧hookはBun版の承認済みとして扱わない
   const source = definition('/rein');
   const result = await report([
     pre,
-    { ...post, ...source, command: 'node "/rein/hooks/commit-hook.mjs"' },
+    { ...post, ...source, command: 'node "/rein/src/commit-hook.ts"' },
   ]);
   expect(result.ready).toBe(false);
   expect(result.PreToolUse.ready).toBe(true);
@@ -94,10 +94,10 @@ test('Node.jsを直接使う旧hookはBun版の承認済みとして扱わない
 
 test('定義元と異なるコマンドやシェル展開を含むパスは承認の根拠にしない', async () => {
   for (const command of [
-    'echo node /rein/hooks/commit-hook.mjs',
-    'node /other/hooks/commit-hook.mjs',
+    'echo node /rein/src/commit-hook.ts',
+    'node /other/src/commit-hook.ts',
     ...['<', '>', '|', ';', '&&', '*'].map(
-      (op) => 'bun /rein/other.mjs' + op + '/rein/hooks/commit-hook.mjs',
+      (op) => 'bun /rein/other.mjs' + op + '/rein/src/commit-hook.ts',
     ),
   ]) {
     expect((await report([pre, { ...post, command }])).ready, command).toBe(false);
@@ -108,19 +108,12 @@ test('定義元と異なるコマンドやシェル展開を含むパスは承�
     (
       await report([
         pre,
-        { ...post, ...expanded, command: 'node "/repo/$DIR/rein/hooks/commit-hook.mjs"' },
+        { ...post, ...expanded, command: 'node "/repo/$DIR/rein/src/commit-hook.ts"' },
       ])
     ).ready,
   ).toBe(false);
   const spaced = definition('/repo with spaces/rein');
-  expect(
-    (
-      await report([
-        pre,
-        { ...post, ...spaced, command: 'bun "/repo with spaces/rein/hooks/commit-hook.mjs"' },
-      ])
-    ).ready,
-  ).toBe(true);
+  expect((await report([pre, { ...post, ...spaced }])).ready).toBe(true);
 });
 
 test('読取エラーは定義元を共有する検査に適用し、欠落時にも同じ根拠で判定する', async () => {

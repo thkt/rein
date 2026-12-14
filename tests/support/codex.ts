@@ -1,5 +1,5 @@
 import { assessHooks } from '../../src/codex-hooks.ts';
-import manifest from '../../plugins/rein/hooks/hooks.json';
+import manifest from '../../hooks/hooks.json';
 
 export function definition(root: string) {
   const command = manifest.hooks.PreToolUse[0]?.hooks[0]?.command;

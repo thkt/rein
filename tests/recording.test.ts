@@ -13,11 +13,9 @@ import {
   run,
 } from './support/rein-batch.ts';
 import { expectFailure, expectSuccess } from './support/command-exit.ts';
-import { useGeneratedSkill } from './support/rein-skill.ts';
 import { useDefaultTimeout } from './support/default-timeout.ts';
 
 useDefaultTimeout();
-useGeneratedSkill();
 
 const base = {
   'package.json': files['package.json'],
@@ -329,7 +327,7 @@ test('利用者がBUN_OPTIONSで指定したpreloadを、依存を記録する�
   );
 });
 
-test('空白を含むパスのrepoでは、依存を記録できない理由を示して失敗する', async () => {
+test('空白を含むパスのrepoでも共有の記録器で依存を保存する', async () => {
   await fixture(
     {
       ...base,
@@ -341,8 +339,10 @@ test('空白を含むパスのrepoでは、依存を記録できない理由を�
       const f = { ...initial, repo };
       installed(f);
       await writeFile(join(repo, 'seed.txt'), 'seed\n');
-      const result = expectFailure(run(f, ['run', 'check:affected']));
-      expect(result.output).toContain('空白を含む記録器のパスは渡せません');
+      expectSuccess(run(f, ['run', 'check:affected']));
+      expect(await Bun.file(join(repo, '.rein-records/records.json')).text()).toContain(
+        'test/a.test.ts',
+      );
     },
   );
 });

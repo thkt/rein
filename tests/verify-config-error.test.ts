@@ -2,11 +2,9 @@ import { expect, test } from 'bun:test';
 import { writeFile, unlink } from 'node:fs/promises';
 import { join } from 'node:path';
 import { fixture, baseEnv, cliFiles, runSetup, setup, writeConfig } from './support/rein-batch.ts';
-import { useGeneratedSkill } from './support/rein-skill.ts';
 import { useDefaultTimeout } from './support/default-timeout.ts';
 
 useDefaultTimeout();
-useGeneratedSkill();
 
 test('設定の検証に失敗してもCodexの結果を分けて返す', async () => {
   const invalid = { runner: 'invalid', testGlobs: ['test/*.test.ts'], commitHook: true };

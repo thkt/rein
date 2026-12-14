@@ -34,11 +34,9 @@ import {
 import { commitFixture, git } from './support/runner-affected.ts';
 import { vitestConfig, vitestHeader } from './support/vitest.ts';
 import { expectFailure, expectSuccess } from './support/command-exit.ts';
-import { useGeneratedSkill } from './support/rein-skill.ts';
 import { useDefaultTimeout } from './support/default-timeout.ts';
 
 useDefaultTimeout();
-useGeneratedSkill();
 
 const rulesSource = `export function label(value: unknown): string {
   if (typeof value !== 'string') {

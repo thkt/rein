@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { spawn, spawnSync, type SpawnOptions } from 'node:child_process';
 import { constants } from 'node:os';
-import { fileURLToPath } from 'node:url';
+
 import type { Readable } from 'node:stream';
 import { assertObject, errorMessage, hasErrorCode, stringRecord } from './values.ts';
 
@@ -56,7 +56,7 @@ export type Run = ReturnType<typeof commandRunner>;
 
 export class FailureAlreadyReported extends Error {}
 
-export const reportedFailureExitCode = 79;
+const reportedFailureExitCode = 79;
 
 const cancellationSignals = [
   'SIGINT',
@@ -69,9 +69,6 @@ const sigkillAfterCancelMs = 1000;
 export const pipeCloseWaitMs = 1000;
 
 export function commandRunner(retryCommand: string) {
-  const runtime = fileURLToPath(
-    new URL(import.meta.url.endsWith('.ts') ? './runtime.ts' : './runtime.mjs', import.meta.url),
-  );
   return async (argv: string[], options: Partial<CommandOptions> = {}) => {
     assert(argv[0] !== undefined && argv[0] !== '', '実行コマンドがありません');
     const {
@@ -90,7 +87,7 @@ export function commandRunner(retryCommand: string) {
     delete monitorEnvWithoutPreloads.NODE_OPTIONS;
     return superviseCommand(
       process.execPath,
-      [...(process.versions.bun ? ['--no-env-file'] : []), runtime, 'execute-child'],
+      ['--no-env-file', import.meta.path],
       {
         stdio: ['inherit', stdout === 'capture' ? 'pipe' : stdout, 'pipe', 'ipc'],
         cwd,
@@ -116,7 +113,7 @@ function keepMonitoringAfterParentPipeCloses() {
   }
 }
 
-export async function runMonitor() {
+async function runMonitor() {
   assert(
     process.connected && typeof process.send === 'function',
     '内部の検査監視には親とのIPC接続が必要です',
@@ -449,5 +446,16 @@ async function superviseCommand(
     if (monitorsParent && process.connected) {
       process.disconnect?.();
     }
+  }
+}
+
+if (import.meta.main) {
+  try {
+    await runMonitor();
+  } catch (error) {
+    if (!(error instanceof FailureAlreadyReported)) {
+      console.error(`rein未完了: ${errorMessage(error)}`);
+    }
+    process.exitCode = reportedFailureExitCode;
   }
 }

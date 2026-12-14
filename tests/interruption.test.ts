@@ -5,7 +5,7 @@ import { unlink, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { alive, forceKill, waitFor } from './support/rein-cancellation.ts';
 import {
-  bunArgsOfGeneratedAffected,
+  affectedArgs,
   baseEnv,
   config,
   files,
@@ -13,11 +13,9 @@ import {
   seededFixture,
   run,
 } from './support/rein-batch.ts';
-import { useGeneratedSkill } from './support/rein-skill.ts';
 import { useDefaultTimeout } from './support/default-timeout.ts';
 
 useDefaultTimeout();
-useGeneratedSkill();
 
 function testWritingPidThenHangingUnderBatchSignals(name: string) {
   return `${header}import { writeFileSync } from 'node:fs';
@@ -38,7 +36,7 @@ function workerPids(directory: string) {
 }
 
 for (const signal of ['SIGINT', 'SIGTERM'] as const) {
-  test(`生成入口の${signal}取消は起動済みworkerを終了し、一括候補の成功記録を採用しない`, async () => {
+  test(`共有CLIの${signal}取消は起動済みworkerを終了し、一括候補の成功記録を採用しない`, async () => {
     await seededFixture(
       {
         ...files,
@@ -51,7 +49,7 @@ for (const signal of ['SIGINT', 'SIGTERM'] as const) {
       },
       async (f) => {
         await writeFile(join(f.repo, 'new-input.txt'), 'unknown input\n');
-        const command = spawn(process.execPath, bunArgsOfGeneratedAffected, {
+        const command = spawn(process.execPath, affectedArgs, {
           cwd: f.repo,
           detached: true,
           stdio: ['ignore', 'pipe', 'pipe'],
@@ -89,7 +87,7 @@ for (const signal of ['SIGINT', 'SIGTERM'] as const) {
           expect(result?.code, output).not.toBe(0);
           await waitFor(
             () => workerPids(f.signalsOutsideRepo).every((pid) => !alive(pid)),
-            () => '生成入口の終了後もworkerが残っています',
+            () => '共有CLIの終了後もworkerが残っています',
             1000,
           );
           await unlink(join(f.repo, 'new-input.txt'));

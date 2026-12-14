@@ -7,7 +7,7 @@ import { expectFailure, expectSuccess } from './support/command-exit.ts';
 import { useDefaultTimeout } from './support/default-timeout.ts';
 import { isRecord } from './support/json.ts';
 import { files, installedFixture, run } from './support/rein-batch.ts';
-import { pluginSkills, skillDirectories, useGeneratedSkill } from './support/rein-skill.ts';
+import { pluginSkills, skillDirectories } from './support/rein-skill.ts';
 import {
   addOrigin,
   fakeAgent,
@@ -20,7 +20,6 @@ import {
 } from './support/improve.ts';
 
 useDefaultTimeout();
-useGeneratedSkill();
 
 const repoRoot = resolve(import.meta.dir, '..');
 
@@ -104,7 +103,7 @@ test('READMEは導入と更新のコマンドをmarketplaceの定義どおりに
   const plugins: unknown[] = marketplace.plugins;
   const [plugin] = plugins;
   assert(isRecord(plugin));
-  expect(plugin).toMatchObject({ name: 'rein', source: './plugins/rein' });
+  expect(plugin).toMatchObject({ name: 'rein', source: './' });
   const manifest: unknown = JSON.parse(
     await readFile(join(repoRoot, String(plugin.source), '.claude-plugin/plugin.json'), 'utf8'),
   );
@@ -112,7 +111,7 @@ test('READMEは導入と更新のコマンドをmarketplaceの定義どおりに
   const readme = await readFile(join(repoRoot, 'README.md'), 'utf8');
   const id = `${String(plugin.name)}@${String(marketplace.name)}`;
   for (const command of [
-    'agy plugin install ./rein/plugins/rein',
+    'agy plugin install ./rein',
     '/rein:setup-rein',
     '/rein:improve-tests',
     `claude plugin install ${id}`,
@@ -127,9 +126,7 @@ test('READMEは導入と更新のコマンドをmarketplaceの定義どおりに
 
 test('定期実行の各例は、対象の手順を渡し、finishが成功を返せば通り、結果がなければ止まる', async () => {
   const guide = await readFile(join(repoRoot, 'README.md'), 'utf8');
-  const examples = guide
-    .split('\n')
-    .filter((line) => line.startsWith('bun scripts/rein/runtime.mjs improve run '));
+  const examples = guide.split('\n').filter((line) => line.startsWith('rein improve run '));
   expect(examples).toHaveLength(3);
   await installedFixture({ ...files, 'src/input.test.ts': passingTest }, async (f) => {
     addOrigin(f);
@@ -145,11 +142,10 @@ test('定期実行の各例は、対象の手順を渡し、finishが成功を�
       );
       assert(example !== undefined);
       const [runtime] = example.split(' -- ');
-      assert(
-        runtime !== undefined && runtime.startsWith('bun scripts/rein/runtime.mjs improve run '),
-      );
+      assert(runtime !== undefined && runtime.startsWith('rein improve run '));
       const args = [
-        ...runtime.slice('bun '.length).replaceAll("'", '').split(' '),
+        join(repoRoot, 'bin/rein'),
+        ...runtime.slice('rein '.length).replaceAll("'", '').split(' '),
         '--',
         'agent',
         ...command.split(' ').slice(1),

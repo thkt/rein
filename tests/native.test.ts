@@ -12,11 +12,9 @@ import { join } from 'node:path';
 import { commitFixture, bunFailedLine, fixture, git, header } from './support/runner-affected.ts';
 import type { Fixture } from './support/runner-affected.ts';
 import { expectFailure, expectSuccess } from './support/command-exit.ts';
-import { useGeneratedSkill } from './support/rein-skill.ts';
 import { useDefaultTimeout } from './support/default-timeout.ts';
 
 useDefaultTimeout();
-useGeneratedSkill();
 
 function run(f: Fixture, args: string[], env: NodeJS.ProcessEnv = {}) {
   return runFeedback(

@@ -3,11 +3,10 @@ import { existsSync } from 'node:fs';
 import { mkdir, mkdtemp, readFile, realpath, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { pathToFileURL } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import { stripVTControlCharacters } from 'node:util';
 import { matchesAny, repoPath } from './config.ts';
 import { withTemporaryDirectory } from './mutation-copy.ts';
-import { recorderPath } from './installed.ts';
 import {
   type Change,
   shownPath,
@@ -240,7 +239,7 @@ export async function runBunTests(
     if (!retry && ready.kind === 'some' && stale.size > 0) {
       console.log(`依存記録が古いため、${stale.size}件のqualityを記録なしとして選びます`);
     }
-    const recorderFile = join(root, recorderPath);
+    const recorderFile = fileURLToPath(new URL('./record-modules.ts', import.meta.url));
     const recorder: unknown = await import(pathToFileURL(recorderFile).href);
     recorderModule(recorder);
     const dir = await mkdtemp(join(await realpath(tmpdir()), 'rein-'));

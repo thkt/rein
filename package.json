@@ -1,12 +1,11 @@
 {
   "name": "rein",
+  "version": "0.9.0",
   "private": true,
   "type": "module",
   "packageManager": "bun@1.4.5",
   "scripts": {
     "test": "bun test --parallel=4 ./tests",
-    "build:rein": "bun scripts/build.ts",
-    "check:generated": "bun scripts/build.ts --check",
     "typecheck": "bun --check",
     "format": "bun fmt scripts src tests",
     "format:check": "bun fmt --check scripts src tests",
@@ -14,12 +13,12 @@
     "complexity": "bun scripts/lint/fallow.ts health",
     "check:unused": "bun scripts/lint/fallow.ts dead-code",
     "check:cycles": "bun scripts/lint/fallow.ts architecture",
-    "check:static": "bun run lint && bun run format:check && bun run complexity && bun run typecheck && bun run check:unused && bun run check:cycles && bun run check:generated",
+    "check:static": "bun run lint && bun run format:check && bun run complexity && bun run typecheck && bun run check:unused && bun run check:cycles",
     "check": "ast-grep scan && ast-grep test --skip-snapshot-tests && bun run check:static && bun run check:classification && bun run test",
     "check:feedback": "ast-grep scan && bun run check:static && bun run check:affected",
-    "check:affected": "bun scripts/rein/runtime.mjs affected",
-    "check:classification": "bun scripts/rein/runtime.mjs classification",
-    "mutation": "bun scripts/rein/runtime.mjs mutation"
+    "check:affected": "bin/rein affected",
+    "check:classification": "bin/rein classification",
+    "mutation": "bin/rein mutation"
   },
   "devDependencies": {
     "@ast-grep/cli": "0.51.3",
@@ -35,5 +34,13 @@
   },
   "trustedDependencies": [
     "@ast-grep/cli"
+  ],
+  "bin": {
+    "rein": "bin/rein"
+  },
+  "files": [
+    "bin",
+    "src",
+    "hooks/hooks.json"
   ]
 }

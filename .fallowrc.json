@@ -6,10 +6,10 @@
     "src/runtime.ts",
     "src/mutation-preload.ts",
     "src/commit-hook.ts",
-    "scripts/build.ts"
+    "src/vitest-graph.ts", "bin/rein", "src/record-modules.ts"
   ],
   "includeEntryExports": true,
-  "ignorePatterns": ["plugins/**", "scripts/rein/**"],
+  "ignorePatterns": ["skills/**"],
   "ignoreDependencies": ["vitest", "@mizchi/mutator"],
   "rules": {
     "complexity-crap": "off",

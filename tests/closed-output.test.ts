@@ -6,14 +6,12 @@ import { config, files, installedFixtureWithModules } from './support/rein-batch
 import type { Fixture } from './support/rein-batch.ts';
 import { baseEnv } from './support/runner-affected.ts';
 import { vitestConfig, vitestHeader } from './support/vitest.ts';
-import { useGeneratedSkill } from './support/rein-skill.ts';
 import { useDefaultTimeout } from './support/default-timeout.ts';
 
 useDefaultTimeout();
-useGeneratedSkill();
 
 async function affectedExitCode(f: Fixture, executable: string) {
-  const child = spawn(executable, ['scripts/rein/runtime.mjs', 'affected'], {
+  const child = spawn(executable, [join(import.meta.dir, '../src/runtime.ts'), 'affected'], {
     cwd: f.repo,
     env: baseEnv(f),
     stdio: ['ignore', 'pipe', 'pipe'],
@@ -38,7 +36,7 @@ test('a', () => expect(value).toBeGreaterThan(0));
 
 for (const [runner, executable, project] of [
   ['Bun', process.execPath, files],
-  ['Vitest', 'node', vitestFiles],
+  ['Vitest', process.execPath, vitestFiles],
 ] as const) {
   test(`${runner}の検査が通れば、出力の読み手が先に閉じてもaffectedの終了コードは0になる`, async () => {
     await installedFixtureWithModules(project, async (f) => {

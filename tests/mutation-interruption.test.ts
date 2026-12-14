@@ -8,11 +8,9 @@ import type { Fixture } from './support/rein-batch.ts';
 import { leftLocations, leftLog, mutatorFiles, temporaryEntries } from './support/mutator.ts';
 import { baseEnv } from './support/runner-affected.ts';
 import { vitestConfig, vitestHeader } from './support/vitest.ts';
-import { useGeneratedSkill } from './support/rein-skill.ts';
 import { useDefaultTimeout } from './support/default-timeout.ts';
 
 useDefaultTimeout();
-useGeneratedSkill();
 
 const beating = `${header}import { appendFileSync } from 'node:fs';
 test('beat', async () => {
@@ -79,7 +77,13 @@ for (const signal of ['SIGHUP', 'SIGTERM', 'SIGINT'] as const) {
     await installedFixtureWithModules(interruptionFiles, async (f) => {
       const { stderr } = await cancelDuringMutants(
         f,
-        [process.execPath, '--no-env-file', 'scripts/rein/runtime.mjs', 'mutation', 'src/rules.ts'],
+        [
+          process.execPath,
+          '--no-env-file',
+          join(import.meta.dir, '../src/runtime.ts'),
+          'mutation',
+          'src/rules.ts',
+        ],
         signal,
       );
       expect(stderr).not.toContain('書き換えられませんでした');
@@ -105,7 +109,13 @@ test('mutatorの実行中にSIGTERMで取り消しても、導入先のテスト
     async (f) => {
       await cancelDuringMutants(
         f,
-        [process.execPath, '--no-env-file', 'scripts/rein/runtime.mjs', 'mutation', 'src/rules.ts'],
+        [
+          process.execPath,
+          '--no-env-file',
+          join(import.meta.dir, '../src/runtime.ts'),
+          'mutation',
+          'src/rules.ts',
+        ],
         'SIGTERM',
         { LEFT_LOG: leftLog(f) },
       );
@@ -151,7 +161,13 @@ for (const signal of ['SIGHUP', 'SIGTERM', 'SIGINT'] as const) {
       const bin = await nodeAndGitOnly(f);
       await cancelDuringMutants(
         f,
-        [process.execPath, '--no-env-file', 'scripts/rein/runtime.mjs', 'mutation', 'src/flag.ts'],
+        [
+          process.execPath,
+          '--no-env-file',
+          join(import.meta.dir, '../src/runtime.ts'),
+          'mutation',
+          'src/flag.ts',
+        ],
         signal,
         { PATH: bin },
       );

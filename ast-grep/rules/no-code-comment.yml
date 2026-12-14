@@ -7,8 +7,6 @@ files:
   - scripts/**/*.ts
   - src/**/*.ts
   - tests/**/*.ts
-ignores:
-  - scripts/rein/**
 rule:
   kind: comment
   not:

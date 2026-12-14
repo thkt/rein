@@ -1,13 +1,13 @@
 {
   "runner": "bun",
   "testGlobs": ["tests/*.test.ts"],
-  "globalChanges": ["src/**"],
+  "globalChanges": ["src/**", "bin/**", "hooks/**"],
   "dependencies": [
     {
       "inputs": [
         "CHANGELOG.md",
-        "plugins/rein/skills/improve-tests/SKILL.md",
-        "plugins/rein/skills/setup-rein/SKILL.md"
+        "skills/improve-tests/SKILL.md",
+        "skills/setup-rein/SKILL.md"
       ],
       "tests": ["tests/readme.test.ts", "tests/standalone.test.ts"]
     },
@@ -16,7 +16,7 @@
       "tests": ["tests/readme.test.ts"]
     },
     {
-      "inputs": ["plugins/rein/.claude-plugin/plugin.json"],
+      "inputs": [".claude-plugin/plugin.json"],
       "tests": ["tests/readme.test.ts", "tests/standalone.test.ts", "tests/update.test.ts"]
     },
     {

@@ -129,7 +129,12 @@ export function copiesLeft(f: Fixture) {
 }
 
 function mutation(f: Fixture, args: string[], env: NodeJS.ProcessEnv = {}) {
-  const command = ['--no-env-file', 'scripts/rein/runtime.mjs', 'mutation', ...args];
+  const command = [
+    '--no-env-file',
+    join(import.meta.dir, '../../src/runtime.ts'),
+    'mutation',
+    ...args,
+  ];
   const result = run(
     f,
     command,

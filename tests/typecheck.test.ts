@@ -10,21 +10,20 @@ import {
 import { expect, test } from 'bun:test';
 import { readFile, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
-import { mutatorVersion, useGeneratedSkill } from './support/rein-skill.ts';
-import { commitFixture, fixture, git, header } from './support/runner-affected.ts';
+import { mutatorVersion } from './support/rein-skill.ts';
+import { baseEnv, commitFixture, fixture, git, header } from './support/runner-affected.ts';
 import type { Fixture } from './support/runner-affected.ts';
 import { expectSuccess } from './support/command-exit.ts';
 import { useDefaultTimeout } from './support/default-timeout.ts';
 
 useDefaultTimeout();
-useGeneratedSkill();
 
 function run(f: Fixture, args: string[]) {
   return runFeedback(
     f,
     args,
     {
-      PATH: `${dirname(process.execPath)}:${process.env.PATH ?? ''}`,
+      PATH: `${dirname(process.execPath)}:${baseEnv(f).PATH ?? ''}`,
       FEEDBACK_TRACE: feedbackTraceFile(f),
     },
     30000,

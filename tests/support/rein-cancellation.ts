@@ -4,10 +4,10 @@ import { spawn } from 'node:child_process';
 import { existsSync, readFileSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 import { isRecord } from './json.ts';
-import { bunArgsOfGeneratedAffected, baseEnv, setup } from './rein-batch.ts';
+import { affectedArgs, baseEnv, setup } from './rein-batch.ts';
 import type { Fixture } from './rein-batch.ts';
 
-export const affectedRuntimeArgvUnderBun = [process.execPath, ...bunArgsOfGeneratedAffected];
+export const affectedRuntimeArgvUnderBun = [process.execPath, ...affectedArgs];
 
 export function applyCommand(f: Fixture) {
   return [

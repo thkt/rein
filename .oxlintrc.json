@@ -9,7 +9,7 @@
     "typeAware": true,
     "reportUnusedDisableDirectives": "error"
   },
-  "ignorePatterns": ["node_modules/**", "plugins/**", "scripts/rein/**"],
+  "ignorePatterns": ["node_modules/**"],
   "overrides": [
     {
       "files": ["scripts/**/*.ts", "src/**/*.ts", "tests/**/*.ts"],

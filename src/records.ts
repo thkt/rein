@@ -10,7 +10,6 @@ import {
   writeFileSync,
 } from 'node:fs';
 import { dirname, isAbsolute, join, posix, resolve } from 'node:path';
-import { fileURLToPath } from 'node:url';
 import type { AffectedChanges } from './changes.ts';
 import type { RecordedInputs } from './record-modules.ts';
 import { type FeedbackConfig, pathStat, relativeInside, repoPath } from './config.ts';
@@ -264,10 +263,11 @@ function snapshot(
   const workspace = { root, top, ignored: ignoredPaths(top) };
   const hash = cachedHash(workspace);
   const contents = diffHashes(workspace, paths);
-  const bundledRuntime = fileURLToPath(import.meta.url);
   const files = [
-    bundledRuntime,
-    join(dirname(bundledRuntime), 'record-modules.ts'),
+    ...readdirSync(import.meta.dir)
+      .filter((path) => path.endsWith('.ts'))
+      .sort()
+      .map((path) => join(import.meta.dir, path)),
     '.rein.json',
     'bunfig.toml',
     'package.json',

@@ -28,11 +28,9 @@ import {
   bunPassedLine,
 } from './support/runner-affected.ts';
 import { expectFailure, expectSuccess } from './support/command-exit.ts';
-import { useGeneratedSkill } from './support/rein-skill.ts';
 import { useDefaultTimeout } from './support/default-timeout.ts';
 
 useDefaultTimeout();
-useGeneratedSkill();
 
 test('成功したqualityは依存先を更新し、実行対象外のqualityの記録を残す', async () => {
   await seededFixture(
@@ -665,16 +663,6 @@ test('Bunはassuranceのテストファイルの変更を全qualityへ広げず�
   );
 });
 
-test('導入版の記録器が欠けていれば、一時ディレクトリを残さずに失敗する', async () => {
-  await installedFixture(files, async (f) => {
-    await rm(join(f.repo, 'scripts/rein/record-modules.ts'));
-    const result = expectFailure(run(f, ['run', 'check:affected']));
-    expect(result.output).toMatch(/^rein未完了: .*scripts\/rein\/record-modules\.ts/m);
-    const entriesInRunnerTmpdir = await readdir(f.runnerTmpdirOutsideRepo);
-    expect(entriesInRunnerTmpdir).toEqual([]);
-  });
-});
-
 test('Bunは依存記録のある状態で全件の実行で確かめた中身のままの届かない変更を、次の実行で全件の理由にせず、テストを実行せず終了0で終える', async () => {
   await installedFixture({ ...files, 'src/orphan.ts': 'export const orphan = 1;\n' }, async (f) => {
     await recordEveryQuality(f);
@@ -716,25 +704,6 @@ test('Bunは依存記録のある状態で全件の実行で確かめた中身�
       '全件で確かめた中身のままのため、全件の理由にしません。テストが子プロセスやファイル読込みで使うファイルなら、dependenciesで対応を指定してください: package.json',
     );
   });
-});
-
-test('ignoredChangesに当たる導入版のファイルは、どのテストにも届かなければ宣言の見直しを案内しない', async () => {
-  await installedFixture(
-    {
-      ...files,
-      '.rein.json': JSON.stringify({ ...config, ignoredChanges: ['**/*.md'], globalChanges: [] }),
-    },
-    async (f) => {
-      await recordEveryQuality(f);
-      await writeFile(join(f.repo, 'scripts/rein/improve-tests.md'), 'v2\n');
-      const full = expectSuccess(run(f, ['run', 'check:affected']));
-      expect(full.output).toContain('全件の入力: scripts/rein/improve-tests.md');
-      expectOutputNotToContain(full, 'ignoredChangesの指定を見直してください');
-      const verified = expectSuccess(run(f, ['run', 'check:affected']));
-      expect(verified.output).toContain('全件で確かめた中身のままのため');
-      expectOutputNotToContain(verified, 'ignoredChangesの指定を見直してください');
-    },
-  );
 });
 
 test('Bunの--auditは通常の選択外で失敗したファイルを示し、選択の記録を変えない', async () => {

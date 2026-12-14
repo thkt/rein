@@ -3,7 +3,7 @@ import { expect, test } from 'bun:test';
 import { spawnSync } from 'node:child_process';
 import { appendFile, mkdir, readdir, rename, rm, symlink, writeFile } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
-import { mutatorVersion, skillSetup as setup, useGeneratedSkill } from './support/rein-skill.ts';
+import { mutatorVersion, skillSetup as setup } from './support/rein-skill.ts';
 import { baseEnv, commitFixture, fixture, git } from './support/runner-affected.ts';
 import type { Fixture } from './support/runner-affected.ts';
 import { expectFailure, expectSuccess } from './support/command-exit.ts';
@@ -12,7 +12,6 @@ import { isRecord } from './support/json.ts';
 import { useDefaultTimeout } from './support/default-timeout.ts';
 
 useDefaultTimeout();
-useGeneratedSkill();
 
 const pinnedRealVitestModulesForDependencyGraph = resolve(import.meta.dir, '../node_modules');
 
@@ -145,6 +144,27 @@ test('Vitestは、設定や外側のscriptから引き継いだnpm_config_base�
   });
 }, 120000);
 
+test('共有のruntime.tsからVitestの依存を調べるときも対象のNode.jsで設定を読む', async () => {
+  await fixture(
+    {
+      ...files,
+      'vitest.config.mjs':
+        "if (process.versions.bun) throw new Error('config ran in Bun'); export default {};",
+    },
+    async (f) => {
+      await symlink(pinnedRealVitestModulesForDependencyGraph, join(f.repo, 'node_modules'));
+      await writeFile(join(f.repo, 'src/shared.ts'), 'export const value = 3;');
+      const result = spawnSync(
+        process.execPath,
+        ['--no-env-file', join(import.meta.dir, '../src/runtime.ts'), 'affected'],
+        { cwd: f.repo, encoding: 'utf8', env: { ...baseEnv(f), RAN_DIR: f.signalsOutsideRepo } },
+      );
+      expect(result.status, result.stdout + result.stderr).toBe(0);
+      expect((await readdir(f.signalsOutsideRepo)).toSorted()).toEqual(['explicit', 'imported']);
+    },
+  );
+});
+
 test('Vitestの設定とテストはreinをBunで起動してもNode.jsで動く', async () => {
   await configuredFixture(
     {
@@ -160,7 +180,7 @@ test('Vitestの設定とテストはreinをBunで起動してもNode.jsで動く
       await writeFile(join(f.repo, 'src/shared.ts'), 'export const value = 3;');
       const result = spawnSync(
         process.execPath,
-        ['--no-env-file', 'scripts/rein/runtime.mjs', 'affected'],
+        ['--no-env-file', join(import.meta.dir, '../src/runtime.ts'), 'affected'],
         { cwd: f.repo, encoding: 'utf8', env: { ...baseEnv(f), RAN_DIR: f.signalsOutsideRepo } },
       );
       expect(result.status, result.stdout + result.stderr).toBe(0);
@@ -427,15 +447,24 @@ test('Vitestは明示依存で届くpnpm-lock.yamlの変更でも全qualityへ�
   const lockfileMapped = {
     dependencies: [...dependencies, { inputs: ['pnpm-lock.yaml'], tests: ['test/data.test.ts'] }],
   };
-  await configuredFixture(withConfig(lockfileMapped), async (f) => {
-    const lockfileAddedAfterSetupToKeepNpmDetected = join(f.repo, 'pnpm-lock.yaml');
-    await writeFile(lockfileAddedAfterSetupToKeepNpmDetected, "lockfileVersion: '9.0'\n");
-    commitFixture(f.repo, 'lockfile');
-    await writeFile(lockfileAddedAfterSetupToKeepNpmDetected, "lockfileVersion: '9.0'\n\n");
-    const { output, ran } = await affected(f);
-    expect(ran, output).toEqual(['data', 'explicit', 'imported', 'unrelated']);
-    expect(output).toContain('quality全件の理由: 全件の入力: pnpm-lock.yaml');
-  });
+  await configuredFixture(
+    {
+      ...withConfig(lockfileMapped),
+      'package.json': JSON.stringify({
+        ...JSON.parse(files['package.json']),
+        packageManager: 'pnpm@10.0.0',
+      }),
+    },
+    async (f) => {
+      const lockfile = join(f.repo, 'pnpm-lock.yaml');
+      await writeFile(lockfile, "lockfileVersion: '9.0'\n");
+      commitFixture(f.repo, 'lockfile');
+      await writeFile(lockfile, "lockfileVersion: '9.0'\n\n");
+      const { output, ran } = await affected(f);
+      expect(ran, output).toEqual(['data', 'explicit', 'imported', 'unrelated']);
+      expect(output).toContain('quality全件の理由: 全件の入力: pnpm-lock.yaml');
+    },
+  );
 }, 120000);
 
 test('Vitestは明示依存で届く入力でも、削除されていれば全qualityへ広げる', async () => {
@@ -846,7 +875,7 @@ if [ "$1" = "--version" ]; then echo "$TEST_NODE_VERSION"; else exec "$REAL_NODE
       expectSuccess(
         await runAffected(f, {
           ...baseEnv(f),
-          PATH: bin + ':' + process.env.PATH,
+          PATH: bin + ':' + baseEnv(f).PATH,
           REAL_NODE: node,
           TEST_NODE_VERSION: version,
         }),

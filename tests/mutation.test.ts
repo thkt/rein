@@ -38,12 +38,10 @@ import {
   withoutKeys,
 } from './support/mutator.ts';
 import { expectFailure, expectSuccess } from './support/command-exit.ts';
-import { useGeneratedSkill } from './support/rein-skill.ts';
 import { mutationTestFiles } from '../src/classification.ts';
 import { useDefaultTimeout } from './support/default-timeout.ts';
 
 useDefaultTimeout();
-useGeneratedSkill();
 
 const rulesSource = `export function label(value: unknown): string {
   if (typeof value !== 'string') {
@@ -997,9 +995,7 @@ test('mutationの再実行の案内は、scriptの名前ではなく、実行し
       mutationFiles['scripts/prepare.ts'] + 'process.exit(1);\n',
     );
     const failed = expectFailure(mutation(f, ['src/rules.ts']));
-    expect(failed.output).toMatch(
-      /再実行: \S+ \S*scripts\/rein\/runtime\.mjs mutation src\/rules\.ts\n/,
-    );
+    expect(failed.output).toMatch(/再実行: \S+ \S*src\/runtime\.ts mutation src\/rules\.ts\n/);
   });
 }, 120000);
 
@@ -1491,7 +1487,14 @@ test('beat', async () => {
       const beat = join(f.signalsOutsideRepo, 'beat.log');
       const child = spawn(
         process.execPath,
-        ['--no-env-file', 'scripts/rein/runtime.mjs', 'mutation', 'src/rules.ts', '--key', missed],
+        [
+          '--no-env-file',
+          join(import.meta.dir, '../src/runtime.ts'),
+          'mutation',
+          'src/rules.ts',
+          '--key',
+          missed,
+        ],
         { cwd: f.repo, env: { ...baseEnv(f), BEAT_LOG: beat }, stdio: ['ignore', 'pipe', 'pipe'] },
       );
       let stdout = '';

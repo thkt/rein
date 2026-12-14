@@ -12,6 +12,24 @@ rein は JavaScript / TypeScript プロジェクト向けの CLI と、Claude Co
 
 rein の CLI と commit 前後の hook は Bun で動きます。エージェントと CI の PATH にも `bun` を通してください。hook が `bun` を見つけられないときは、標準エラーに理由を出し、検査を行わずに処理を続けます。Vitest の設定の読み込み、テストの実行、Vitest 用の mutator には、プロジェクトの PATH にある `node` を使います。
 
+### CLI を用意する
+
+単独のプロジェクトでは、使う版を GitHub のコミットに固定します。次の例では `<commit>` をこの構成に対応したコミットの SHA に替えます。CI は通常どおり lockfile から開発依存もインストールしてください。
+
+```sh
+npm install --save-dev 'github:thkt/rein#<commit>'
+export PATH="$PWD/node_modules/.bin:$PATH"
+```
+
+Home Repo で共有する場合は、`home/rein` に checkout し、`home` で次を実行します。CI で共有する場合も同じ位置に checkout します。
+
+```sh
+export PATH="$PWD/rein/bin:$PATH"
+cd repos/project-a
+```
+
+どちらも対象の package で `rein setup inspect --repo "$PWD"` を実行できます。package scripts ではローカルの依存が PATH 上の共有版より優先されます。下記のプラグインはスキルと hook を使う場合に導入します。
+
 ### Claude Code へ導入する
 
 ```bash
@@ -19,7 +37,7 @@ claude plugin marketplace add thkt/rein
 claude plugin install rein@rein
 ```
 
-対象プロジェクトで `/rein:setup-rein` を呼びます。[導入手順と動作確認](plugins/rein/skills/setup-rein/SKILL.md)
+対象プロジェクトで `/rein:setup-rein` を呼びます。[導入手順と動作確認](skills/setup-rein/SKILL.md)
 
 ### Codex へ導入する
 
@@ -32,7 +50,7 @@ codex plugin add rein@rein
 
 `verify --codex` は対象プロジェクトの `hooks/list` から、`rein@rein` のプラグインが定義した commit 前後の hook を照合します。定義ファイルの場所を基準にコマンドを確認し、前後それぞれで対象が一つに定まり、有効かつ承認済みのときだけ hook の導入を完了とします。定義の読み取りエラーや識別情報の不足・矛盾は「取得不能」と表示します。対象が見つからない場合は `plugin/list` で未導入・無効・hook 未検出を区別します。
 
-対象プロジェクトで `$setup-rein` を呼びます。[導入後の動作確認](plugins/rein/skills/setup-rein/SKILL.md#導入したブランチで動作を確かめる)
+対象プロジェクトで `$setup-rein` を呼びます。[導入後の動作確認](skills/setup-rein/SKILL.md#導入したブランチで動作を確かめる)
 
 ### agy へ導入する
 
@@ -40,7 +58,7 @@ agy（Antigravity CLI）は Claude Code 用のプラグインを変換して取�
 
 ```bash
 git clone https://github.com/thkt/rein.git
-agy plugin install ./rein/plugins/rein
+agy plugin install ./rein
 ```
 
 `run_command` の前後に動く hook が入ります。対象プロジェクトで `setup-rein` スキルによる導入を依頼します。
@@ -84,13 +102,12 @@ Bun テストで `mutation` を有効にしている場合、`/rein:improve-test
 | 場所 | 内容 |
 | --- | --- |
 | `.rein.json` | テストの収集範囲と選択ルール |
-| `scripts/rein/` | 検査の実行部。Bun テストでは依存の記録器も配置 |
 | `package.json` | 3 つの検査コマンドと、有効にした場合は `mutation` を登録 |
 | `.rein-records/` | Bun テストの依存記録など。Git の管理対象外 |
 
-`mutation` を使う場合、`apply` は [@mizchi/mutator](https://github.com/mizchi/mutator) を固定バージョンで `devDependencies` に追加します。Bun テストでは `scripts/rein/mutation-preload.ts` も配置します。
+`mutation` を使う場合、`apply` は [@mizchi/mutator](https://github.com/mizchi/mutator) を固定バージョンで `devDependencies` に追加します。
 
-導入時の`verify`は、対象の package で分類が完了し、`check:affected`と`check:feedback`の両方で全 quality が成功したことを確認します。たとえば`check:feedback`が`git diff --check`だけだと、終了コードが 0 でも検証に失敗します。独自のスクリプトから呼ぶ場合は、環境変数を引き継いでください。静的検査の抜けや、失敗が正しく伝わるかは、[導入手順](plugins/rein/skills/setup-rein/SKILL.md#導入したブランチで動作を確かめる)のとおり、実際に違反を入れて確認します。
+導入時の`verify`は、対象の package で分類が完了し、`check:affected`と`check:feedback`の両方で全 quality が成功したことを確認します。たとえば`check:feedback`が`git diff --check`だけだと、終了コードが 0 でも検証に失敗します。独自のスクリプトから呼ぶ場合は、環境変数を引き継いでください。静的検査の抜けや、失敗が正しく伝わるかは、[導入手順](skills/setup-rein/SKILL.md#導入したブランチで動作を確かめる)のとおり、実際に違反を入れて確認します。
 
 ### worktree を足して作業する Bun テストの repo
 
@@ -145,14 +162,14 @@ REIN_FULL=1 bun run check:affected
 
 次の変更後に新しい worktree で全 quality の実行が続くときは、main checkout で同じコマンドを実行して記録を更新できます。
 
-- `package.json`、`.rein.json`、`bunfig.toml`、lockfile、`scripts/rein/`のどれかを変えた
+- `package.json`、`.rein.json`、`bunfig.toml`、lockfileのどれかを変えた
 - Bun か Node の版を変えた
 
 ### テストを軽くした後も同じ故障を拾えるか確かめる
 
 `/rein:improve-tests speed` では、エージェントが時間のかかる1ファイルを調べ、繰り返す準備を共通化するか、独立したケースを並列に実行します。編集前後の所要時間を各3回測り、テスト名と結果、選択外の失敗、以前検出できた故障を確認します。確かめられない場合や短縮が明確でない場合は、今回の編集を戻す手順です。作業中の差分を使えます。PR は作成しません。
 
-`bun scripts/rein/runtime.mjs improve start speed` はこの手順を表示します。エージェントは編集と取り消しを担当します。複数のテストで同じ CLI の起動が遅ければ、起動だけを測ります。本体側に原因があれば、実装を変更する前に根拠と改善案を報告して止めます。
+`rein improve start speed` はこの手順を表示します。エージェントは編集と取り消しを担当します。複数のテストで同じ CLI の起動が遅ければ、起動だけを測ります。本体側に原因があれば、実装を変更する前に根拠と改善案を報告して止めます。
 
 #### 1ファイルの新旧を交互に測る
 
@@ -166,7 +183,7 @@ cp test/example.test.ts "$work/before.ts"
 そのファイルだけを編集してから、次を実行します。
 
 ```sh
-bun scripts/rein/runtime.mjs improve measure test/example.test.ts --before "$work/before.ts"
+rein improve measure test/example.test.ts --before "$work/before.ts"
 ```
 
 並列数を増やす場合は、同時に動くプロセスの負荷と上限を利用者に確認します。たとえば Git の状態を変える検査なら、最初は別々の一時リポジトリで2組を実行します。片方が失敗しても、両方の後片付けが終わってから失敗を返します。
@@ -185,14 +202,14 @@ bun scripts/rein/runtime.mjs improve measure test/example.test.ts --before "$wor
 
 ```sh
 dir=$(mktemp -d "${TMPDIR:-/tmp}/rein-before-XXXXXX")
-bun scripts/rein/runtime.mjs improve probe test/run-history-interface.test.ts \
+rein improve probe test/run-history-interface.test.ts \
   --filter '原記録の' -- test/fixtures/history-cli.ts history show > "$dir/before.json"
 ```
 
 編集後は `--compare` を追加します。行番号が変わっても、呼び出し元を最初に観測した順に照合します。
 
 ```sh
-bun scripts/rein/runtime.mjs improve probe test/run-history-interface.test.ts \
+rein improve probe test/run-history-interface.test.ts \
   --filter '原記録の' --compare "$dir/before.json" -- test/fixtures/history-cli.ts history show
 ```
 
@@ -250,9 +267,9 @@ Bun で子プロセス内の実装が `mutation` で全件未到達の場合、�
 
 ```sh
 dir=$(mktemp -d "${TMPDIR:-/tmp}/rein-faults-XXXXXX")
-bun scripts/rein/runtime.mjs improve faults faults.json > "$dir/before.json"
+rein improve faults faults.json > "$dir/before.json"
 # テストの準備を変更した後
-bun scripts/rein/runtime.mjs improve faults faults.json --compare "$dir/before.json"
+rein improve faults faults.json --compare "$dir/before.json"
 ```
 
 rein は故障ごとに正常版と故障版を別々の一時コピーで準備し、故障版だけで `from` と一致する唯一の箇所を `to` に置き換えます。定義に未知のキーがある場合、正常版の失敗、実行0件、Bun が時間切れ（`TimeoutError`）を報告した場合、故障を入れても失敗0件の場合は停止します。比較時は実装の内容、故障定義と順序、準備・テスト引数、実行したテスト名と失敗したテスト名の一致を求めます。結果は定義順の `results` に入ります。
@@ -292,7 +309,7 @@ agy では、同じスクリプトが`run_command`の前の`PreToolUse`と後の
 
 以前の版の`apply`は、Git のルートの`AGENTS.md`へ`check:feedback`を実行する指示を書きました。今の`apply`と`apply --update`は、その指示の行を見つけると、パスと行番号を表示します。`AGENTS.md`は変えません。要らなければ、その行を消します。
 
-hook を切るには、`.rein.json`に`"commitHook": false`を書きます。repo に commit されるので、チームの全員で揃います。手で置いた hook があれば外します。手動hookからの移行は[エージェントへの指示と引き継ぎ](plugins/rein/skills/setup-rein/SKILL.md#エージェントへの指示と引き継ぎ)に従います。
+hook を切るには、`.rein.json`に`"commitHook": false`を書きます。repo に commit されるので、チームの全員で揃います。手で置いた hook があれば外します。手動hookからの移行は[エージェントへの指示と引き継ぎ](skills/setup-rein/SKILL.md#エージェントへの指示と引き継ぎ)に従います。
 
 ## 改善を定期実行する
 
@@ -301,9 +318,9 @@ hook を切るには、`.rein.json`に`"commitHook": false`を書きます。rep
 対象の package 直下で、目的とエージェントに合わせて次のうち 1 行を実行します。`tests` は mutation を接続してから、対象と除外を Git の pathspec で指定します。`lint` は単独で使えます。
 
 ```sh
-bun scripts/rein/runtime.mjs improve run tests --module 'src/*.ts' --module ':!*.test.ts' -- claude -p --permission-mode bypassPermissions
-bun scripts/rein/runtime.mjs improve run tests --module 'src/*.ts' --module ':!*.test.ts' -- codex exec --sandbox danger-full-access
-bun scripts/rein/runtime.mjs improve run lint -- claude -p --permission-mode bypassPermissions
+rein improve run tests --module 'src/*.ts' --module ':!*.test.ts' -- claude -p --permission-mode bypassPermissions
+rein improve run tests --module 'src/*.ts' --module ':!*.test.ts' -- codex exec --sandbox danger-full-access
+rein improve run lint -- claude -p --permission-mode bypassPermissions
 ```
 
 ## 更新する
@@ -330,14 +347,14 @@ agy では、clone を新しくしてから、導入のときと同じコマン�
 
 ```bash
 git -C ./rein pull
-agy plugin install ./rein/plugins/rein
+agy plugin install ./rein
 ```
 
 更新で hook の定義か同梱のスクリプトが変わると、Codex はその hook の承認を求めます。hook を使う場合は、起動時に`/hooks`を開くよう警告が出たら、導入のときと同じ操作で承認し直します。承認し直すまで、hook は動きません。
 
-プラグインを更新しても、対象 repo の`scripts/rein/`は古いバージョンのままです。対象 repo で`setup-rein`スキルを呼び、導入済みの実行部の更新を頼みます。スキルは[`apply --update`](plugins/rein/skills/setup-rein/SKILL.md#導入済みのファイルを更新する)を実行し、`package.json`の scripts との差分を表示します。
+[CLI の導入方法](#cli-を用意する)に合わせて、開発依存のコミット指定と lockfile、または共有 checkout を更新します。プラグインの更新は別に行います。
 
-Vitest を使う既存のプロジェクトでは、表示された差分を確認し、`check:affected`・`check:classification`・`mutation` の `node scripts/rein/runtime.mjs` を `bun --no-env-file scripts/rein/runtime.mjs` に替えます。`apply --update` は `package.json` を変更しません。CI と定期実行でも rein の起動に Bun を使い、プロジェクトの Node.js 指定は維持します。
+旧版から移行するときは、対象 package で `rein setup apply --update --repo "$PWD"` を実行し、表示された差分に従って scripts を変更します。`apply --update` はファイルを変更しません。`bun scripts/rein/runtime.mjs affected` などは `rein affected` に替えます。CI・定期実行も確認し、プロジェクトの Node.js 指定は維持します。旧 `scripts/rein/` は手編集の有無と参照が残っていないことを確認してから削除してください。
 
 0.6.4 以前の`mutation.md`の例に沿って、エージェントの出力の`improve-tests: exit`か`improve-lint: exit`の行を読む shell で CI を組んだ対象 repo は、更新の後、その CI が常に非ゼロで終わります。改善の手順は、終わり方を最後の行に書かず、`improve finish`で渡すようになったためです。CI のコマンドを、[定期実行の手順](#改善を定期実行する)の`improve run`の形へ替えます。
 
@@ -350,10 +367,10 @@ CIは `proofs/*.lean` のモデルを検証します。`bun run check`は`models
 | `src/` | CLI と実行部の正本 |
 | `models/` | Quint のモデル。依存記録の規則を、`check:affected`の複数回の実行と、その間の編集と commit で試す |
 | `tests/` | テスト。直下に`<対象>.test.ts`を置く |
-| `scripts/` | 生成（`build.ts`）や lint のスクリプト。`rein/`はこの repo へ`apply`で配置した導入版 |
-| `plugins/rein/` | プラグイン。スキルの`scripts/`は生成物 |
+| `bin/rein` | Home Repo と単独利用で共通の CLI |
+| `hooks/` と `skills/` | プラグインの hook 定義とスキル |
 
-正本やプラグインの版を変えたら `bun run build:rein` で同梱版と導入版を再生成し、`bun run check` で検査します。リリース時は同じ PR で `plugins/rein/.claude-plugin/plugin.json` の `version` と[変更履歴](CHANGELOG.md)を更新します。
+`bun run check` で検査します。リリース時は同じ PR で `package.json` と `.claude-plugin/plugin.json` の `version` と[変更履歴](CHANGELOG.md)を更新します。
 
 テストを個別に実行するには `bun test ./tests/<ファイル名>` を使います。
 

@@ -4,10 +4,9 @@ import { dirname, join } from 'node:path';
 import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { createRequire } from 'node:module';
-import { pathToFileURL, fileURLToPath } from 'node:url';
+import { pathToFileURL } from 'node:url';
 import { readObject, assertObject, assertStringArray, versionAtLeast } from './values.ts';
 import { isAssurance, readConfig, repoPath, type FeedbackConfig } from './config.ts';
-import { runtimePath } from './installed.ts';
 import { runSelection, selectQuality, type QualityRunInput } from './selection.ts';
 import type { Run } from './command.ts';
 
@@ -52,7 +51,7 @@ async function reachByImportGraphAndRecords(
     );
     return files;
   };
-  const fileNoTestImports = runtimePath;
+  const fileNoTestImports = '.rein-records/no-test-imports';
   const testsWithoutRecords = new Set(
     recordsEnabled ? await query([fileNoTestImports], 'records') : [],
   );
@@ -154,7 +153,17 @@ function selectVitest(ctx: QualityRunInput) {
           join(dir, 'input.json'),
           JSON.stringify({ inside, outside, quality: ctx.quality }),
         );
-        await ctx.run(['node', fileURLToPath(import.meta.url), 'vitest-graph', dir], {
+        const {
+          outputs: [graph],
+        } = await Bun.build({
+          entrypoints: [join(import.meta.dir, 'vitest-graph.ts')],
+          target: 'node',
+          format: 'esm',
+          minify: { whitespace: true, syntax: true },
+        });
+        assert(graph);
+        await ctx.run(['node', '--input-type=module', '-e', await graph.text(), dir], {
+          displayedArgv: ['node', 'vitest-graph', dir],
           cwd: ctx.root,
           stdout: 'ignore',
         });

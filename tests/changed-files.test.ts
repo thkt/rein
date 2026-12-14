@@ -13,14 +13,13 @@ import {
   run,
   type Fixture,
 } from './support/rein-batch.ts';
-import { mutatorVersion, useGeneratedSkill } from './support/rein-skill.ts';
+import { mutatorVersion } from './support/rein-skill.ts';
 import { isStringArray } from './support/json.ts';
 import { commitFixture, git } from './support/runner-affected.ts';
 import { expectFailure, expectSuccess } from './support/command-exit.ts';
 import { useDefaultTimeout } from './support/default-timeout.ts';
 
 useDefaultTimeout();
-useGeneratedSkill();
 
 const argsPrintingCommandSource =
   "console.log('ARGS:' + JSON.stringify(process.argv.slice(2))); process.exit(Number(process.env.RECORD_EXIT ?? 0));\n";
@@ -34,11 +33,9 @@ const changedFiles = {
     devDependencies: { '@mizchi/mutator': mutatorVersion },
     scripts: {
       check: 'bun test ./test',
-      'lint:feedback':
-        'bun scripts/rein/runtime.mjs changed --ext .ts,.tsx -- bun tools/record-args.ts --max-warnings 0',
+      'lint:feedback': 'rein changed --ext .ts,.tsx -- bun tools/record-args.ts --max-warnings 0',
       'feedback:both': 'bun run check:affected && bun run lint:feedback',
-      'lint:head':
-        'bun scripts/rein/runtime.mjs changed --base HEAD --ext .tsx -- bun tools/record-args.ts',
+      'lint:head': 'rein changed --base HEAD --ext .tsx -- bun tools/record-args.ts',
     },
   }),
   'tools/record-args.ts': argsPrintingCommandSource,
@@ -75,7 +72,7 @@ function changed(f: Fixture, args: string[], env: NodeJS.ProcessEnv = {}) {
   return run(
     f,
     [
-      'scripts/rein/runtime.mjs',
+      join(import.meta.dir, '../src/runtime.ts'),
       'changed',
       ...args,
       '--',
@@ -125,7 +122,7 @@ test('分岐点以降に変更した実在ファイルを渡し、--extの複数
       'src/staged.tsx',
       'src/新しい file.ts',
     ]);
-    expectOutputToContain(launchedWithoutPackageScript, '再実行: bun ', 'runtime.mjs changed -- ');
+    expectOutputToContain(launchedWithoutPackageScript, '再実行: bun ', 'runtime.ts changed -- ');
     expectOutputNotToContain(launchedWithoutPackageScript, '再実行: bun run', '比較元:');
     for (const args of [['--ext', 'tsx'], ['--ext=.tsx']]) {
       const narrowed = expectSuccess(changed(f, args));
@@ -154,32 +151,23 @@ test('分岐点以降に変更した実在ファイルを渡し、--extの複数
   });
 }, 60000);
 
-test('Vitestのrepoと同じく実行部をNode.jsで起動しても、変更したファイルをコマンドへ渡す', async () => {
+test('PATHのreinからchangedを起動しても、変更したファイルをコマンドへ渡す', async () => {
   await fixture(changedFiles, async (f) => {
     await installOnMainThenChangeWorkBranchInEveryWay(f);
-    const changedParsedByNodeParseArgs = (options: string[]) => {
+    const changedByCLI = (options: string[]) => {
       const spawned = spawnSync(
-        'node',
-        [
-          'scripts/rein/runtime.mjs',
-          'changed',
-          ...options,
-          '--',
-          process.execPath,
-          'tools/record-args.ts',
-        ],
+        'rein',
+        ['changed', ...options, '--', process.execPath, 'tools/record-args.ts'],
         { cwd: f.repo, encoding: 'utf8', timeout: 30000, env: baseEnv(f) },
       );
       return { code: spawned.status, output: spawned.stdout + spawned.stderr };
     };
-    const result = expectSuccess(changedParsedByNodeParseArgs(['--ext', '.tsx']));
+    const result = expectSuccess(changedByCLI(['--ext', '.tsx']));
     expect(executedArgs(result.output), result.output).toEqual(['src/staged.tsx']);
-    const overridden = expectSuccess(
-      changedParsedByNodeParseArgs(['--base', 'HEAD', '--ext', '.ts']),
-    );
+    const overridden = expectSuccess(changedByCLI(['--base', 'HEAD', '--ext', '.ts']));
     expect(overridden.output).toContain('比較元: HEAD（実行時の指定）');
     expect(executedArgs(overridden.output), overridden.output).toEqual(uncommittedTypeScriptPaths);
-    const valueless = expectFailure(changedParsedByNodeParseArgs(['--base']));
+    const valueless = expectFailure(changedByCLI(['--base']));
     expect(valueless.output).toContain('--baseには参照を指定してください: --base');
     expect(executedArgs(valueless.output), valueless.output).toBeUndefined();
   });
@@ -230,7 +218,7 @@ test('対象のファイルが0件なら、コマンドを実行せず終了0に
     expect(clean.output).toContain(unspecifiedBaseShownBecauseNothingIsTargeted);
 
     const withBaseAppendedAfterScriptName = run(f, [
-      'scripts/rein/runtime.mjs',
+      join(import.meta.dir, '../src/runtime.ts'),
       'changed',
       '--',
       process.execPath,
@@ -274,7 +262,7 @@ test('--baseで比較元を指定すれば、その実行だけ、指定した�
     const overridden = expectSuccess(changed(f, ['--base', 'HEAD']));
     expect(executedArgs(overridden.output), overridden.output).toEqual(uncommitted);
     expect(overridden.output).toContain('比較元: HEAD（実行時の指定）');
-    const launchedCommandShownAsRerunKeepingSameBase = 'runtime.mjs changed --base HEAD -- ';
+    const launchedCommandShownAsRerunKeepingSameBase = 'runtime.ts changed --base HEAD -- ';
     expect(overridden.output).toContain(launchedCommandShownAsRerunKeepingSameBase);
     const assigned = expectSuccess(changed(f, ['--base=HEAD']));
     expect(executedArgs(assigned.output), assigned.output).toEqual(uncommitted);
@@ -301,7 +289,7 @@ test('--baseで比較元を指定すれば、その実行だけ、指定した�
     expect(fromScriptWritingBase.output).toContain('再実行: bun run lint:head');
 
     const withBaseAfterDoubleDashAsCommandArg = run(f, [
-      'scripts/rein/runtime.mjs',
+      join(import.meta.dir, '../src/runtime.ts'),
       'changed',
       '--ext',
       '.ts',
@@ -354,7 +342,7 @@ test('REIN_BASEで比較元を指定すれば、changedはその参照からの�
     const specified = expectSuccess(changed(f, ['--ext', '.ts'], { REIN_BASE: 'HEAD' }));
     expect(executedArgs(specified.output), specified.output).toEqual(uncommittedTypeScriptPaths);
     expect(specified.output).toContain('比較元: HEAD（REIN_BASEの指定）');
-    expect(specified.output).toMatch(/再実行: REIN_BASE=HEAD bun \S+runtime\.mjs changed /);
+    expect(specified.output).toMatch(/再実行: REIN_BASE=HEAD bun \S+runtime\.ts changed /);
 
     const script = expectSuccess(run(f, ['run', 'lint:feedback'], { REIN_BASE: 'HEAD' }));
     expect(script.output).toContain('再実行: REIN_BASE=HEAD bun run lint:feedback');
@@ -378,7 +366,7 @@ test('REIN_BASEで比較元を指定すれば、changedはその参照からの�
     const inherited = run(
       f,
       [
-        'scripts/rein/runtime.mjs',
+        join(import.meta.dir, '../src/runtime.ts'),
         'changed',
         '--ext',
         '.tsx',
@@ -477,10 +465,10 @@ test('--baseに指定した参照とHEADに分岐点がなければ、コマン�
 test('lintとformatのscriptがあっても、起動したscriptの名前を再実行として案内する', async () => {
   const scripts = {
     check: 'bun test ./test',
-    'lint:feedback': 'bun scripts/rein/runtime.mjs changed -- bun tools/record-args.ts lint',
-    'format:feedback': 'bun scripts/rein/runtime.mjs changed -- bun tools/record-args.ts format',
+    'lint:feedback': 'rein changed -- bun tools/record-args.ts lint',
+    'format:feedback': 'rein changed -- bun tools/record-args.ts format',
     'check:changed': 'echo unrelated',
-    'lint:quoted': 'bun "scripts/rein/runtime.mjs" changed -- bun tools/record-args.ts quoted',
+    'lint:quoted': '"rein" changed -- bun tools/record-args.ts quoted',
   };
   const both = {
     ...changedFiles,
@@ -501,7 +489,7 @@ test('lintとformatのscriptがあっても、起動したscriptの名前を再�
     expect(quoted.output).toContain('再実行: bun run lint:quoted');
 
     const launchedWithoutPackageScript = run(f, [
-      'scripts/rein/runtime.mjs',
+      join(import.meta.dir, '../src/runtime.ts'),
       'changed',
       '--',
       process.execPath,
@@ -510,7 +498,7 @@ test('lintとformatのscriptがあっても、起動したscriptの名前を再�
     ]);
     expect(launchedWithoutPackageScript.code, launchedWithoutPackageScript.output).toBe(0);
     expect(launchedWithoutPackageScript.output).toMatch(
-      /再実行: bun \S+runtime\.mjs changed -- \S+ tools\/record-args\.ts 'two words'\n/,
+      /再実行: bun \S+runtime\.ts changed -- \S+ tools\/record-args\.ts 'two words'\n/,
     );
     expect(launchedWithoutPackageScript.output).not.toContain('再実行: bun run');
   });
@@ -535,7 +523,7 @@ test('changedは--extの値の欠落を--baseのエラーと区別し、不正�
     const base = '--baseには参照を指定してください';
     const ext = '--extには拡張子をカンマ区切りで指定してください';
     const reject = (args: string[], diagnostic: string) => {
-      const result = run(f, ['scripts/rein/runtime.mjs', 'changed', ...args]);
+      const result = run(f, [join(import.meta.dir, '../src/runtime.ts'), 'changed', ...args]);
       expect(result.code, JSON.stringify({ args, output: result.output })).toBe(1);
       expect(result.output, JSON.stringify(args)).toContain(diagnostic);
     };

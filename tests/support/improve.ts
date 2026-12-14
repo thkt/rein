@@ -102,7 +102,7 @@ export async function fakeAgent(f: Fixture) {
 import { spawnSync } from 'node:child_process';
 writeFileSync(${JSON.stringify(log)}, JSON.stringify(process.argv.slice(2)));
 for (const args of JSON.parse(process.env.AGENT_FINISH ?? '[]')) {
-  spawnSync(process.execPath, ['scripts/rein/runtime.mjs', 'improve', 'finish', ...args], {
+  spawnSync(process.execPath, [${JSON.stringify(join(import.meta.dir, '../../src/runtime.ts'))}, 'improve', 'finish', ...args], {
     encoding: 'utf8',
   });
 }

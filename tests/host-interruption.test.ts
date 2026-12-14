@@ -7,11 +7,9 @@ import {
 } from './support/rein-cancellation.ts';
 import { config, files, header, run, seededFixture } from './support/rein-batch.ts';
 import { expectSuccess } from './support/command-exit.ts';
-import { useGeneratedSkill } from './support/rein-skill.ts';
 import { useDefaultTimeout } from './support/default-timeout.ts';
 
 useDefaultTimeout();
-useGeneratedSkill();
 
 test('ホストがプロセスグループを強制終了しても、Bunのleaderとworkerが残らず、次の実行は関連選択へ戻る', async () => {
   await seededFixture(

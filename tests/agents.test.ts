@@ -1,12 +1,11 @@
 import { expect, test } from 'bun:test';
 import { files, fixture, runSetup as run, setup, snapshot } from './support/rein-batch.ts';
 import type { Fixture } from './support/rein-batch.ts';
-import { mutatorVersion, useGeneratedSkill } from './support/rein-skill.ts';
+import { mutatorVersion } from './support/rein-skill.ts';
 import { expectSuccess } from './support/command-exit.ts';
 import { useDefaultTimeout } from './support/default-timeout.ts';
 
 useDefaultTimeout();
-useGeneratedSkill();
 
 function apply(f: Fixture) {
   return run(f, [setup, 'apply', '--repo', f.repo, '--feedback-command', 'bun run check:affected']);

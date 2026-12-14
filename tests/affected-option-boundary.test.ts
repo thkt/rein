@@ -13,7 +13,7 @@ for (const [option, ...rest] of [
   test(`--base直後の${option}を後続の比較元にかかわらず設定を読む前に拒否する`, () => {
     const result = spawnSync(
       process.execPath,
-      [join(import.meta.dir, '../scripts/rein/runtime.mjs'), 'affected', '--base', option, ...rest],
+      [join(import.meta.dir, '../src/runtime.ts'), 'affected', '--base', option, ...rest],
       { cwd: import.meta.dir, encoding: 'utf8' },
     );
     expect(result.status).toBe(1);

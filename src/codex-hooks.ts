@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { normalize } from 'node:path';
 import { createInterface } from 'node:readline';
 import { Readable } from 'node:stream';
-import manifest from '../plugins/rein/hooks/hooks.json';
+import manifest from '../hooks/hooks.json' with { type: 'json' };
 import { assertObject, isRecord, nonblank } from './values.ts';
 
 const pluginId = 'rein@rein';
@@ -56,16 +56,8 @@ function projectHooks(entry: Metadata) {
 
 function matchesCommand(command: string, path: string, event: Event) {
   const root = path.slice(0, -'/hooks/hooks.json'.length);
-  const script = root + '/hooks/commit-hook.mjs';
   const template = manifest.hooks[event][0]?.hooks[0]?.command;
-  return (
-    command === template?.replaceAll('${CLAUDE_PLUGIN_ROOT}', () => root) ||
-    ['bun', 'bun --no-env-file'].some(
-      (runtime) =>
-        command === runtime + ' "' + script + '"' ||
-        (/^[\p{L}\p{M}\p{N}._@%+,=:/-]+$/u.test(script) && command === runtime + ' ' + script),
-    )
-  );
+  return command === template?.replaceAll('${CLAUDE_PLUGIN_ROOT}', () => root);
 }
 
 function identify(
