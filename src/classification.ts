@@ -172,17 +172,14 @@ export async function classification(root: string, config: FeedbackConfig, run: 
   }
   const assurance = new Set(config.assurance);
   assert(assurance.size === config.assurance.length, 'assurance指定が重複しています');
-  assert(
-    [...assurance].every((path) => inExpected.has(path)),
-    'assuranceに存在しないテストか集合外の指定があります',
-  );
+  assert(assurance.isSubsetOf(inExpected), 'assuranceに存在しないテストか集合外の指定があります');
   assert(
     config.dependencies.every((item) => item.tests.every((path) => inExpected.has(path))),
     '依存対応に集合外のテストがあります',
   );
   return {
     all: expected,
-    quality: expected.filter((path) => !assurance.has(path)),
+    quality: [...inExpected.difference(assurance)],
     assurance: [...assurance],
   };
 }

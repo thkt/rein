@@ -364,7 +364,7 @@ async function compareTests(root: string, argv: string[]) {
     });
     const { suites } = readBunSuites(readJunit(report), root);
     const listed = new Set(all);
-    const missing = all.filter((path) => !suites.has(path));
+    const missing = [...listed.difference(suites)];
     const extra = [...suites.keys()].filter((path) => !listed.has(path)).sort();
     console.log(JSON.stringify({ missing, extra }));
     process.exitCode = missing.length + extra.length === 0 ? 0 : 1;

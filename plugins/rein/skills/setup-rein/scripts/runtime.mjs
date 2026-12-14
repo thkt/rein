@@ -388,7 +388,7 @@ function isFile(path) {
 }
 function relativeInside(root, absolute) {
   const local = relative(root, absolute);
-  return local === ".." || local.startsWith(`..${sep}`) || isAbsolute2(local) ? undefined : local.split(sep).join("/");
+  return local === ".." || local.startsWith(`..${sep}`) || isAbsolute2(local) ? undefined : local.replaceAll(sep, "/");
 }
 function repoPath(root, path) {
   const absolute = resolve2(root, path);
@@ -422,7 +422,7 @@ function nearestLockfiles(root, top, ancestor) {
   for (let directory = root;; directory = dirname3(directory)) {
     const files = Object.entries(names).flatMap(([manager, name]) => {
       const absolute = join4(directory, name);
-      const path = relative2(root, absolute).split(sep2).join("/");
+      const path = relative2(root, absolute).replaceAll(sep2, "/");
       const found = directory !== root && ancestor ? ancestor(manager, path) : existsSync3(absolute);
       return found ? [{ manager, path }] : [];
     });
@@ -929,11 +929,11 @@ async function classification(root, config, run) {
   }
   const assurance = new Set(config.assurance);
   assert6(assurance.size === config.assurance.length, "assurance指定が重複しています");
-  assert6([...assurance].every((path) => inExpected.has(path)), "assuranceに存在しないテストか集合外の指定があります");
+  assert6(assurance.isSubsetOf(inExpected), "assuranceに存在しないテストか集合外の指定があります");
   assert6(config.dependencies.every((item) => item.tests.every((path) => inExpected.has(path))), "依存対応に集合外のテストがあります");
   return {
     all: expected,
-    quality: expected.filter((path) => !assurance.has(path)),
+    quality: [...inExpected.difference(assurance)],
     assurance: [...assurance]
   };
 }
@@ -1838,12 +1838,12 @@ function batchRecorder({ root, config }, previous) {
     if (results === undefined) {
       return;
     }
-    const loaded = [...results.keys()].every((file) => recorded.has(file));
+    const loaded = results.keys().every((file) => recorded.has(file));
     const complete = partial || results.size === candidates.size;
     if (code === 0) {
       assert11(loaded && recorded.size === results.size, "読み込んだテストとJUnitのファイル集合が一致しません");
       assert11(complete, "指定したテストの結果が欠落しています");
-    } else if (!loaded || !complete || ![...results.values()].some((result) => result.failed)) {
+    } else if (!loaded || !complete || !results.values().some((result) => result.failed)) {
       return;
     }
     const update = (file) => {

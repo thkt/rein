@@ -47,7 +47,9 @@ function bunTestIn(repo: string, args: string[], bunOptions?: string) {
   expect(result.error, output).toBeUndefined();
   return {
     output,
-    failed: [...output.matchAll(/^\(fail\) (\S+) /gm)].map(([, name]) => String(name)).toSorted(),
+    failed: Array.from(output.matchAll(/^\(fail\) (\S+) /gm), ([, name]) =>
+      String(name),
+    ).toSorted(),
     passed: Number(/^ (\d+) pass$/m.exec(output)?.[1]),
   };
 }

@@ -32,7 +32,7 @@ export function detectPackageManager(
   let where = '';
   let inherited: Inherited | undefined;
   if (directory !== root && files.length) {
-    const local = relative(root, directory).split(sep).join('/');
+    const local = relative(root, directory).replaceAll(sep, '/');
     source = local + '/package.json';
     const manifest = join(directory, 'package.json');
     declared = undefined;

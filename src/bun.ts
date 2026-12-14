@@ -59,7 +59,7 @@ function batchRecorder(
     if (results === undefined) {
       return undefined;
     }
-    const loaded = [...results.keys()].every((file) => recorded.has(file));
+    const loaded = results.keys().every((file) => recorded.has(file));
     const complete = partial || results.size === candidates.size;
     if (code === 0) {
       assert(
@@ -67,7 +67,7 @@ function batchRecorder(
         '読み込んだテストとJUnitのファイル集合が一致しません',
       );
       assert(complete, '指定したテストの結果が欠落しています');
-    } else if (!loaded || !complete || ![...results.values()].some((result) => result.failed)) {
+    } else if (!loaded || !complete || !results.values().some((result) => result.failed)) {
       return undefined;
     }
     const update = (file: string): FileUpdate => {

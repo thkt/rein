@@ -167,7 +167,7 @@ export function relativeInside(root: string, absolute: string): string | undefin
   const local = relative(root, absolute);
   return local === '..' || local.startsWith(`..${sep}`) || isAbsolute(local)
     ? undefined
-    : local.split(sep).join('/');
+    : local.replaceAll(sep, '/');
 }
 
 export function repoPath(root: string, path: string): string {

@@ -61,7 +61,7 @@ test('プラグインのhooks.jsonは、Bashの前と後と失敗の後にhooks/
     expect(commands[0].timeout, event).toBe(600);
     expect(commands[0].onFailure, event).toBe('block');
     const command = String(commands[0].command);
-    const scripts = [...command.matchAll(/"\$\{CLAUDE_PLUGIN_ROOT\}\/([^"]+)"/g)].map((match) =>
+    const scripts = Array.from(command.matchAll(/"\$\{CLAUDE_PLUGIN_ROOT\}\/([^"]+)"/g), (match) =>
       String(match[1]),
     );
     expect(new Set(scripts), event).toEqual(new Set(['hooks/commit-hook.mjs']));
@@ -91,7 +91,7 @@ test('mutationは一覧・鍵指定・比較の使い方を表示する', async 
     env: envWithoutOuterRecorder(),
   });
   expect(usage.status).toBe(1);
-  const forms = [...usage.stderr.matchAll(/「(mutation [^」]+)」/g)].map((match) =>
+  const forms = Array.from(usage.stderr.matchAll(/「(mutation [^」]+)」/g), (match) =>
     String(match[1]),
   );
   expect(forms, usage.stderr).toEqual([

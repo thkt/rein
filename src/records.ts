@@ -111,7 +111,7 @@ function readDependencyRecords(
 export function recordedInputs(root: string) {
   const loaded = readDependencyRecords(root);
   return loaded.kind === 'valid'
-    ? new Set([...loaded.entries.values()].flatMap(({ inputs }) => Object.keys(inputs)))
+    ? new Set(loaded.entries.values().flatMap(({ inputs }) => Object.keys(inputs)))
     : undefined;
 }
 
