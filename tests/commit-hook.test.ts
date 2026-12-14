@@ -1175,3 +1175,28 @@ test('Home Repoからcdしてスクリプトがcommitした場合は移動先だ
     ]);
   });
 });
+
+test('サブシェルやpushdで移動したcommitはHome Repoを検査せず手動検査を案内する', async () => {
+  await homeFixture(async (home, app) => {
+    await change(app);
+    for (const command of [
+      '(cd ../app && git commit -m x)',
+      'pushd ../app && git commit -m x',
+      'bash -c "cd ../app && git commit"',
+    ]) {
+      const result = beforeBash(home, command);
+      expect(result.ran, command).toEqual([]);
+      expect(skipNotice(result.stdout)).toContain('check:feedback');
+      expect(
+        runHook(home, command, { event: 'PostToolUse', session: firstSession }).stdout,
+      ).toContain('check:feedback');
+    }
+  });
+});
+test('同じ移動先をcdとgitの異なる表記で指定しても事前検査は1回だけ行う', async () => {
+  await homeFixture(async (home, app) => {
+    await change(app);
+    const command = 'git -C ../app/ commit -m x && cd ../app && git commit --amend';
+    expect(beforeBash(home, command).ran).toEqual([app.repo]);
+  });
+});

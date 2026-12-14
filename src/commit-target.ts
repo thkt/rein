@@ -1,3 +1,5 @@
+import { realpathSync } from 'node:fs';
+import { tryRead } from './values.ts';
 import { isAbsolute, resolve } from 'node:path';
 
 function withoutHereDocs(command: string) {
@@ -45,6 +47,7 @@ function literal(word: string | undefined) {
 function changeDirectory(cwd: string | undefined, words: string[], separator: string) {
   const path = literal(words[1]);
   if (
+    words[0] !== 'cd' ||
     cwd === undefined ||
     path === undefined ||
     path.startsWith('-') ||
@@ -69,6 +72,22 @@ function gitTarget(cwd: string | undefined, args: string[]) {
   return { directory, direct: args[0] === 'commit' };
 }
 
+function indirectMove(words: string[]) {
+  const [program = '', ...args] = words;
+  if (!/(?:^|\/)(?:bash|zsh|sh|dash)$/.test(program)) {
+    return false;
+  }
+  const script = args.join(' ');
+  return /\b(?:cd|pushd|popd)\b|\bgit\s+-C\b/.test(script) && /\bcommit\b/.test(script);
+}
+
+function differentDirectory(selected: string | undefined, directory: string) {
+  if (selected === undefined || selected === directory) {
+    return false;
+  }
+  return tryRead(() => realpathSync(selected) === realpathSync(directory)) !== true;
+}
+
 function commandTarget(cwd: string | undefined, words: string[]) {
   const [program, ...args] = words;
   if (program === 'git') {
@@ -83,8 +102,8 @@ function commandTarget(cwd: string | undefined, words: string[]) {
       return { directory: redirected ? undefined : target.directory, direct: false };
     }
   }
-  if (cwd === undefined && words.some((word) => /\bgit\s+commit\b/.test(word))) {
-    return { directory: cwd, direct: false };
+  if (indirectMove(words) || (cwd === undefined && /\bgit\s+commit\b/.test(words.join(' ')))) {
+    return { directory: undefined, direct: false };
   }
   return undefined;
 }
@@ -104,7 +123,7 @@ export function commitTarget(cwd: string, command: string) {
   let direct = false;
   for (const { words, separator } of commands(command)) {
     const redirected = stripAssignments(words);
-    if (words[0] === 'cd') {
+    if (/^\(*(?:cd|pushd|popd)$/.test(words[0] ?? '')) {
       current = changeDirectory(current, words, separator);
       continue;
     }
@@ -112,10 +131,7 @@ export function commitTarget(cwd: string, command: string) {
     if (!target) {
       continue;
     }
-    if (
-      target.directory === undefined ||
-      (selected !== undefined && selected !== target.directory)
-    ) {
+    if (target.directory === undefined || differentDirectory(selected, target.directory)) {
       return undefined;
     }
     selected = target.directory;
