@@ -7,7 +7,7 @@ import {
 import { expectOutputToContain } from './support/command-output.ts';
 import { expect, test } from 'bun:test';
 import { existsSync } from 'node:fs';
-import { appendFile, mkdir, writeFile } from 'node:fs/promises';
+import { appendFile, mkdir, readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import {
   cliFiles,
@@ -287,13 +287,70 @@ test('空の比較元、存在しない参照、除外やオプションの指�
   });
 });
 
-test('check:affectedは--base以外の引数を読まず、--base=<参照>の形も受け取る', async () => {
+const helpOptions = ['-h', '--help'];
+const unsupportedOptions = ['--dry-run', '--list', '--version', '-V', '--explan', '--audit=false'];
+
+test('check:affectedは設定がなくても使用法か未対応のオプションを示す', async () => {
+  await fixture({ 'package.json': '{}' }, (f) => {
+    const runtime = join(import.meta.dir, '../scripts/rein/runtime.mjs');
+    for (const option of helpOptions) {
+      const { stdout } = expectSuccess(run(f, [runtime, 'affected', option]));
+      expect(stdout).toContain('使い方');
+      expect(stdout).toContain('check:affected');
+      const words = stdout.split(/[\s,]+/);
+      for (const flag of [...helpOptions, '--base', '--audit', '--explain']) {
+        expect(words).toContain(flag);
+      }
+    }
+    for (const option of unsupportedOptions) {
+      const { stderr } = expectFailure(run(f, [runtime, 'affected', option]));
+      expect(stderr).toContain(option);
+    }
+    return Promise.resolve();
+  });
+});
+
+function trace(step: string) {
+  return `if (process.env.AFFECTED_STEPS) require('node:fs').appendFileSync(process.env.AFFECTED_STEPS, '${step}\\n');\n`;
+}
+
+test('check:affectedはヘルプと未対応のオプションで収集、prepare、テストを実行しない', async () => {
+  await installedFixture(
+    {
+      ...files,
+      '.rein.json': JSON.stringify({
+        ...config,
+        prepare: [process.execPath, 'scripts/prepare.ts'],
+      }),
+      'scripts/collect.ts': trace('collect') + files['scripts/collect.ts'],
+      'scripts/prepare.ts': trace('prepare'),
+      'test/a.test.ts': header + `test('a', () => { ${trace('test')} });\n`,
+    },
+    async (f) => {
+      await appendFile(join(f.repo, 'test/a.test.ts'), '\n');
+      const env = { AFFECTED_STEPS: join(f.signalsOutsideRepo, 'steps') };
+      for (const option of [...helpOptions, ...unsupportedOptions]) {
+        const result = run(f, ['run', 'check:affected', option], env);
+        expect(existsSync(env.AFFECTED_STEPS), result.output).toBe(false);
+        expect(result.code, result.output).toBe(helpOptions.includes(option) ? 0 : 1);
+      }
+      expectSuccess(run(f, ['run', 'check:affected'], env));
+      expect(await readFile(env.AFFECTED_STEPS, 'utf8')).toBe('collect\nprepare\ntest\n');
+    },
+  );
+});
+
+test('check:affectedは位置引数を無視し、最後の--baseを使う', async () => {
   await installedFixture(selection, async (f) => {
     await recordEveryQuality(f, 'quality全件の理由: 未追跡: seed.txt', {});
     await writeFile(join(f.repo, 'src/imported.ts'), 'export const value = 2;\n');
-    const ignored = expectSuccess(
+    const rejected = expectFailure(
       run(f, ['run', 'check:affected', 'src/imported.ts', '--verbose']),
     );
+    expect(rejected.stderr).toMatch(/^rein未完了: .*--verbose$/m);
+    expect(rejected.output).not.toMatch(/収集: |IMPORT_RAN|FILE_RAN|UNRELATED_RAN/);
+
+    const ignored = expectSuccess(run(f, ['run', 'check:affected', 'src/imported.ts']));
     expect(ignored.output).toContain('quality選択: 1');
     expect(ignored.output).not.toContain('比較元:');
 

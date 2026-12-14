@@ -246,7 +246,9 @@ function settledValue<T>(result: PromiseSettledResult<T>) {
   return result.value;
 }
 
-async function affected(root: string, args: string[]) {
+const affectedOptions = new Set(['--', '--base', '--audit', '--explain']);
+
+async function runAffected(root: string, args: string[]) {
   const option = baseOverride(args);
   const full = runtimeFull();
   const flags = { audit: args.includes('--audit'), explain: args.includes('--explain') };
@@ -404,7 +406,32 @@ const operations: Record<Operation | 'improve', (root: string, args: string[]) =
         : `分類: all ${classes.all.length}件、quality ${classes.quality.length}件、assurance ${classes.assurance.length}件（パスの一覧: ${retryCommand(root, 'classification', ['--json'])}）`,
     );
   },
-  affected,
+  async affected(root, args) {
+    if (args.includes('-h') || args.includes('--help')) {
+      console.log(`使い方: ${targetPackageManager} run check:affected${argumentSeparator[targetPackageManager]} [オプション]
+
+  -h, --help       この一覧を表示します
+  --base <参照>    比較元を指定します（--base=<参照>も可）
+  --audit          選択外のテストも実行し、選択漏れを調べます（Bun専用）
+  --explain        テストを選んだ理由と所要時間を表示します（Bun専用）`);
+      return;
+    }
+    for (const [index, arg] of args.entries()) {
+      if (
+        arg.startsWith('-') &&
+        arg.length > 1 &&
+        !affectedOptions.has(arg) &&
+        !arg.startsWith('--base=')
+      ) {
+        assert.fail(
+          args[index - 1] === '--base'
+            ? `--baseに指定した参照をGitのcommitとして読めません: ${arg}`
+            : `check:affectedの未対応のオプション: ${arg}`,
+        );
+      }
+    }
+    await runAffected(root, args);
+  },
   changed: runOnChanged,
   async mutation(root, args) {
     const request = mutationRequest(args);
