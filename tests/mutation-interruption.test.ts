@@ -151,7 +151,7 @@ for (const signal of ['SIGHUP', 'SIGTERM', 'SIGINT'] as const) {
       const bin = await nodeAndGitOnly(f);
       await cancelDuringMutants(
         f,
-        [join(bin, 'node'), 'scripts/rein/runtime.mjs', 'mutation', 'src/flag.ts'],
+        [process.execPath, '--no-env-file', 'scripts/rein/runtime.mjs', 'mutation', 'src/flag.ts'],
         signal,
         { PATH: bin },
       );

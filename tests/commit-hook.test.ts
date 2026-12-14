@@ -15,6 +15,7 @@ import {
 import { writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
+import manifest from '../plugins/rein/hooks/hooks.json';
 import { generateCommitHook } from '../scripts/build.ts';
 import { baseEnv, fixture, git } from './support/runner-affected.ts';
 import type { Fixture } from './support/runner-affected.ts';
@@ -24,10 +25,10 @@ import { useDefaultTimeout } from './support/default-timeout.ts';
 useDefaultTimeout();
 
 const hookRoot = join(tmpdir(), `commit-hook-${randomUUID()}`);
-const hookScript = join(hookRoot, 'commit-hook.mjs');
+const hookScript = join(hookRoot, 'hooks/commit-hook.mjs');
 
 beforeAll(async () => {
-  mkdirSync(hookRoot);
+  mkdirSync(dirname(hookScript), { recursive: true });
   writeFileSync(hookScript, await generateCommitHook());
 });
 
@@ -96,12 +97,22 @@ function spawnHook(
   options: { exit?: number; path?: string; length?: number; tmp?: string },
 ) {
   rmSync(markFile(f), { force: true });
-  const result = spawnSync('node', [hookScript], {
+  const event = input.hook_event_name ?? input.hookEventName;
+  const entries =
+    event === 'PostToolUse' || event === 'PostToolUseFailure'
+      ? manifest.hooks[event]
+      : manifest.hooks.PreToolUse;
+  const command = entries[0]?.hooks[0]?.command;
+  if (command === undefined) {
+    throw new Error('hook command');
+  }
+  const result = spawnSync('/bin/sh', ['-c', command], {
     input: JSON.stringify(input),
     encoding: 'utf8',
     maxBuffer: 256 * 1024 * 1024,
     env: {
       ...baseEnv(f),
+      CLAUDE_PLUGIN_ROOT: hookRoot,
       FEEDBACK_HOOK_MARK: markFile(f),
       FEEDBACK_HOOK_EXIT: String(options.exit ?? 0),
       FEEDBACK_HOOK_LENGTH: String(options.length ?? 0),
@@ -310,8 +321,7 @@ test('package managerを決められないディレクトリでは、check:feedb
 test('package managerの実行ファイルがPATHに無いと、check:feedbackを実行せず、理由を出してcommitを止めない', async () => {
   const bin = mkdtempSync(join(tmpdir(), 'commit-hook-bin-'));
   try {
-    const node = execFileSync('node', ['-p', 'process.execPath'], { encoding: 'utf8' }).trim();
-    symlinkSync(node, join(bin, 'node'));
+    symlinkSync(process.execPath, join(bin, 'bun'));
     symlinkSync(execFileSync('which', ['git'], { encoding: 'utf8' }).trim(), join(bin, 'git'));
     await fixture(
       {
@@ -690,6 +700,32 @@ test('commitHookがfalseのrepoでは、読めない書き方のcommitの後も�
     beforeBash(f);
     commitChange(f);
     expect(afterBash(f, { exit: 1 })).toEqual(noChecks);
+  });
+});
+
+test('hookはBunがなければ検査できない理由を知らせ、nodeがなくても古くてもBunでcommit前後を検査する', async () => {
+  const pkg = feedbackPackage('app');
+  pkg['app/package.json'] = JSON.stringify({
+    packageManager: 'bun@1.4.5',
+    scripts: { 'check:feedback': 'bun check.mjs' },
+  });
+  await fixture(pkg, async (f) => {
+    const path = f.signalsOutsideRepo;
+    symlinkSync(execFileSync('which', ['git'], { encoding: 'utf8' }).trim(), join(path, 'git'));
+    await change(f, 'app/change.txt');
+    const missing = beforeBash(f, 'git commit -m x', { path });
+    expect(missing.stderr).toContain('Bun');
+    expect(missing.ran).toEqual([]);
+    symlinkSync(process.execPath, join(path, 'bun'));
+    for (const withNode of [false, true]) {
+      if (withNode) {
+        symlinkSync('/usr/bin/false', join(path, 'node'));
+      }
+      await change(f, 'app/change.txt');
+      expect(beforeBash(f, 'git commit -m x', { path }).ran).toEqual([join(f.repo, 'app')]);
+      commitChange(f, 'app/change.txt');
+      expect(afterBash(f, { path }).ran).toEqual([join(f.repo, 'app')]);
+    }
   });
 });
 

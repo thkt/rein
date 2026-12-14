@@ -8,7 +8,6 @@ import { bunArgsOfGeneratedAffected, baseEnv, setup } from './rein-batch.ts';
 import type { Fixture } from './rein-batch.ts';
 
 export const affectedRuntimeArgvUnderBun = [process.execPath, ...bunArgsOfGeneratedAffected];
-export const affectedRuntimeArgvUnderNode = ['node', 'scripts/rein/runtime.mjs', 'affected'];
 
 export function applyCommand(f: Fixture) {
   return [

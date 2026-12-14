@@ -288,7 +288,7 @@ test('全件確認の記録は削除と復元を含め、最後に保存した�
               await writeFile(join(repo, file), String(value));
             }
           }
-          const state = openVerified(repo, {
+          const state = openVerified(repo, 'bun', {
             gitRootPath: repo,
             mergeBaseCommit: String(event.base),
             changedInRootAndAncestorLockfiles: [...sources, loop],

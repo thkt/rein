@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
 import { scanPaths } from './classification.ts';
 import {
   readdirSync,
@@ -12,7 +13,7 @@ import { dirname, isAbsolute, join, posix, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import type { AffectedChanges } from './changes.ts';
 import type { RecordedInputs } from './record-modules.ts';
-import { pathStat, relativeInside, repoPath } from './config.ts';
+import { type FeedbackConfig, pathStat, relativeInside, repoPath } from './config.ts';
 import {
   assertObject,
   errorMessage,
@@ -279,7 +280,11 @@ function snapshot(
 
 const verifiedVersion = 1;
 
-export function openVerified(root: string, changes: AffectedChanges) {
+export function openVerified(
+  root: string,
+  runner: FeedbackConfig['runner'],
+  changes: AffectedChanges,
+) {
   const state = tryRead(() => {
     const paths = changes.changedInRootAndAncestorLockfiles;
     const { contents, basis } = snapshot(root, changes, paths);
@@ -287,6 +292,15 @@ export function openVerified(root: string, changes: AffectedChanges) {
       const hash = contents.get(inputKey(root, path));
       return hash === undefined || hash === 'unreadable' ? [] : [[path, hash] as const];
     });
+    if (runner === 'vitest') {
+      const nodeVersion = execFileSync('node', ['--version'], {
+        cwd: root,
+        encoding: 'utf8',
+        stdio: ['ignore', 'pipe', 'ignore'],
+      }).trim();
+      assert(nodeVersion.length > 0);
+      return { readable, basis: sha256(JSON.stringify([basis, nodeVersion])) };
+    }
     return { readable, basis };
   });
   if (!state) {

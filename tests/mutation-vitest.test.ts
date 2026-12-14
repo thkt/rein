@@ -99,7 +99,7 @@ const sumItem = {
   replacement: 'a - b',
 };
 
-test('Vitestの導入先で、nodeで起こしたmutationは、一時ファイルを片付け、assuranceと設定のexcludeだけで外したテストを走らせずに壊し方を判定し、Bunの導入先と同じ形のJSONと--keyの結果を書く', async () => {
+test('Vitestの導入先で、Bunで起こしたmutationは、一時ファイルを片付け、assuranceと設定のexcludeだけで外したテストを走らせずに壊し方を判定し、Bunの導入先と同じ形のJSONと--keyの結果を書く', async () => {
   await installedFixtureWithModules(
     {
       ...vitestFiles,

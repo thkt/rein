@@ -11,7 +11,6 @@ import {
   applyCommand,
   affectedRuntimeArgvUnderBun,
   cancelWithoutLeftovers,
-  affectedRuntimeArgvUnderNode,
 } from './support/rein-cancellation.ts';
 import { useGeneratedSkill } from './support/rein-skill.ts';
 import { useDefaultTimeout } from './support/default-timeout.ts';
@@ -27,18 +26,17 @@ const vitestFiles = {
 
 const timeoutWithoutRealVitestRunsMs = 20000;
 
-function generated(
-  f: Fixture,
-  executable: string,
-  mode: 'affected' | 'classification',
-  ...args: string[]
-) {
-  const result = spawnSync(executable, ['scripts/rein/runtime.mjs', mode, ...args], {
-    cwd: f.repo,
-    encoding: 'utf8',
-    timeout: 30000,
-    env: baseEnv(f),
-  });
+function generated(f: Fixture, mode: 'affected' | 'classification', ...args: string[]) {
+  const result = spawnSync(
+    process.execPath,
+    ['--no-env-file', 'scripts/rein/runtime.mjs', mode, ...args],
+    {
+      cwd: f.repo,
+      encoding: 'utf8',
+      timeout: 30000,
+      env: baseEnv(f),
+    },
+  );
   expect(result.error).toBeUndefined();
   expect(result.status, result.stdout + result.stderr).toBe(0);
   return result;
@@ -76,9 +74,9 @@ test('a', () => expect(value).toBeGreaterThan(0));
   };
 }
 
-async function expectUncancelledRunsSucceed(f: Fixture, executable: string) {
+async function expectUncancelledRunsSucceed(f: Fixture) {
   await writeFile(join(f.repo, 'src/input.ts'), 'export const value = 2;\n');
-  const classified = generated(f, executable, 'classification', '--json');
+  const classified = generated(f, 'classification', '--json');
   expect(JSON.parse(classified.stdout)).toMatchObject({
     quality: ['test/a.test.ts', 'test/b.test.ts'],
     assurance: [],
@@ -89,7 +87,7 @@ async function expectUncancelledRunsSucceed(f: Fixture, executable: string) {
   expect(classified.stdout + classified.stderr, '分類検査は準備を実行しない').not.toContain(
     'PREPARE_COMPLETED',
   );
-  generated(f, executable, 'affected');
+  generated(f, 'affected');
 }
 
 async function expectCollectionCancelled(f: Fixture, argv: string[]) {
@@ -99,8 +97,8 @@ async function expectCollectionCancelled(f: Fixture, argv: string[]) {
   expect(existsSync(join(f.signalsOutsideRepo, 'test-started'))).toBe(false);
 }
 
-function expectRecovered(f: Fixture, executable: string) {
-  const repaired = generated(f, executable, 'affected');
+function expectRecovered(f: Fixture) {
+  const repaired = generated(f, 'affected');
   expect(repaired.stdout).toContain('quality選択: 1件');
   expect(repaired.stdout).not.toContain('quality全件の理由:');
 }
@@ -111,25 +109,25 @@ test(
     await installedFixture(
       filesWithCollectWaitingUnderCancelTrace(config, header, files['test/b.test.ts']),
       async (f) => {
-        await expectUncancelledRunsSucceed(f, process.execPath);
+        await expectUncancelledRunsSucceed(f);
         await expectCollectionCancelled(f, affectedRuntimeArgvUnderBun);
-        expectRecovered(f, process.execPath);
+        expectRecovered(f);
       },
     );
   },
   timeoutWithoutRealVitestRunsMs,
 );
 
-test('Nodeの実行部が収集中にSIGTERMを受けると、収集のコマンドが残らず、次の実行は関連選択へ戻る', async () => {
+test('Vitestの導入先でBunの実行部が収集中にSIGTERMを受けると、収集のコマンドが残らず、次の実行は関連選択へ戻る', async () => {
   const nodeFiles = filesWithCollectWaitingUnderCancelTrace(
     vitestConfig,
     vitestHeader,
     vitestFiles['test/b.test.ts'],
   );
   await installedFixtureWithModules(nodeFiles, async (f) => {
-    await expectUncancelledRunsSucceed(f, 'node');
-    await expectCollectionCancelled(f, affectedRuntimeArgvUnderNode);
-    expectRecovered(f, 'node');
+    await expectUncancelledRunsSucceed(f);
+    await expectCollectionCancelled(f, affectedRuntimeArgvUnderBun);
+    expectRecovered(f);
   });
 });
 
@@ -139,11 +137,11 @@ test(
     await installedFixture(
       filesWithCollectWaitingUnderCancelTrace(config, header, files['test/b.test.ts']),
       async (f) => {
-        await expectUncancelledRunsSucceed(f, process.execPath);
+        await expectUncancelledRunsSucceed(f);
         await expectCollectionCancelled(f, applyCommand(f));
         const reapplied = applyFeedback(f, 'bun run check:affected', run);
         expect(reapplied.code, reapplied.output).toBe(0);
-        expectRecovered(f, process.execPath);
+        expectRecovered(f);
       },
     );
   },
@@ -181,11 +179,11 @@ test('a', () => expect(value).toBeGreaterThan(0));
       },
       async (f) => {
         await writeFile(join(f.repo, 'src/input.ts'), 'export const value = 2;\n');
-        const control = generated(f, 'node', 'affected');
+        const control = generated(f, 'affected');
         expect(control.stdout.match(/PREPARE_COMPLETED/g)).toHaveLength(1);
         const cancelled = await cancelWithoutLeftovers(
           f,
-          affectedRuntimeArgvUnderNode,
+          affectedRuntimeArgvUnderBun,
           'group SIGKILL',
           {
             CANCEL_STDERR: cancelStderr,
@@ -198,7 +196,7 @@ test('a', () => expect(value).toBeGreaterThan(0));
           'ホストの取消要求から終了確認までの猶予',
         ).toBeGreaterThanOrEqual(950);
         expect(existsSync(join(f.signalsOutsideRepo, 'test-started'))).toBe(false);
-        const repaired = generated(f, 'node', 'affected');
+        const repaired = generated(f, 'affected');
         expect(repaired.stdout.match(/PREPARE_COMPLETED/g)).toHaveLength(1);
         expect(repaired.stdout).toContain('quality選択:');
       },

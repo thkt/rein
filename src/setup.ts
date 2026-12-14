@@ -142,8 +142,10 @@ function reconcileCommands(
   scripts: Record<string, string>,
   feedback?: string,
 ) {
-  const runtime = config.runner === 'bun' ? 'bun' : 'node';
-  const prefix = config.bunArgs.includes('--no-env-file') ? runtime + ' --no-env-file' : runtime;
+  const prefix =
+    config.runner === 'vitest' || config.bunArgs.includes('--no-env-file')
+      ? 'bun --no-env-file'
+      : 'bun';
   const commands: Record<string, string> = {};
   function propose(name: string, command: string) {
     commands[name] = command;

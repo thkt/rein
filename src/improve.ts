@@ -244,7 +244,8 @@ async function start(root: string, kind: Kind, manager: PackageManager) {
     return { proceed: false as const, openPullRequests };
   }
   const { checkFeedback, astGrep } = lintCommands[manager];
-  const steps = improvementSteps(kind, readConfig(root).runner);
+  readConfig(root);
+  const steps = improvementSteps(kind);
   const path = evidencePath(root, kind);
   mkdirSync(dirname(path), { recursive: true });
   writeFileSync(path, '');
@@ -602,7 +603,7 @@ async function openPullRequest(
   return { branch, url: url.trim() };
 }
 
-function improvementSteps(kind: Kind, runner: 'bun' | 'vitest') {
+function improvementSteps(kind: Kind) {
   const steps =
     kind === 'tests'
       ? [
@@ -628,7 +629,7 @@ function improvementSteps(kind: Kind, runner: 'bun' | 'vitest') {
           forms.finishLint,
         ];
   return [
-    `${runner === 'bun' ? 'bun' : 'node'} scripts/rein/runtime.mjs improve`,
+    'bun scripts/rein/runtime.mjs improve',
     '作業ファイルはcheckout外。差分は[{path,before,after}]の全文JSON（不在はnull）。本文・報告は雛形を補完。競合は上書きせず、merge禁止。未完了・失敗はexit 1、成功は0。',
     ...steps,
   ];

@@ -218,7 +218,7 @@ var hooks_default = {
         hooks: [
           {
             type: "command",
-            command: 'if command -v node >/dev/null 2>&1; then node "${CLAUDE_PLUGIN_ROOT}/hooks/commit-hook.mjs"; elif command -v bun >/dev/null 2>&1; then bun "${CLAUDE_PLUGIN_ROOT}/hooks/commit-hook.mjs"; fi',
+            command: 'if command -v bun >/dev/null 2>&1; then bun --no-env-file "${CLAUDE_PLUGIN_ROOT}/hooks/commit-hook.mjs"; else echo "rein: Bun 1.4.5 \u4EE5\u4E0A\u304C PATH \u306B\u306A\u3044\u305F\u3081 commit hook \u3092\u5B9F\u884C\u3067\u304D\u307E\u305B\u3093" >&2; fi',
             timeout: 600,
             onFailure: "block"
           }
@@ -231,7 +231,7 @@ var hooks_default = {
         hooks: [
           {
             type: "command",
-            command: 'if command -v node >/dev/null 2>&1; then node "${CLAUDE_PLUGIN_ROOT}/hooks/commit-hook.mjs"; elif command -v bun >/dev/null 2>&1; then bun "${CLAUDE_PLUGIN_ROOT}/hooks/commit-hook.mjs"; fi',
+            command: 'if command -v bun >/dev/null 2>&1; then bun --no-env-file "${CLAUDE_PLUGIN_ROOT}/hooks/commit-hook.mjs"; else echo "rein: Bun 1.4.5 \u4EE5\u4E0A\u304C PATH \u306B\u306A\u3044\u305F\u3081 commit hook \u3092\u5B9F\u884C\u3067\u304D\u307E\u305B\u3093" >&2; fi',
             timeout: 600,
             onFailure: "block"
           }
@@ -244,7 +244,7 @@ var hooks_default = {
         hooks: [
           {
             type: "command",
-            command: 'if command -v node >/dev/null 2>&1; then node "${CLAUDE_PLUGIN_ROOT}/hooks/commit-hook.mjs"; elif command -v bun >/dev/null 2>&1; then bun "${CLAUDE_PLUGIN_ROOT}/hooks/commit-hook.mjs"; fi',
+            command: 'if command -v bun >/dev/null 2>&1; then bun --no-env-file "${CLAUDE_PLUGIN_ROOT}/hooks/commit-hook.mjs"; else echo "rein: Bun 1.4.5 \u4EE5\u4E0A\u304C PATH \u306B\u306A\u3044\u305F\u3081 commit hook \u3092\u5B9F\u884C\u3067\u304D\u307E\u305B\u3093" >&2; fi',
             timeout: 600,
             onFailure: "block"
           }
@@ -281,7 +281,7 @@ function projectHooks(entry) {
 }
 function matchesCommand(command, path, event) {
   const root = path.slice(0, -17), script = root + "/hooks/commit-hook.mjs", template = hooks_default.hooks[event][0]?.hooks[0]?.command;
-  return command === template?.replaceAll("${CLAUDE_PLUGIN_ROOT}", () => root) || ["node", "bun"].some((runtime) => command === runtime + ' "' + script + '"' || /^[\p{L}\p{M}\p{N}._@%+,=:/-]+$/u.test(script) && command === runtime + " " + script);
+  return command === template?.replaceAll("${CLAUDE_PLUGIN_ROOT}", () => root) || ["bun", "bun --no-env-file"].some((runtime) => command === runtime + ' "' + script + '"' || /^[\p{L}\p{M}\p{N}._@%+,=:/-]+$/u.test(script) && command === runtime + " " + script);
 }
 function identify(hook, event, errors) {
   const fields = [
@@ -550,8 +550,8 @@ function vitestPackage(root) {
 async function listVitestTests(root, config, run) {
   const { cli } = vitestPackage(root), dir = await mkdtemp(join6(tmpdir(), "rein-vitest-list-"));
   try {
-    const listed = join6(dir, "tests.json"), node = process.versions.bun === void 0 ? process.execPath : "node";
-    await run([node, cli, "list", "--filesOnly", `--json=${listed}`, ...config.testArgs], {
+    const listed = join6(dir, "tests.json");
+    await run(["node", cli, "list", "--filesOnly", `--json=${listed}`, ...config.testArgs], {
       cwd: root,
       stdout: "capture"
     });
@@ -1303,7 +1303,7 @@ function needsMutator(config, inspected) {
 }
 var affectedScriptNameUntil021 = "test:affected", affectedScript = `${runtimePath} affected`;
 function reconcileCommands(config, scripts, feedback) {
-  const runtime = config.runner === "bun" ? "bun" : "node", prefix = config.bunArgs.includes("--no-env-file") ? runtime + " --no-env-file" : runtime, commands = {};
+  const prefix = config.runner === "vitest" || config.bunArgs.includes("--no-env-file") ? "bun --no-env-file" : "bun", commands = {};
   function propose(name, command) {
     commands[name] = command;
     const current = scripts[name];

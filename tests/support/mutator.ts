@@ -128,35 +128,31 @@ export function copiesLeft(f: Fixture) {
   return temporaryEntries(f, ['rein-mutation-']);
 }
 
+function mutation(f: Fixture, args: string[], env: NodeJS.ProcessEnv = {}) {
+  const command = ['--no-env-file', 'scripts/rein/runtime.mjs', 'mutation', ...args];
+  const result = run(
+    f,
+    command,
+    { PREPARE_LOG: join(f.signalsOutsideRepo, 'prepare.log'), ...env },
+    120000,
+  );
+  return { ...result, report: parseReport(result.stdout) };
+}
+
+function keyReport(
+  f: Fixture,
+  module: string,
+  key: string,
+  env: NodeJS.ProcessEnv = {},
+  extra: string[] = [],
+) {
+  const result = mutation(f, [module, '--key', key, ...extra], env);
+  assert(isRecord(result.report), result.output);
+  return { ...result, report: result.report };
+}
+
 export function mutationCommands(runtime: 'bun' | 'node') {
   const bun = runtime === 'bun';
-  function mutation(f: Fixture, args: string[], env: NodeJS.ProcessEnv = {}) {
-    const command = ['scripts/rein/runtime.mjs', 'mutation', ...args];
-    if (bun) {
-      command.unshift('--no-env-file');
-    }
-    const result = run(
-      f,
-      command,
-      { PREPARE_LOG: join(f.signalsOutsideRepo, 'prepare.log'), ...env },
-      120000,
-      bun ? process.execPath : 'node',
-    );
-    return { ...result, report: parseReport(result.stdout) };
-  }
-
-  function keyReport(
-    f: Fixture,
-    module: string,
-    key: string,
-    env: NodeJS.ProcessEnv = {},
-    extra: string[] = [],
-  ) {
-    const result = mutation(f, [module, '--key', key, ...extra], env);
-    assert(isRecord(result.report), result.output);
-    return { ...result, report: result.report };
-  }
-
   async function expectChildTimeout(base: Record<string, string>) {
     const testHeader = bun
       ? header

@@ -165,6 +165,37 @@ for (const { name, runner, eol } of [
   });
 }
 
+test('Vitestの更新ではNode.jsの指定と既存のscriptsを保ち、reinだけをBunで起動する差分を示す', async () => {
+  const scripts = {
+    'check:classification': 'node scripts/rein/runtime.mjs classification',
+    'check:affected': 'node scripts/rein/runtime.mjs affected',
+    mutation: 'node scripts/rein/runtime.mjs mutation',
+    'check:feedback': 'npm run check:affected',
+  };
+  const pkg = JSON.stringify({ ...packageWithoutScripts, scripts, engines: { node: '20.x' } });
+  await fixture(
+    {
+      ...files,
+      'package.json': pkg,
+      '.rein.json': JSON.stringify({ ...feedbackConfig, runner: 'vitest' }),
+      '.node-version': '20.20.2',
+    },
+    async (f) => {
+      const updated = expectSuccess(run(f, ['apply', '--update']));
+      for (const operation of ['classification', 'affected', 'mutation']) {
+        expect(updated.output).toContain(
+          'node scripts/rein/runtime.mjs ' +
+            operation +
+            ' → bun --no-env-file scripts/rein/runtime.mjs ' +
+            operation,
+        );
+      }
+      expect(await readFile(join(f.repo, 'package.json'), 'utf8')).toBe(pkg);
+      expect(await readFile(join(f.repo, '.node-version'), 'utf8')).toBe('20.20.2');
+    },
+  );
+});
+
 test('apply --updateは旧版・版なし・先頭以外に版を書いた生成物を配置し直す', async () => {
   await fixture(files, async (f) => {
     expectSuccess(run(f, ['apply', '--feedback-command', 'bun run check:affected']));

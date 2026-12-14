@@ -3,6 +3,8 @@ name: setup-rein
 description: JS／TSのpackageにreinの静的検査と関連テストを導入・更新する。
 ---
 
+エージェントとCIでBun 1.4.5以上がPATHにあることを確認する。commit hookはbunがなければ警告して検査を省く。Vitestとそのmutatorにはプロジェクトのnodeを使う。
+
 対象ごとに指示・差分・通常check・CIを確認し、`bun ${CLAUDE_SKILL_DIR}/scripts/setup.mjs inspect --repo /absolute/project`を実行する。変数がなければスキルの絶対パスを使う。各操作は同じCLIの`--help`を参照。
 
 - 既存のlint・型検査・coverage・build・収集範囲を保つ。workspaceと比較元を確認し、不明なら尋ねる。依存追加は相談し、公開待機期間を守って`tools`で選び`install`する。
@@ -12,7 +14,7 @@ description: JS／TSのpackageにreinの静的検査と関連テストを導入�
 
 ## 導入済みのファイルを更新する
 
-手編集と未追跡の内容を退避し、`apply --update`後にscriptsの差分を確認する。mutationの新規接続には現在のfeedbackを渡して`apply`する。
+手編集と未追跡の内容を退避し、`apply --update`後にscriptsの差分を確認する。Vitestでもreinの起動を`node scripts/rein/runtime.mjs`から`bun --no-env-file scripts/rein/runtime.mjs`に替え、既存の前後の処理とプロジェクトのNode.js指定を保つ。mutationの新規接続には現在のfeedbackを渡して`apply`する。
 
 ## 導入したブランチで動作を確かめる
 

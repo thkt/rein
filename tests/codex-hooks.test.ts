@@ -82,6 +82,16 @@ test('明確に別のプラグインや別の検査は判定に使わない', as
   }
 });
 
+test('Node.jsを直接使う旧hookはBun版の承認済みとして扱わない', async () => {
+  const source = definition('/rein');
+  const result = await report([
+    pre,
+    { ...post, ...source, command: 'node "/rein/hooks/commit-hook.mjs"' },
+  ]);
+  expect(result.ready).toBe(false);
+  expect(result.PreToolUse.ready).toBe(true);
+});
+
 test('定義元と異なるコマンドやシェル展開を含むパスは承認の根拠にしない', async () => {
   for (const command of [
     'echo node /rein/hooks/commit-hook.mjs',

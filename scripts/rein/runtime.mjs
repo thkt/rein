@@ -510,10 +510,10 @@ import { lstatSync, readdirSync, statSync as statSync2 } from "node:fs";
 import { join as join9 } from "node:path";
 import assert5 from "node:assert/strict";
 import { dirname as dirname4, join as join8 } from "node:path";
-import { mkdtemp, readFile, rm } from "node:fs/promises";
+import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { createRequire } from "node:module";
-import { pathToFileURL } from "node:url";
+import { pathToFileURL, fileURLToPath } from "node:url";
 import { existsSync as existsSync5 } from "node:fs";
 import { join as join7 } from "node:path";
 async function classifyInputs(ctx, source) {
@@ -657,7 +657,7 @@ function vitestAPI(value) {
   assertObject(value);
   assert5(typeof value.parseCLI === "function" && typeof value.createVitest === "function", "導入版Vitestの公開収集APIを利用できません");
 }
-async function reachByImportGraphAndRecords(context, { root, config, quality, changes: { otherChangedOutsideRoot: outside } }, inside) {
+async function reachByImportGraphAndRecords(context, root, config, quality, outside, inside) {
   const reached = new Map;
   const assuranceOnly = new Map;
   const resolvedExperimental = context.config.experimental;
@@ -686,45 +686,82 @@ async function reachByImportGraphAndRecords(context, { root, config, quality, ch
     }
     return targets;
   };
-  await Array.fromAsync(inside, async (path) => {
+  for (const path of inside) {
     reached.set(path, await targetsFor([path], path));
-  });
+  }
   const appearingInGraphForAnyInput = new Set(assuranceOnly.size ? await query([fileNoTestImports], "importGraph") : []);
   const reachingOnlyAssurance = new Set([...assuranceOnly].filter(([, evidence]) => evidence === "reachedByRecords" || evidence.some((file) => !appearingInGraphForAnyInput.has(file))).map(([path]) => path));
   const outsideTargets = outside.length ? await targetsFor(outside) : [];
   return {
-    reached,
+    reached: Object.fromEntries(reached),
     alwaysSelected: [...unrecordedQuality, ...outsideTargets],
     unrecorded: unrecordedQuality,
-    reachingOnlyAssurance
+    reachingOnlyAssurance: [...reachingOnlyAssurance]
   };
 }
-async function selectVitest(ctx, apiPath) {
-  const { config } = ctx;
+async function queryVitestGraph(dir) {
+  const root = process.cwd();
+  const config = readConfig(root);
+  const { quality, inside, outside } = readObject(join8(dir, "input.json"));
+  assertStringArray(quality, "quality");
+  assertStringArray(inside, "inside");
+  assertStringArray(outside, "outside");
+  const pending = [...inside, ...outside];
+  const apiPath = vitestPackage(root).require.resolve("vitest/node");
+  const api = await import(pathToFileURL(apiPath).href);
+  vitestAPI(api);
+  const parsed = api.parseCLI(["vitest", "related", ...pending, ...config.testArgs, "--run"]);
+  const { exclude: excludeThatWouldReplaceConfigExclude, ...parsedOptions } = parsed.options;
+  const options = Object.fromEntries(Object.entries(parsedOptions).filter(([key]) => key !== "related"));
+  const context = await api.createVitest("test", {
+    ...options,
+    ...excludeThatWouldReplaceConfigExclude === undefined ? {} : { cliExclude: [excludeThatWouldReplaceConfigExclude].flat() },
+    watch: false
+  });
+  try {
+    const result = await reachByImportGraphAndRecords(context, root, config, quality, outside, inside);
+    await writeFile(join8(dir, "result.json"), JSON.stringify(result), { flag: "wx" });
+  } finally {
+    await context.close();
+  }
+}
+function selectVitest(ctx) {
   return selectQuality(ctx, {
     async reach(changes, fullRunKnown) {
       if (fullRunKnown) {
         return;
       }
       const inside = changes.filter(({ traceImports }) => traceImports).map(({ path }) => path);
-      const pending = [...inside, ...ctx.changes.otherChangedOutsideRoot];
-      if (pending.length === 0) {
+      const outside = ctx.changes.otherChangedOutsideRoot;
+      if (!inside.length && !outside.length) {
         return {};
       }
-      const api = await import(pathToFileURL(apiPath).href);
-      vitestAPI(api);
-      const parsed = api.parseCLI(["vitest", "related", ...pending, ...config.testArgs, "--run"]);
-      const { exclude: excludeThatWouldReplaceConfigExclude, ...parsedOptions } = parsed.options;
-      const options = Object.fromEntries(Object.entries(parsedOptions).filter(([key]) => key !== "related"));
-      const context = await api.createVitest("test", {
-        ...options,
-        ...excludeThatWouldReplaceConfigExclude === undefined ? {} : { cliExclude: [excludeThatWouldReplaceConfigExclude].flat() },
-        watch: false
-      });
+      const dir = await mkdtemp(join8(tmpdir(), "rein-vitest-graph-"));
       try {
-        return await reachByImportGraphAndRecords(context, ctx, inside);
+        await writeFile(join8(dir, "input.json"), JSON.stringify({ inside, outside, quality: ctx.quality }));
+        await ctx.run(["node", fileURLToPath(import.meta.url), "vitest-graph", dir], {
+          cwd: ctx.root,
+          stdout: "ignore"
+        });
+        const result = readObject(join8(dir, "result.json"));
+        assertObject(result.reached);
+        const reached = new Map;
+        for (const [path, files] of Object.entries(result.reached)) {
+          assertStringArray(files, path);
+          reached.set(path, files);
+        }
+        const { alwaysSelected, unrecorded, reachingOnlyAssurance } = result;
+        assertStringArray(alwaysSelected, "alwaysSelected");
+        assertStringArray(unrecorded, "unrecorded");
+        assertStringArray(reachingOnlyAssurance, "reachingOnlyAssurance");
+        return {
+          reached,
+          alwaysSelected,
+          unrecorded,
+          reachingOnlyAssurance: new Set(reachingOnlyAssurance)
+        };
       } finally {
-        await context.close();
+        await rm(dir, { recursive: true, force: true });
       }
     }
   });
@@ -752,8 +789,7 @@ async function listVitestTests(root, config, run) {
   const dir = await mkdtemp(join8(tmpdir(), "rein-vitest-list-"));
   try {
     const listed = join8(dir, "tests.json");
-    const node = process.versions.bun === undefined ? process.execPath : "node";
-    await run([node, cli, "list", "--filesOnly", `--json=${listed}`, ...config.testArgs], {
+    await run(["node", cli, "list", "--filesOnly", `--json=${listed}`, ...config.testArgs], {
       cwd: root,
       stdout: "capture"
     });
@@ -772,18 +808,17 @@ async function listVitestTests(root, config, run) {
 }
 async function runVitestTests(ctx) {
   const { root, config, quality, run } = ctx;
-  const { require: require2, cli, version } = vitestPackage(root);
+  const { cli, version } = vitestPackage(root);
   const relatedCommand = versionAtLeast(version, "5.1.0") ? ["related", "--no-since-last-run"] : ["related"];
   const exclude = excludeArgs(root, config.assurance);
-  const envBeforeReachQuery = { ...process.env };
-  const selected = await selectVitest(ctx, require2.resolve("vitest/node"));
+  const selected = await selectVitest(ctx);
   return runSelection(selected, async (ready) => {
     const selection = ready.kind === "all" ? ["run", ...quality] : [...relatedCommand, ...ready.files, "--run"];
     const dir = await mkdtemp(join8(tmpdir(), "feedback-vitest-"));
     try {
       const report = join8(dir, "results.json");
       await run([
-        process.execPath,
+        "node",
         cli,
         ...selection,
         ...config.testArgs,
@@ -791,7 +826,7 @@ async function runVitestTests(ctx) {
         "--reporter=default",
         "--reporter=json",
         `--outputFile=${report}`
-      ], { env: envBeforeReachQuery });
+      ]);
       const result = JSON.parse(await readFile(report, "utf8"));
       assertObject(result);
       assert5(result.success === true && typeof result.numTotalTests === "number" && result.numTotalTests > 0, "Vitestが完了していません。候補0件または結果欠落");
@@ -938,6 +973,7 @@ async function classification(root, config, run) {
   };
 }
 import assert7 from "node:assert/strict";
+import { execFileSync } from "node:child_process";
 import {
   readdirSync as readdirSync2,
   readFileSync as readFileSync2,
@@ -947,7 +983,7 @@ import {
   writeFileSync as writeFileSync2
 } from "node:fs";
 import { dirname as dirname5, isAbsolute as isAbsolute3, join as join10, posix as posix2, resolve as resolve3 } from "node:path";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath as fileURLToPath2 } from "node:url";
 var recordsDirectoryName = ".rein-records";
 var recordsVersion = 4;
 var unlistedNames = new Set([".git", recordsDirectoryName]);
@@ -1121,7 +1157,7 @@ function snapshot(root, { gitRootPath: top, existingAncestorLockfiles }, paths) 
   const workspace = { root, top, ignored: ignoredPaths(top) };
   const hash = cachedHash(workspace);
   const contents = diffHashes(workspace, paths);
-  const bundledRuntime = fileURLToPath(import.meta.url);
+  const bundledRuntime = fileURLToPath2(import.meta.url);
   const files = [
     bundledRuntime,
     join10(dirname5(bundledRuntime), "record-modules.ts"),
@@ -1135,7 +1171,7 @@ function snapshot(root, { gitRootPath: top, existingAncestorLockfiles }, paths) 
   return { workspace, contents, hash, basis };
 }
 var verifiedVersion = 1;
-function openVerified(root, changes) {
+function openVerified(root, runner, changes) {
   const state = tryRead(() => {
     const paths = changes.changedInRootAndAncestorLockfiles;
     const { contents, basis } = snapshot(root, changes, paths);
@@ -1143,6 +1179,15 @@ function openVerified(root, changes) {
       const hash = contents.get(inputKey(root, path));
       return hash === undefined || hash === "unreadable" ? [] : [[path, hash]];
     });
+    if (runner === "vitest") {
+      const nodeVersion = execFileSync("node", ["--version"], {
+        cwd: root,
+        encoding: "utf8",
+        stdio: ["ignore", "pipe", "ignore"]
+      }).trim();
+      assert7(nodeVersion.length > 0);
+      return { readable, basis: sha256(JSON.stringify([basis, nodeVersion])) };
+    }
     return { readable, basis };
   });
   if (!state) {
@@ -1548,7 +1593,7 @@ function git2(cwd, env, args) {
     cwd,
     env,
     encoding: "utf8",
-    maxBuffer: 256 * 1024 * 1024
+    maxBuffer: 268435456
   });
   if (result.error !== undefined) {
     throw result.error;
@@ -1654,7 +1699,7 @@ function vitestRunner(config, tests) {
         throw new Unobserved(`写しからVitestのCLIを解決できません（${errorMessage(error)}）`);
       }
       return [
-        process.execPath,
+        "node",
         cli,
         "run",
         ...files,
@@ -2067,7 +2112,7 @@ async function runBunTests(ctx, { retry, audit, explain }) {
 import assert12 from "node:assert/strict";
 import { spawn, spawnSync as spawnSync3 } from "node:child_process";
 import { constants as constants2 } from "node:os";
-import { fileURLToPath as fileURLToPath2 } from "node:url";
+import { fileURLToPath as fileURLToPath3 } from "node:url";
 function isSignal(value) {
   return typeof value === "string" && Object.hasOwn(constants2.signals, value);
 }
@@ -2099,7 +2144,7 @@ var cancellationSignals2 = [
 var sigkillAfterCancelMs = 1000;
 var pipeCloseWaitMs = 1000;
 function commandRunner(retryCommand) {
-  const runtime = fileURLToPath2(new URL(import.meta.url.endsWith(".ts") ? "./runtime.ts" : "./runtime.mjs", import.meta.url));
+  const runtime = fileURLToPath3(new URL(import.meta.url.endsWith(".ts") ? "./runtime.ts" : "./runtime.mjs", import.meta.url));
   return async (argv, options = {}) => {
     assert12(argv[0] !== undefined && argv[0] !== "", "実行コマンドがありません");
     const {
@@ -2252,7 +2297,7 @@ function relay(output) {
   });
   output.pipe(process.stdout, { end: false });
 }
-var relayDrainLimitBytes = 1024 * 1024;
+var relayDrainLimitBytes = 1048576;
 var keptStderrChars = 4096;
 function drainRelay(output) {
   output.unpipe(process.stdout);
@@ -2309,7 +2354,7 @@ async function superviseCommand(executable, args, options, command) {
   const terminate = () => cancel("SIGTERM");
   const collect = (chunk) => {
     stdoutBytes += Buffer.byteLength(chunk);
-    if (stdoutBytes > 64 * 1024 * 1024) {
+    if (stdoutBytes > 67108864) {
       firstFailure ??= { error: new Error("テスト収集の出力が64MiBを超えました") };
       cancel("SIGTERM");
     } else {
@@ -3190,7 +3235,7 @@ function assertBodyFilled(body, kind) {
 ${problems.map(({ candidate, found }) => `improve body ${candidate}: ${found.join("、")}`).join(`
 `)}`);
 }
-var outputLimit = 64 * 1024 * 1024;
+var outputLimit = 67108864;
 var readPullRequestsAtOnce = 10;
 var pullRequestsReadForFindings = 100;
 var execute = promisify(execFile2);
@@ -3252,7 +3297,8 @@ ${changed}`);
     return { proceed: false, openPullRequests };
   }
   const { checkFeedback, astGrep } = lintCommands[manager];
-  const steps = improvementSteps(kind, readConfig(root).runner);
+  readConfig(root);
+  const steps = improvementSteps(kind);
   const path = evidencePath(root, kind);
   mkdirSync5(dirname9(path), { recursive: true });
   writeFileSync9(path, "");
@@ -3514,7 +3560,7 @@ async function openPullRequest(root, kind, manager, { title, bodyFile, paths }) 
   rmSync6(path);
   return { branch, url: url.trim() };
 }
-function improvementSteps(kind, runner) {
+function improvementSteps(kind) {
   const steps = kind === "tests" ? [
     forms.scan,
     "非ゼロでもresultsを調べ、incomplete・errorsは報告。survived・uncoveredのchildProcessは先に差分なしで再検査。検出済み・観測不能は理由を残す。",
@@ -3537,7 +3583,7 @@ function improvementSteps(kind, runner) {
     forms.finishLint
   ];
   return [
-    `${runner === "bun" ? "bun" : "node"} scripts/rein/runtime.mjs improve`,
+    "bun scripts/rein/runtime.mjs improve",
     "作業ファイルはcheckout外。差分は[{path,before,after}]の全文JSON（不在はnull）。本文・報告は雛形を補完。競合は上書きせず、merge禁止。未完了・失敗はexit 1、成功は0。",
     ...steps
   ];
@@ -4192,7 +4238,7 @@ async function mutation(root, run, request) {
       });
     }
     files = mutatorFiles(root);
-    const runtime = config.runner === "bun" && !process.versions.bun ? "bun" : process.execPath;
+    const runtime = bun ? "bun" : "node";
     const args = vitestArgs ? vitestArgs(tests, files.directory) : bunRunnerArgs(root, config, tests, files.directory);
     const argv = [
       runtime,
@@ -4482,7 +4528,7 @@ async function runAffected(root, args) {
   if (assurance.length > 0) {
     console.log(`assuranceのテストファイルは、このコマンドの実行対象に選びません。全体checkとCIで実行します: ${assurance.join(", ")}`);
   }
-  const verified = openVerified(root, changes);
+  const verified = openVerified(root, config.runner, changes);
   const ctx = {
     root,
     config,
@@ -4603,6 +4649,9 @@ try {
   const [operation, ...args] = process.argv.slice(2);
   if (operation === "execute-child") {
     await runMonitor();
+  } else if (operation === "vitest-graph") {
+    assert21(args[0] !== undefined && args[0] !== "");
+    await queryVitestGraph(args[0]);
   } else {
     for (const output of [process.stdout, process.stderr]) {
       output.on("error", () => {});
