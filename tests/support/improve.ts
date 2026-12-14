@@ -131,3 +131,29 @@ export async function reportFile(f: Fixture, text = filledBody(bodyHeadings.repo
   await writeFile(path, text);
   return path;
 }
+
+export function diagnosticExamples() {
+  const issue = '後始末';
+  const rule = 'no-unsafe-finally';
+  const hit = { rule, path: 'src/a.ts', line: 7, column: 3 };
+  function pair(pr: number, revision: string, fix: string) {
+    const before = {
+      rule,
+      source: `https://github.com/o/r/pull/${pr}#discussion_r123`,
+      revision,
+      path: hit.path,
+      start: { line: 7, column: 3 },
+      end: { line: 7, column: 15 },
+      command: 'oxlint src/a.ts',
+      status: 'ok',
+      diagnostics: [hit],
+    };
+    return { pr, before, after: { ...before, revision: fix, diagnostics: [] } };
+  }
+  const first = pair(222, 'a'.repeat(40), 'b'.repeat(40));
+  const second = pair(226, 'c'.repeat(40), 'd'.repeat(40));
+  const allowed = { ...first.after, source: '自作', revision: 'e'.repeat(64) };
+  const input = { issue, rule, existing: 0, prs: [first, second], valid: [allowed] };
+  const counts = { rules: [{ issue, prs: [222, 226] }], candidates: [] };
+  return { counts, input, first, second, allowed, hit };
+}
