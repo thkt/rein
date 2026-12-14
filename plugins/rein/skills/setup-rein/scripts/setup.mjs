@@ -261,6 +261,18 @@ function cachedPlugin(path) {
   const cached = /\/plugins\/cache\/([^/]+)\/([^/]+)\//.exec(normalize(path));
   return cached ? cached[2] + "@" + cached[1] : void 0;
 }
+function commandRoot(command) {
+  return /(?:node|bun) "?(\/[^"$`\\\r\n]+)\/hooks\/commit-hook\.mjs/.exec(command)?.[1];
+}
+function mayBelongToRein(hook) {
+  if (nonblank(hook.pluginId))
+    return hook.pluginId === pluginId;
+  const owner = nonblank(hook.sourcePath) ? cachedPlugin(hook.sourcePath) : void 0;
+  if (owner !== void 0)
+    return owner === pluginId;
+  const root = nonblank(hook.command) ? commandRoot(hook.command) : void 0;
+  return root !== void 0 && cachedPlugin(root + "/hooks/hooks.json") === pluginId;
+}
 function isCommitCommand(command, root, template) {
   if (command === template?.replaceAll("${CLAUDE_PLUGIN_ROOT}", () => root))
     return !0;
@@ -277,6 +289,7 @@ function sourceIsUncertain(hook, root, errors) {
 }
 function commitHook(hook, event, errors) {
   const definition = hooks_default.hooks[event][0], fields = [
+    [hook.pluginId, pluginId],
     [hook.eventName, event === "PreToolUse" ? "preToolUse" : "postToolUse"],
     [hook.matcher, definition?.matcher],
     [hook.handlerType, "command"]
@@ -286,7 +299,7 @@ function commitHook(hook, event, errors) {
   const command = hook.command;
   if (!nonblank(command))
     return "unknown";
-  const root = /(?:node|bun) "?(\/[^"$`\\\r\n]+)\/hooks\/commit-hook\.mjs/.exec(command)?.[1];
+  const root = commandRoot(command);
   if (root === void 0 || !isCommitCommand(command, root, definition?.hooks[0]?.command))
     return;
   if (fields.some(([actual]) => !nonblank(actual)) || sourceIsUncertain(hook, root, errors))
@@ -380,7 +393,7 @@ async function query(repo) {
 `);
     const cwds = [repo], result = await request(2, "hooks/list", { cwds }), entries = records(result.data).filter((item) => item.cwd === repo), [entry] = entries;
     assert2(entries.length === 1 && entry);
-    const hooks = records(entry.hooks).filter((hook) => hook.pluginId === pluginId), candidates = (event) => hooks.map((hook) => commitHook(hook, event, entry.errors)).filter((hook) => hook !== void 0), pre = candidates("PreToolUse"), post = candidates("PostToolUse");
+    const hooks = records(entry.hooks).filter(mayBelongToRein), candidates = (event) => hooks.map((hook) => commitHook(hook, event, entry.errors)).filter((hook) => hook !== void 0), pre = candidates("PreToolUse"), post = candidates("PostToolUse");
     let missing = unavailable;
     if (pre.length === 0 || post.length === 0)
       try {

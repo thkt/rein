@@ -19,6 +19,22 @@ function cachedPlugin(path: string) {
   return cached ? cached[2] + '@' + cached[1] : undefined;
 }
 
+function commandRoot(command: string) {
+  return /(?:node|bun) "?(\/[^"$`\\\r\n]+)\/hooks\/commit-hook\.mjs/.exec(command)?.[1];
+}
+
+function mayBelongToRein(hook: Record<string, unknown>) {
+  if (nonblank(hook.pluginId)) {
+    return hook.pluginId === pluginId;
+  }
+  const owner = nonblank(hook.sourcePath) ? cachedPlugin(hook.sourcePath) : undefined;
+  if (owner !== undefined) {
+    return owner === pluginId;
+  }
+  const root = nonblank(hook.command) ? commandRoot(hook.command) : undefined;
+  return root !== undefined && cachedPlugin(root + '/hooks/hooks.json') === pluginId;
+}
+
 function isCommitCommand(command: string, root: string, template: string | undefined) {
   if (command === template?.replaceAll('${CLAUDE_PLUGIN_ROOT}', () => root)) {
     return true;
@@ -54,6 +70,7 @@ function commitHook(
 ): Candidate | undefined {
   const definition = manifest.hooks[event][0];
   const fields = [
+    [hook.pluginId, pluginId],
     [hook.eventName, event === 'PreToolUse' ? 'preToolUse' : 'postToolUse'],
     [hook.matcher, definition?.matcher],
     [hook.handlerType, 'command'],
@@ -65,7 +82,7 @@ function commitHook(
   if (!nonblank(command)) {
     return 'unknown';
   }
-  const root = /(?:node|bun) "?(\/[^"$`\\\r\n]+)\/hooks\/commit-hook\.mjs/.exec(command)?.[1];
+  const root = commandRoot(command);
   if (root === undefined || !isCommitCommand(command, root, definition?.hooks[0]?.command)) {
     return undefined;
   }
@@ -194,7 +211,7 @@ async function query(repo: string) {
     const entries = records(result.data).filter((item) => item.cwd === repo);
     const [entry] = entries;
     assert(entries.length === 1 && entry);
-    const hooks = records(entry.hooks).filter((hook) => hook.pluginId === pluginId);
+    const hooks = records(entry.hooks).filter(mayBelongToRein);
     const candidates = (event: 'PreToolUse' | 'PostToolUse') =>
       hooks
         .map((hook) => commitHook(hook, event, entry.errors))
