@@ -15,6 +15,7 @@ import { isDeepStrictEqual, parseArgs, promisify } from 'node:util';
 import { commandRunner } from './command.ts';
 import { readConfig, repoPath } from './config.ts';
 import { gitDirectory, gitText } from './git.ts';
+import { diagnose } from './improve-diagnose.ts';
 import { acceptMutation, withEdits } from './improve-files.ts';
 import {
   checkPullRequest,
@@ -33,6 +34,7 @@ import {
   assertRepoRelativePath,
   tryRead,
   assertObject,
+  errorMessage,
   hasErrorCode,
   isRecord,
   isStringArray,
@@ -51,7 +53,7 @@ const forms = {
   findings: 'findings',
   accept: 'accept --key <鍵> --reason <理由>',
   review: 'review <収集結果> --items <起点候補>',
-  diagnose: 'diagnose <件数>',
+  diagnose: 'diagnose <countの出力> --items <例ごとの結果>',
   verify: 'verify <モジュール> --key <鍵> [--items <差分>]',
   apply: 'apply lint --items <差分> -- <検査>',
   scan: 'scan --module <モジュール> [--timeout-ms <ミリ秒>]',
@@ -79,6 +81,9 @@ type Kind = keyof typeof branchPrefixes;
 
 const requiredScripts = { tests: 'mutation', lint: 'check:feedback' } as const;
 
+const diagnosisGuide =
+  '候補ごとに提案・保留の理由を記し、各PRの修正前後と各許容例の出典、版、ファイルと位置の範囲、コマンド、期待と実際の結果を示す。取得・特定・実行できなかった項目は理由を記す';
+
 const bodySections = {
   tests: [
     ['埋めた壊し方', '鍵、パスと行、規則、置き換えの前後、足したテスト、--keyで確かめたverdict'],
@@ -95,10 +100,7 @@ const bodySections = {
       '規則の名前、表した道具（既存のlinterかast-grep）、強さ、既存のコードで当たった件数',
     ],
     ['元になった指摘', '規則ごとに、指摘が出たPRの番号と、コメントのURLか、revertのcommit'],
-    [
-      '規則を確かめた結果',
-      '規則ごとに、違反の例と許容の例、実行したコマンド、違反の例だけを報告した結果',
-    ],
+    ['規則を確かめた結果', diagnosisGuide],
     ['閾値に届かない候補', '指摘の中身と、指摘が出たPRの番号'],
     ['表せなかった指摘', '指摘の中身、指摘が出たPRの番号、規則にしなかった理由'],
   ],
@@ -119,10 +121,7 @@ const bodySections = {
       '見直した規則',
       '規則ごとに、規則の名前、判断、理由。保留では確かめたい点。中身を集める前に終わったら「<理由>のため数えていない」',
     ],
-    [
-      '候補',
-      '閾値に届かない指摘の中身と、指摘が出たPRの番号。中身を集める前に終わったら「<理由>のため数えていない」',
-    ],
+    ['候補', '閾値に届かない指摘の中身とPR番号。' + diagnosisGuide + '。未集計ならその理由'],
     [
       '採らなかった指摘',
       'PRの本文が直さなかった、または採らなかったと書いた指摘の中身と、指摘が出たPRの番号。規則にするかは利用者が決める。中身を集める前に終わったら「<理由>のため数えていない」',
@@ -486,6 +485,33 @@ function prNumber(value: unknown) {
   return value;
 }
 
+function diagnosisValue(_key: string, value: unknown, context?: { source?: string }) {
+  if (typeof value !== 'number' || !Number.isSafeInteger(value)) {
+    return value;
+  }
+  const source = context?.source;
+  assert(source !== undefined, '診断入力の数値の原文が必要です');
+  const [mantissa = '', exponent = '0'] = source.split(/e/i);
+  const [whole = '', fraction = ''] = mantissa.split('.');
+  const scale = fraction.length - Number(exponent);
+  if (scale > 0 && /[1-9]/.test((whole + fraction).slice(-scale))) {
+    return Number.NaN;
+  }
+  return value;
+}
+
+function readDiagnosisInput(label: 'count' | '--items', path: string) {
+  try {
+    const data: unknown = JSON.parse(readFileSync(path, 'utf8'), diagnosisValue);
+    assertObject(data);
+    return data;
+  } catch (error) {
+    throw new Error(`${label}（${path}）を読み込めないため保留します: ${errorMessage(error)}`, {
+      cause: error,
+    });
+  }
+}
+
 function countFindings(source: Record<string, unknown>, items: unknown) {
   const known = new Set(records(source.pullRequests).map((pr) => prNumber(pr.number)));
   for (const revert of records(source.reverts)) {
@@ -621,8 +647,18 @@ function improvementSteps(kind: Kind) {
           forms.review,
           '採用された機械判定可能な修正依頼だけを[{issue,pr}]にまとめる。revertは元PRへ。未採用・主観・bot・CIは除外。',
           forms.count,
-          'rulesのみ。既存lint優先、型依存は型認識lint限定。他は必要ならast-grep-init。違反・許容・既存の診断件数{invalid,valid,existing}からseverityを決める。',
+          'rulesのみ。既存lint優先、型依存は型認識lint限定。他は必要ならast-grep-init。最新のcountの出力全体を加工せず、rulesの候補ごとに1回ずつdiagnoseに渡す。',
+          '原典で各PRの採用された指摘と修正、前後の版と対応箇所を確認する。修正前後は別の版を指定し、移動先も確認。修正前後を流用せず似ているが正しい許容例を1件以上用意。',
+          '診断前に対象の構文全体を囲む範囲を指定し、診断に合わせて狭めない。全例と既存コードに同じ規則・設定を適用し、実測した既存件数を渡す。',
+          '--itemsは{issue,rule,existing,prs:[{pr,before,after}],valid:[許容例]}。issueは指摘名、ruleは規則ID、existingは既存の診断件数。prsは根拠PR番号ごとに1組。',
+          '各例は{source,revision,path,start,end,rule,command,status:"ok",diagnostics:[{rule,path,line,column}]}。sourceは出典、revisionは完全なコミットSHA（40桁。自作の許容例はsourceを「自作」、revisionを入力コードのSHA-256）。',
+          'pathはリポジトリ相対。startとendは{line,column}で開始を含み終了を含まない。診断は開始位置を記す。行と列は1始まり、列はUTF-16コード単位。同じ版・同じファイルの範囲を重ねない。',
+          '実行完了時だけstatusをokとし、診断なしならdiagnosticsは[]。版の取得不能・対応箇所不明・未実行・実行失敗はstatusをfailedとしreasonに理由を記す。仕様判断や実行時確認が必要なら結果があってもreasonを付けて保留。',
           forms.diagnose,
+          '候補や規則を変えたら再検証し、最新の判定が終了0でseverityを返した候補だけを提案。採用は利用者が決める。',
+          'body lintとbody reportにはdiagnoseのreportを転記。' +
+            diagnosisGuide +
+            '。全候補を保留したら提案PRを作らず見送り報告にまとめる。',
           forms.apply,
           '提案時のみ: body lintまたはbody review → ' + forms.prLint,
           '提案なしでもbody reportを埋める。未集計なら理由を記す。',
@@ -664,7 +700,12 @@ function reportSections(root: string, kind: BodyKind) {
     });
   if (kind !== 'tests') {
     const candidates = text(entries.at(-1)?.candidates);
-    return candidates ? { 候補: candidates, 閾値に届かない候補: candidates } : {};
+    return candidates
+      ? {
+          候補: candidates + '\n\n' + unfilledSection(bodySections.report[1][1]),
+          閾値に届かない候補: candidates,
+        }
+      : {};
   }
   return verificationSections(entries);
 }
@@ -921,7 +962,7 @@ async function verifyMutation(
 
 const isKind = (kind: string | undefined): kind is Kind => kind === 'tests' || kind === 'lint';
 
-export function improve(root: string, args: string[], manager: PackageManager) {
+export function improve(root: string, args: string[], targetManager: () => PackageManager) {
   const separator = args.indexOf('--');
   const command = separator === -1 ? [] : args.slice(separator + 1);
   const { values: options, positionals } = parseArgs({
@@ -950,6 +991,27 @@ export function improve(root: string, args: string[], manager: PackageManager) {
   assert(rest.length === 0 && (takesCommand ? command.length > 0 : separator === -1), help);
   const only = (...allowed: (keyof typeof options)[]) =>
     Object.keys(options).every((option) => allowed.some((key) => key === option));
+
+  if (action === 'diagnose') {
+    const { items } = options;
+    assert(only('items'), help);
+    assert(nonblank(kind), 'countのパスが未指定または空のため保留します');
+    assert(
+      items !== undefined,
+      `${help}。--itemsがないため保留します。合計件数だけでは各PRを検証できません`,
+    );
+    assert(nonblank(items), '--itemsのパスが空のため保留します');
+    const result = diagnose(
+      readDiagnosisInput('count', kind),
+      readDiagnosisInput('--items', items),
+    );
+    if (result.severity === undefined) {
+      process.exitCode = 1;
+    }
+    return result;
+  }
+
+  const manager = targetManager();
 
   function findingInputs() {
     const { items } = options;
@@ -1009,18 +1071,6 @@ export function improve(root: string, args: string[], manager: PackageManager) {
         help,
       );
       return scanModules(root, manager, modules, timeoutMs);
-    },
-    diagnose() {
-      assert(nonblank(kind) && only(), help);
-      const { invalid, valid, existing } = readObject(kind);
-      for (const count of [invalid, valid, existing]) {
-        assert(
-          typeof count === 'number' && Number.isSafeInteger(count) && count >= 0,
-          '診断の件数には0以上の整数が必要です',
-        );
-      }
-      assert(invalid !== 0 && valid === 0, '違反の例だけを報告する規則にしてください');
-      return { severity: existing === 0 ? 'error' : 'warning' };
     },
     review() {
       const { source, items } = findingInputs();

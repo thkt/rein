@@ -443,7 +443,7 @@ const operations: Record<Operation | 'improve', (root: string, args: string[]) =
     reportMutation(await mutation(root, run, request));
   },
   async improve(root, args) {
-    const result = await improve(root, args, targetManager());
+    const result = await improve(root, args, targetManager);
     if (result !== undefined) {
       console.log(typeof result === 'string' ? result : JSON.stringify(result, null, 2));
     }

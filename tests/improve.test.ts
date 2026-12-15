@@ -10,6 +10,7 @@ import {
   authenticated,
   bodyHeadings,
   defaultBranchIsMain,
+  diagnosticExamples,
   fakeAgent,
   fakeCommand,
   fakeGh,
@@ -1457,7 +1458,25 @@ test('improve run lintは、モジュールを付けずに手順だけを渡す'
       }),
     );
 
-    expect(await agent.args()).toEqual(['exec', expect.stringContaining('finish lint --exit')]);
+    const args = await agent.args();
+    expect(args).toEqual(['exec', expect.stringContaining('finish lint --exit')]);
+    for (const step of [
+      '最新のcountの出力全体',
+      '原典',
+      '構文全体',
+      '狭めない',
+      'UTF-16',
+      '同じ規則・設定',
+      'SHA-256',
+      '再検証',
+      '最新の判定',
+      '全候補を保留',
+      '提案PRを作らず',
+      '採用は利用者が決める',
+      'diagnose <countの出力> --items',
+    ]) {
+      expect(args[1]).toContain(step);
+    }
   });
 });
 
@@ -1858,26 +1877,198 @@ test('improve reviewは規則ごとに最後の改善PRを起点にして以後�
   });
 });
 
-test('improve diagnoseは違反だけを検出した規則を既存の違反があれば警告、なければエラーにする', async () => {
+test('improve diagnoseは各PRを個別に検査し、合計2件でも片方の見逃しを保留する', async () => {
   await installedFixture(files, async (f) => {
-    const path = join(f.signalsOutsideRepo, 'diagnostics.json');
-    const diagnose = () => improve(f, ['diagnose', path], {});
+    const { input, first, second, allowed, hit, counts } = diagnosticExamples();
+    const source = join(f.signalsOutsideRepo, 'counts.json');
+    const items = join(f.signalsOutsideRepo, 'items.json');
+    async function check(data: unknown, count: unknown = counts) {
+      await writeFile(source, JSON.stringify(count));
+      await writeFile(items, JSON.stringify(data));
+      return improve(f, ['diagnose', source, '--items', items], {});
+    }
+    const outside = [
+      { ...hit, rule: 'other' },
+      { ...hit, path: 'b.ts' },
+      { ...hit, column: 2 },
+      { ...hit, column: 15 },
+      { ...hit, line: 8 },
+    ];
+    const moved = {
+      ...second.after,
+      path: 'src/moved.ts',
+      start: { line: 40, column: 1 },
+      end: { line: 42, column: 1 },
+    };
+    const multiline = {
+      ...second.before,
+      end: { line: 10, column: 5 },
+      diagnostics: [
+        { ...hit, line: 8, column: 1 },
+        { ...hit, line: 10, column: 5 },
+      ],
+    };
     for (const [existing, severity] of [
       [0, 'error'],
       [1, 'warning'],
     ] as const) {
-      await writeFile(path, JSON.stringify({ invalid: 1, valid: 0, existing }));
-      expect(parsed(expectSuccess(diagnose()).stdout)).toEqual({ severity });
+      const result = parsed(expectSuccess(await check({ ...input, existing })).stdout);
+      expect(result.severity).toBe(severity);
+      expect(result.report).toContain('提案');
+      for (const value of [
+        '#222 修正前',
+        '#226 修正後',
+        '許容例1',
+        first.before.source,
+        first.after.revision,
+        first.before.command,
+        'src/a.ts',
+        '期待',
+        '実際',
+      ]) {
+        expect(result.report).toContain(value);
+      }
     }
-    for (const counts of [
-      { invalid: 0, valid: 0, existing: 1 },
-      { invalid: 1, valid: 1, existing: 0 },
-      { invalid: 1, valid: 0, existing: -1 },
-      { invalid: 1, valid: 0 },
-    ]) {
-      await writeFile(path, JSON.stringify(counts));
-      expect(expectFailure(diagnose()).stdout).toBe('');
+    const clean = { ...allowed, diagnostics: outside };
+    const movedResult = parsed(
+      expectSuccess(
+        await check({
+          ...input,
+          prs: [first, { ...second, before: multiline, after: moved }],
+          valid: [clean],
+        }),
+      ).stdout,
+    );
+    expect(movedResult.report).toContain('src/moved.ts');
+    expect(movedResult.report).toContain('7:3');
+    expect(movedResult.report).toContain('10:5');
+    expect(movedResult.report).not.toContain('実際 2件');
+    const two = {
+      ...first,
+      before: { ...first.before, diagnostics: [hit, { ...hit, column: 9 }] },
+    };
+    const missed = { ...second, before: { ...second.before, diagnostics: outside } };
+    async function held(data: unknown, reason: string, count: unknown = counts) {
+      const result = parsed(expectFailure(await check(data, count)).stdout);
+      expect(result).not.toHaveProperty('severity');
+      expect(result.report).toContain('保留');
+      expect(result.report).toContain(reason);
+      return result.report;
     }
+    const biased = await held({ ...input, prs: [two, missed] }, '見逃し');
+    expect(biased).toContain('#226 修正前');
+    expect(biased).toContain('実際 2件');
+    await held({ ...input, prs: [first, missed] }, '見逃し');
+    await held(
+      { ...input, prs: [first, { ...second, after: { ...second.after, diagnostics: [hit] } }] },
+      '誤検知',
+    );
+    await held({ ...input, valid: [{ ...allowed, diagnostics: [hit] }] }, '誤検知');
+    for (const existing of [-1, 0.5, '1', null, undefined]) {
+      await held({ ...input, existing }, 'existing');
+    }
+    for (const [state, reason] of [
+      ['unavailable', '版を取得不能'],
+      ['unknown', '対応箇所を特定不能'],
+      ['skipped', '未実行'],
+      ['failed', '実行失敗'],
+      ['undecided', '仕様判断'],
+      ['undecided', '実行時確認'],
+    ] as const) {
+      const report = await held(
+        { ...input, valid: [{ ...allowed, status: state, reason }] },
+        reason,
+      );
+      expect(report).toContain('未確認');
+    }
+    for (const [change, reason] of [
+      [{ diagnostics: undefined }, 'diagnostics'],
+      [{ diagnostics: [{}] }, 'diagnostics'],
+      [{ status: undefined }, 'status'],
+      [{ status: 'failed' }, 'failed'],
+      [{ command: '' }, 'command'],
+      [{ rule: 'other' }, 'rule'],
+      [{ source: '' }, 'source'],
+      [{ revision: 'abc' }, 'revision'],
+      [{ path: '../a.ts' }, 'path'],
+      [{ start: { line: 0, column: 1 } }, '範囲'],
+      [{ end: { line: 7, column: 0 } }, '範囲'],
+      [{ end: hit }, '範囲'],
+      [{ end: { line: 6, column: 20 } }, '範囲'],
+    ] as const) {
+      await held({ ...input, valid: [{ ...allowed, ...change }] }, reason);
+    }
+    await held({ ...input, valid: [] }, 'valid');
+    await held({ ...input, valid: [allowed, allowed] }, '重複');
+    await held({ ...input, valid: [{ ...allowed, revision: first.after.revision }] }, 'SHA-256');
+    const reused = {
+      ...first.after,
+      path: 'src/../src/a.ts',
+      start: { line: 7, column: 14 },
+      end: { line: 8, column: 1 },
+    };
+    await held({ ...input, valid: [reused] }, '重複');
+    expectSuccess(await check({ ...input, valid: [{ ...reused, start: first.after.end }] }));
+    const revised = (revision: string) => ({
+      ...input,
+      prs: [first, { ...second, after: { ...moved, revision } }],
+    });
+    await held(revised(second.before.revision), '同じ版');
+    await held(revised('a2c0eaa'), 'revision');
+    await held(revised('z'.repeat(40)), 'revision');
+    await held(
+      {
+        ...input,
+        prs: [
+          first,
+          { ...second, before: { ...multiline, diagnostics: [{ ...hit, line: 10, column: 5 }] } },
+        ],
+      },
+      '見逃し',
+    );
+    await held(
+      { ...input, prs: [first, { ...second, before: { ...second.before, diagnostics: [] } }] },
+      '見逃し',
+    );
+    await held(
+      {
+        ...input,
+        prs: [
+          first,
+          {
+            ...second,
+            before: {
+              ...second.before,
+              diagnostics: [{ ...hit, line: 7, column: 14, rule: 'wrong' }],
+            },
+          },
+        ],
+      },
+      '見逃し',
+    );
+    await held(
+      {
+        ...input,
+        prs: [
+          first,
+          { ...second, before: { ...second.before, diagnostics: [{ ...hit, path: 'other.ts' }] } },
+        ],
+      },
+      '見逃し',
+    );
+    await held({ ...input, prs: [first, first, second] }, '#222');
+    await held({ ...input, prs: [first, second, { ...second, pr: 230 }] }, '#230');
+    await held({ ...input, prs: [first, { pr: 226, before: second.before }] }, '#226 修正後');
+    await held(input, '#230', { ...counts, rules: [{ issue: input.issue, prs: [222, 226, 230] }] });
+    await held(input, '重複', { ...counts, rules: [{ issue: input.issue, prs: [222, 226, 226] }] });
+    await held(input, '2件', { ...counts, rules: [{ issue: input.issue, prs: [222] }] });
+    await held(input, 'rules', { rules: [], candidates: counts.rules });
+    await held(input, '複数', { ...counts, rules: [...counts.rules, ...counts.rules] });
+    await held({ invalid: 2, valid: 0, existing: 0 }, 'issue');
+    const old = expectFailure(improve(f, ['diagnose', items], {}));
+    expect(old.stderr).toContain('count');
+    expect(old.stderr).toContain('合計件数');
+    expect(old.stdout).not.toContain('severity');
   });
 });
 
