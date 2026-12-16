@@ -31,6 +31,11 @@ test('最新のcountを渡せば再集計後の不足を示し、診断は保存
     const check = () => cli('diagnose', counts, '--items', items);
     await count([222, 226]);
     const initial = await readFile(log, 'utf8');
+    await writeFile(items, JSON.stringify([{ issue: input.issue, pr: 222 }]));
+    expect(expectSuccess(cli('count', source, '--items', items, '--local')).stdout).toContain(
+      '222',
+    );
+    await writeFile(items, JSON.stringify(input));
     expect(expectSuccess(check()).stdout).toContain('提案');
     expect(await readFile(log, 'utf8')).toBe(initial);
     await count([222, 226, 230]);

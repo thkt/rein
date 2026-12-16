@@ -6,6 +6,7 @@
     {
       "inputs": [
         "CHANGELOG.md",
+        "skills/improve-lint/SKILL.md",
         "skills/improve-tests/SKILL.md",
         "skills/setup-rein/SKILL.md"
       ],

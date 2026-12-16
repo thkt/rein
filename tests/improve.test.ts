@@ -2948,3 +2948,60 @@ test('copy', async () => {
     });
   });
 }
+
+test('localは作業中の差分を保ち、認証なしで規則診断とrunner別のテスト改善を案内する', async () => {
+  await installedFixture(files, async (f) => {
+    const gh = await fakeGh(f, {});
+    await writeFile(join(f.repo, 'notes'), '作業中');
+    const plan = (kind: string) => {
+      const { steps } = parsed(expectSuccess(improve(f, ['local', kind], gh.env)).stdout);
+      assert(isStringArray(steps));
+      expect(steps.join('\n')).not.toMatch(/findings|finish |pr tests|pr lint|improve run/);
+      return steps.join('\n');
+    };
+    expect(plan('lint')).toContain('diagnose <count');
+    expect(plan('lint')).toContain('apply lint');
+    expect(plan('tests')).toContain('--inspect');
+    await writeFile(
+      join(f.repo, '.rein.json'),
+      JSON.stringify({ ...config, runner: 'vitest', bunArgs: [] }),
+    );
+    expect(plan('tests')).toContain('scan --module');
+    expect(plan('tests')).not.toContain('--inspect');
+    expect(await gh.calls()).toEqual([]);
+    expect(await readFile(join(f.repo, 'notes'), 'utf8')).toBe('作業中');
+  });
+});
+
+test('localの検証は別の実行と旧経路の報告から分離し、取り消したテストを根拠にしない', async () => {
+  await installedFixture(files, async (f) => {
+    const { verify, report, revert } = await mutationHistory(f);
+    verify('old', 'survived');
+    const start = () => {
+      const { session } = parsed(expectSuccess(improve(f, ['local', 'tests'], {})).stdout);
+      assert(typeof session === 'string');
+      return ['--session', session];
+    };
+    const session = start();
+    const check = ['verify', 'src/input.ts', ...session, '--key', 'new'];
+    expectFailure(improve(f, check, {}));
+    const items = join(f.signalsOutsideRepo, 'changes.json');
+    const before = files[bTest];
+    await writeFile(
+      items,
+      JSON.stringify([
+        { path: bTest, before, after: before + "test('detects new', () => expect(1).toBe(1));\n" },
+      ]),
+    );
+    expectSuccess(improve(f, [...check, '--items', items], {}));
+    const body = (args: string[]) =>
+      expectSuccess(improve(f, ['body', 'tests', ...args], {})).stdout;
+    expect(body(start())).not.toContain('src/input.ts new');
+    expect(body(session)).toContain('src/input.ts new: survived → killed、test/b.test.ts');
+    expect(body(session)).not.toContain('src/input.ts old');
+    await revert();
+    expect(body(session)).toContain('編集の再確認が必要');
+    expect(report().missed).toContain('src/input.ts old');
+    expect(report().missed).not.toContain('src/input.ts new');
+  });
+});

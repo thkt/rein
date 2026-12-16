@@ -107,15 +107,19 @@ if (candidate) {
 
 一覧は `survived`、`uncovered`、`timedOut`、`errors` に分かれます。再検査で検出を示すのは `verdict === 'killed'` です。時間切れは `timedOut`、子プロセスでの検出を確認できない場合は `unobserved` に理由が入ります。正常版の失敗、鍵の不一致、依存不足などで検査が成立しない場合は Promise が reject されます。対象の `.rein-records/mutator/report/mutation.json` は実行ごとに更新されるため、同じ対象は順番に検査してください。
 
-テストを改善する場合、Claude Code では `/rein:improve-tests src/shipping.ts`、Codex では `$improve-tests src/shipping.ts` を使います。この手順は PR を作成するため、作業ツリーをクリーンにして `gh` で認証しておきます。
+テストを改善する場合、Claude Code では `/rein:improve-tests src/shipping.ts`、Codex では `$improve-tests src/shipping.ts` を使います。Bun と Vitest のどちらも `mutation` と `check:feedback` を接続しておきます。作業中の差分があっても、担当エージェントが手元で検証し、結果を会話に返します。tack、`gh`、子エージェントは不要です。commit や外部投稿は行いません。
 
 Bun では通常の変異をすべて検出しても、指定モジュールの関連テストを読みます。たとえば取得成功を検証するテストが例外時に検証を飛ばすなら、取得処理が例外を投げる故障を試します。[故障定義](#子プロセス内の実装に固有の故障を比べるとき)に `filter` なしの置換を1件だけ書き、関連ファイルごとに `test` を替えて `rein improve faults faults.json --inspect` を実行します。
 
 `--inspect` では置換後に `prepare` を実行し、テストに `CI=true` を渡して `.only` による絞り込みを防ぎます。モックや生成物のために置換が効いたか分からない場合や、CI 設定で検査対象が変わる場合は未確認として変更を見送ります。
 
-正常版の成功後、故障版の失敗が0件でも実行名と失敗名を返します。エージェントは範囲と失敗理由を確認し、別のテストが検出済みならその名前を、確認が不完全なら理由を報告します。全範囲で見逃した場合だけテストを直し、同じ置換で改善前後を確認して PR に記載します。編集の影響を受ける通常変異は最終版で `verify` を再実行します。追加故障に変異の鍵や受容記録は作りません。
+正常版の成功後、故障版の失敗が0件でも実行名と失敗名を返します。エージェントは範囲と失敗理由を確認し、別のテストが検出済みならその名前を、確認が不完全なら理由を報告します。全範囲で見逃した場合だけテストを直し、同じ置換で改善前後を確認して報告します。編集の影響を受ける通常変異は最終版で `verify` を再実行します。追加故障に変異の鍵や受容記録は作りません。
 
-マージせずに PR を閉じると、同じ変更が次回も検査の候補になります。除外する場合は理由とともに `mutator.accepted.json` に記録します。
+手順を確認するには `rein improve local tests` を実行します。通常変異は返された `--session` を毎回の `verify` と `body tests` に付けます。実行ごとの記録は Git ディレクトリの `rein/local-<session>.jsonl` に残ります。編集を取り消したら影響する鍵を再検査し、最終差分で根拠を確認できた改善だけを報告します。
+
+`body tests` は通常変異の記録を反映した報告のひな形です。「埋めていない壊し方」にある「既存テストで検出済み」は、改善前から検出できた変異です。鍵のない追加故障は、担当エージェントが `--inspect` の実測から改善・検出済み・未確認を区別して書き足します。
+
+規則の検証には Claude Code で `/rein:improve-lint`、Codex で `$improve-lint` を使います。`rein improve local lint` の手順に沿って、採用された指摘の集計（`count` の出力）と、根拠となる各 PR の修正前後を読める資料を渡してください。収集結果と指摘があれば `rein improve count <収集結果> --items <指摘> --local` で定期実行の記録を変えずに集計できます。異なる PR が 2 件に満たない場合や、修正前後と独立した許容例を検証できない場合は保留します。見逃しや誤検出があれば適用しません。利用者が適用を希望した案は `apply lint` で検査し、規則の検査や `check:feedback` に失敗したらその編集だけを戻します。競合は上書きしません。
 
 Bun テストで `mutation` を有効にしている場合、`/rein:improve-tests speed` はローカルでテストの実行時間を短縮できる箇所を調べます。commit や PR は作成しません。対象を絞るには `/rein:improve-tests speed test/run-history-interface.test.ts` のように指定します。
 
