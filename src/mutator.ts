@@ -27,7 +27,7 @@ import {
 import { vitestRunnerArgs } from './mutator-vitest.ts';
 import { recordsDirectory, recordsDirectoryName } from './records.ts';
 import {
-  nearestFile,
+  dependencyManifest,
   readObject,
   readJson,
   assertObject,
@@ -61,15 +61,6 @@ const wrappingGuide =
 
 function escapeGlob(path: string) {
   return path.replace(/[*?[\]{}()]/g, '[$&]');
-}
-
-function resolveMutator(root: string) {
-  const manifest =
-    nearestFile(root, 'node_modules/@mizchi/mutator/package.json') ??
-    assert.fail(
-      `@mizchi/mutatorを読み込めません。導入先のdevDependenciesに固定版で入れてください: ${root}から親のディレクトリのnode_modulesにありません`,
-    );
-  return join(dirname(realpathSync(manifest)), 'dist', 'index.js');
 }
 
 function resolveInstrumentationPreload(mutatorEntry: string) {
@@ -366,12 +357,14 @@ export async function mutation(root: string, run: Run, request: MutationRequest)
   const before = previousDetections(root, path, request.compare);
   const bun = config.runner === 'bun';
   const env = bun ? bunTestEnvironment(root, config) : undefined;
-  const entry = resolveMutator(root);
+  const entry = join(dirname(dependencyManifest(root, '@mizchi/mutator')), 'dist', 'index.js');
   if (bun) {
     assert(
       isFile(mutationPreloadPath),
       `${mutationPreloadPath}がありません。reinを再インストールしてください`,
     );
+  } else if (config.collect !== undefined) {
+    dependencyManifest(root, 'vitest');
   }
   const environment =
     env === undefined
@@ -389,6 +382,7 @@ export async function mutation(root: string, run: Run, request: MutationRequest)
   try {
     if (config.prepare.length > 0) {
       await run(config.prepare, {
+        cwd: root,
         env: withTemporaryDirectory(process.env, temporary),
         stdout: 'ignore',
       });

@@ -3,6 +3,7 @@
   "version": "0.9.0",
   "private": true,
   "type": "module",
+  "exports": "./src/index.ts",
   "packageManager": "bun@1.4.5",
   "scripts": {
     "test": "bun test --parallel=4 ./tests",

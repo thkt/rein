@@ -1,4 +1,5 @@
 import { expect, test } from 'bun:test';
+import { verifyMutation } from 'rein';
 import assert from 'node:assert/strict';
 import { spawn, spawnSync } from 'node:child_process';
 import { existsSync, readFileSync, statSync } from 'node:fs';
@@ -687,6 +688,11 @@ test('spawned', () => {
       const key = expectSuccess(mutation(f, ['src/[id]/extra.ts', '--key', loopKey]));
       assert(isRecord(key.report));
       expect([key.report.key, key.report.verdict]).toEqual([loopKey, 'timedOut']);
+      assert.deepEqual(
+        await verifyMutation({ root: f.repo, module: 'src/[id]/extra.ts', key: loopKey }),
+        key.report,
+      );
+      expect(readFileSync(join(f.repo, 'src/[id]/extra.ts'), 'utf8')).toBe(extraSource);
     },
   );
 }, 240000);
@@ -1389,6 +1395,10 @@ for (const [name, source] of [
         const result = expectFailure(keyReport(f, 'src/rules.ts', missed));
         expect(String(result.report.verdict)).toMatch(/^(survived|uncovered)$/);
         expect(String(result.report.unobserved)).toContain('test/text.test.ts');
+        assert.deepEqual(
+          await verifyMutation({ root: f.repo, module: 'src/rules.ts', key: missed }),
+          result.report,
+        );
         expect(result.stderr).toContain(
           '既存のテストがこの壊し方を拾っているかを判定できませんでした',
         );
