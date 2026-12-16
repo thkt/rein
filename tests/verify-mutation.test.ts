@@ -2,7 +2,7 @@ import { expect, test } from 'bun:test';
 import assert from 'node:assert/strict';
 import { readFileSync, existsSync } from 'node:fs';
 import { mkdir, symlink, writeFile } from 'node:fs/promises';
-import { join, relative } from 'node:path';
+import { delimiter, join, relative } from 'node:path';
 import * as api from 'rein';
 import { config, files, fixture, header, linkModules, run } from './support/rein-batch.ts';
 import { mutationCommands, keyOf } from './support/mutator.ts';
@@ -161,3 +161,75 @@ test('CLI', () => {
     },
   );
 }, 180000);
+
+for (const scenario of ['同名のコマンド', '呼び出し元だけのコマンド', 'NODE_OPTIONS']) {
+  test(`verifyMutationは${scenario}をVitestの対象から分離する`, async () => {
+    const command = 'rein-prepare-local';
+    const missing = scenario === '呼び出し元だけのコマンド';
+    const optionsOnly = scenario === 'NODE_OPTIONS';
+    await fixture(
+      {
+        ...files,
+        '.rein.json': JSON.stringify({
+          ...vitestConfig(config),
+          prepare: optionsOnly ? ['node', '--version'] : [command],
+        }),
+        'test/a.test.ts': `${vitestHeader}import { adult } from '../src/adult.ts';
+test('adult', () => expect(adult(30)).toBe(true));`,
+        'test/b.test.ts': `${vitestHeader}test('b', () => expect(1).toBe(1));`,
+        [module]: source,
+      },
+      async (f) => {
+        const caller = f.signalsOutsideRepo;
+        const bin = join(caller, 'node_modules/.bin');
+        const local = join(f.repo, 'node_modules/.bin');
+        await mkdir(bin, { recursive: true });
+        await mkdir(local, { recursive: true });
+        for (const name of ['@mizchi', 'vitest']) {
+          await symlink(join(vitestModules, name), join(f.repo, 'node_modules', name));
+        }
+        await writeFile(join(bin, command), '#!/bin/sh\necho caller > prepared\n', { mode: 0o755 });
+        if (!missing && !optionsOnly) {
+          await writeFile(join(local, command), '#!/bin/sh\necho target > prepared\n', {
+            mode: 0o755,
+          });
+        }
+        const hook = join(caller, 'caller.cjs');
+        const mark = join(caller, 'node-executed');
+        await writeFile(
+          hook,
+          `require('node:fs').writeFileSync(${JSON.stringify(mark)}, 'loaded');`,
+        );
+        const script = `import assert from 'node:assert/strict';
+import { verifyMutation } from ${JSON.stringify(import.meta.resolve('rein'))};
+const { PATH, NODE_OPTIONS } = process.env;
+const verify = () => verifyMutation({ root: ${JSON.stringify(f.repo)}, module: ${JSON.stringify(module)} });
+if (${missing}) {
+  await assert.rejects(verify());
+} else {
+  assert((await verify()).survived.length > 0);
+}
+assert.equal(process.env.PATH, PATH);
+assert.equal(process.env.NODE_OPTIONS, NODE_OPTIONS);`;
+        const result = run(
+          { ...f, repo: caller },
+          ['-e', script],
+          {
+            PATH: [bin, process.env.PATH].join(delimiter),
+            NODE_OPTIONS: '--require=' + hook,
+          },
+          120000,
+        );
+        const prepared = join(f.repo, 'prepared');
+        if (missing) {
+          expect(existsSync(prepared)).toBe(false);
+          expect(result.stderr).toMatch(/rein未完了: .*rein-prepare-local/);
+        } else if (!optionsOnly) {
+          expect(readFileSync(prepared, 'utf8')).toBe('target\n');
+        }
+        expect(existsSync(mark)).toBe(false);
+        expectSuccess(result);
+      },
+    );
+  }, 180000);
+}

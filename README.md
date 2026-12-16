@@ -89,7 +89,7 @@ Bun は依存記録、Vitest は import のつながりを使います。Bun で
 bun run mutation src/shipping.ts
 ```
 
-Bun で TypeScript から呼び出す場合は、`rein` の公開関数 `verifyMutation` を使えます。CLI と同じ quality テストで判定します。設定は対象の `root` から読み、mutator と Vitest はそこから Git ルートまでの `node_modules` で探します。API は呼び出し元の `BUN_OPTIONS` を引き継ぎません。対象のテストに必要な preload は `.rein.json` の `bunArgs` に指定してください。
+Bun で TypeScript から呼び出す場合は、`rein` の公開関数 `verifyMutation` を使えます。CLI と同じ quality テストで判定します。設定は対象の `root` から読み、mutator と Vitest はそこから Git ルートまでの `node_modules` で探します。API は対象から Git ルートまでの `node_modules/.bin` を近い順に探し、その後にシステムの `PATH` を使います。呼び出し元の `node_modules/.bin`、`BUN_OPTIONS`、`NODE_OPTIONS` は引き継ぎません。対象のテストに必要な preload は `.rein.json` の `bunArgs` に指定してください。
 
 ```ts
 import { verifyMutation } from 'rein';

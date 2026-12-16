@@ -1,11 +1,28 @@
 import assert from 'node:assert/strict';
 import { fork } from 'node:child_process';
+import { delimiter, dirname, join, resolve as resolvePath, sep } from 'node:path';
 import { commandRunner } from './command.ts';
 import { mutation, type KeyReport, type MutationReport } from './mutator.ts';
-import { errorMessage } from './values.ts';
+import { dependencyRange, errorMessage } from './values.ts';
 
 type Target = { root: string; module: string };
 type Result = KeyReport | MutationReport | { error: string };
+
+function mutationPath(root: string, path: string) {
+  const { directory, top } = dependencyRange(root);
+  const bin = join('node_modules', '.bin');
+  const local = [];
+  for (let current = directory; ; current = dirname(current)) {
+    local.push(join(current, bin));
+    if (current === top) {
+      break;
+    }
+  }
+  const system = path
+    .split(delimiter)
+    .filter((entry) => entry !== '' && !resolvePath(entry).endsWith(sep + bin));
+  return [...local, ...system].join(delimiter);
+}
 
 export function verifyMutation(target: Target & { key: string }): Promise<KeyReport>;
 export function verifyMutation(target: Target & { key?: undefined }): Promise<MutationReport>;
@@ -13,6 +30,8 @@ export async function verifyMutation({ root, module, key }: Target & { key?: str
   assert(key !== '', '再検査する鍵が空です');
   const env = { ...process.env };
   delete env.BUN_OPTIONS;
+  delete env.NODE_OPTIONS;
+  env.PATH = mutationPath(root, env.PATH ?? '/usr/bin:/bin');
   const child = fork(import.meta.path, key === undefined ? [module] : [module, key], {
     cwd: root,
     execArgv: ['--no-env-file'],

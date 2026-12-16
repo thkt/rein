@@ -45,10 +45,14 @@ export function nearestFile(root: string, name: string, top?: string) {
   }
 }
 
-export function dependencyManifest(root: string, name: string) {
+export function dependencyRange(root: string) {
   const directory = realpathSync(root);
   const git = nearestFile(directory, '.git');
-  const top = git === undefined ? directory : dirname(git);
+  return { directory, top: git === undefined ? directory : dirname(git) };
+}
+
+export function dependencyManifest(root: string, name: string) {
+  const { directory, top } = dependencyRange(root);
   const manifest = nearestFile(directory, `node_modules/${name}/package.json`, top);
   assert(
     manifest !== undefined,
