@@ -2166,6 +2166,192 @@ console.log(JSON.stringify({path,key:process.env.WRONG ?? key,verdict:process.en
   });
 });
 
+const aTest = 'test/a.test.ts';
+const bTest = 'test/b.test.ts';
+
+async function mutationHistory(f: Fixture) {
+  await writeFile(
+    join(f.repo, 'judge.ts'),
+    `
+import { readFileSync } from 'node:fs';
+const key = process.argv.at(-1);
+const detected = ['test/a.test.ts','test/b.test.ts'].some(path =>
+  readFileSync(path, 'utf8').includes('detects ' + key)
+);
+const verdict = process.env.TIMEOUT ? 'timedOut' : detected ? 'killed' : 'survived';
+console.log(JSON.stringify({key, verdict}));
+`,
+  );
+  await setScript(f, 'mutation', 'bun judge.ts');
+  const gh = await fakeGh(f, readyToRun);
+  expectSuccess(improve(f, ['start', 'tests'], gh.env));
+  const plan = join(f.signalsOutsideRepo, 'changes.json');
+  const verify = (key: string, verdict: 'survived' | 'killed' | 'timedOut', ...args: string[]) => {
+    const result = improve(
+      f,
+      ['verify', 'src/input.ts', '--key', key, ...args],
+      verdict === 'timedOut' ? { TIMEOUT: '1' } : {},
+    );
+    const checked = verdict === 'killed' ? expectSuccess(result) : expectFailure(result);
+    expect(parsed(checked.stdout).verdict).toBe(verdict);
+  };
+  const edit = async (key: string, path: string, detects = [key]) => {
+    const before = await readFile(join(f.repo, path), 'utf8');
+    const after =
+      before +
+      detects.map((name) => `test('detects ${name}', () => expect(1).toBe(1));\n`).join('');
+    await writeFile(plan, JSON.stringify([{ path, before, after }]));
+    verify(key, 'killed', '--items', plan);
+  };
+  const report = () => {
+    const body = expectSuccess(improve(f, ['body', 'tests'], {})).stdout;
+    const [added, , missed] = body.split(/^## /m).slice(1);
+    assert(added !== undefined && missed !== undefined);
+    return { added, missed };
+  };
+  const revert = () => writeFile(join(f.repo, bTest), files[bTest]);
+  return { verify, edit, report, revert };
+}
+
+test('improve bodyは通常の検出に成功した編集を示す', async () => {
+  await installedFixture(files, async (f) => {
+    const { verify, edit, report } = await mutationHistory(f);
+    verify('w', 'survived');
+    await edit('w', aTest);
+    const { added, missed } = report();
+    expect(added.trim()).toBe(
+      '埋めた壊し方\n\n- src/input.ts w: survived → killed、test/a.test.ts',
+    );
+    expect(missed).not.toContain('src/input.ts');
+  });
+});
+
+for (const reverse of [false, true]) {
+  const order = reverse ? 'wが先' : 'uが先';
+  test(`improve bodyは時間切れの後に再検出した変異に残った編集だけを示す（${order}）`, async () => {
+    await installedFixture(files, async (f) => {
+      const { verify, edit, report, revert } = await mutationHistory(f);
+      for (const key of reverse ? ['w', 'u'] : ['u', 'w']) {
+        verify(key, 'survived');
+      }
+      if (reverse) {
+        await edit('w', aTest, ['w', 'u']);
+      }
+      await edit('u', bTest);
+      await revert();
+      const reverted = report();
+      expect(reverted.added).not.toContain('src/input.ts u:');
+      expect(reverted.missed).toContain('src/input.ts u: survived → killed');
+      expect(reverted.missed).not.toContain(bTest);
+      verify('u', 'timedOut');
+      if (!reverse) {
+        await edit('w', aTest, ['w', 'u']);
+      }
+      const timeout = report();
+      expect(timeout.added.trim()).toBe(
+        '埋めた壊し方\n\n- src/input.ts w: survived → killed、test/a.test.ts',
+      );
+      expect(timeout.missed.trim()).toBe(
+        '埋めていない壊し方\n\n- src/input.ts u: survived → killed → timedOut',
+      );
+      verify('u', 'killed');
+      const { added, missed } = report();
+      expect(added.trim().split('\n').toSorted()).toEqual([
+        '',
+        '- src/input.ts u: survived → killed → timedOut → killed、test/a.test.ts',
+        '- src/input.ts w: survived → killed、test/a.test.ts',
+        '埋めた壊し方',
+      ]);
+      expect(missed).not.toContain('src/input.ts');
+    });
+  });
+  test(`improve bodyは取り消し前の再検査を別の編集の根拠にしない（w用の編集が再検査の${reverse ? '前' : '後'}）`, async () => {
+    await installedFixture(files, async (f) => {
+      const { verify, edit, report, revert } = await mutationHistory(f);
+      verify('u', 'survived');
+      verify('w', 'survived');
+      await edit('u', bTest);
+      if (reverse) {
+        await edit('w', aTest);
+      }
+      verify('u', 'killed');
+      if (!reverse) {
+        await edit('w', aTest);
+      }
+      expect(report().added).toContain(
+        'src/input.ts u: survived → killed → killed、test/b.test.ts',
+      );
+      await revert();
+      const { added, missed } = report();
+      verify('u', 'survived');
+      expect(added.trim()).toBe(
+        '埋めた壊し方\n\n- src/input.ts w: survived → killed、test/a.test.ts',
+      );
+      expect(missed).toContain('src/input.ts u: survived → killed → killed');
+      expect(missed).not.toContain('.test.ts');
+    });
+  });
+}
+
+for (const baseline of [true, false]) {
+  test(`improve bodyは同じファイルへの追記後も先の検出を示す（事前検査${baseline ? 'あり' : 'なし'}）`, async () => {
+    await installedFixture(files, async (f) => {
+      const { verify, edit, report } = await mutationHistory(f);
+      if (baseline) {
+        verify('u', 'survived');
+        verify('w', 'survived');
+      }
+      await edit('u', aTest);
+      await edit('w', aTest);
+      const initial = report();
+      verify('u', 'killed');
+      const prefix = baseline ? 'survived → ' : '';
+      const { added, missed } = report();
+      expect(added).toContain(`src/input.ts u: ${prefix}killed → killed、test/a.test.ts`);
+      expect(added).toContain(`src/input.ts w: ${prefix}killed、test/a.test.ts`);
+      expect(missed).not.toContain('src/input.ts');
+      expect(initial.added).toContain(`src/input.ts u: ${prefix}killed、test/a.test.ts`);
+    });
+  });
+}
+
+test('improve bodyは検証時点の差分がない旧記録から別の根拠を推定しない', async () => {
+  await installedFixture(files, async (f) => {
+    const { report } = await mutationHistory(f);
+    await writeFile(join(f.repo, aTest), files[aTest] + passingTest);
+    const entries = [
+      { key: 'u', verdict: 'survived', detected: false, edited: false, paths: [] },
+      { key: 'u', verdict: 'killed', detected: true, edited: true, paths: [bTest] },
+      { key: 'w', verdict: 'killed', detected: true, edited: true, paths: [aTest] },
+      { key: 'u', verdict: 'killed', detected: true, edited: false, paths: [] },
+    ];
+    await writeFile(
+      join(f.repo, '.git/rein/improve-tests.jsonl'),
+      entries.map((entry) => JSON.stringify({ module: 'src/input.ts', ...entry })).join('\n') +
+        '\n',
+    );
+    const { added, missed } = report();
+    expect(added).not.toContain('src/input.ts');
+    expect(missed).toContain('src/input.ts u: survived → killed → killed');
+    expect(missed).toContain('src/input.ts w: killed');
+    expect(missed).not.toContain('.test.ts');
+  });
+});
+
+test('improve bodyは編集なしの検出を複数の候補に一括で割り当てない', async () => {
+  await installedFixture(files, async (f) => {
+    const { verify, edit, report } = await mutationHistory(f);
+    verify('u', 'survived');
+    await edit('w', aTest, ['w', 'u']);
+    await edit('v', bTest);
+    verify('u', 'killed');
+    const { added, missed } = report();
+    expect(added).not.toContain('src/input.ts u:');
+    expect(missed).toContain('src/input.ts u: survived → killed');
+    expect(missed).not.toContain('.test.ts');
+  });
+});
+
 test('improve bodyは同じ編集で検出した別の変異を変更前の検証結果で区別する', async () => {
   await installedFixture(files, async (f) => {
     await writeFile(
@@ -2277,6 +2463,13 @@ console.log(JSON.stringify({key:'k',verdict:process.env.VERDICT,path:'src/input.
     );
     expectFailure(improve(f, args, { VERDICT: 'killed' }));
     expect(await readFile(join(f.repo, 'src/input.ts'), 'utf8')).toBe(files['src/input.ts']);
+    await writeFile(join(f.repo, path), original + '\n');
+    const replaced = expectSuccess(improve(f, ['body', 'tests'], {})).stdout;
+    expect(replaced).toContain(
+      '## 埋めていない壊し方\n\n- src/input.ts k: survived → killed → killed',
+    );
+    expect(replaced).not.toContain(path);
+    expect(replaced).not.toContain(added);
   });
 });
 

@@ -4,6 +4,7 @@ import { once } from 'node:events';
 import {
   appendFileSync,
   existsSync,
+  lstatSync,
   mkdirSync,
   readFileSync,
   realpathSync,
@@ -13,7 +14,7 @@ import {
 import { dirname, join, relative, resolve, sep } from 'node:path';
 import { isDeepStrictEqual, parseArgs, promisify } from 'node:util';
 import { commandRunner } from './command.ts';
-import { readConfig, repoPath } from './config.ts';
+import { matchesAny, readConfig, repoPath } from './config.ts';
 import { gitDirectory, gitText } from './git.ts';
 import { diagnose } from './improve-diagnose.ts';
 import { acceptMutation, withEdits } from './improve-files.ts';
@@ -38,6 +39,7 @@ import {
   hasErrorCode,
   isRecord,
   isStringArray,
+  sha256,
   nonblank,
   readJson,
   readObject,
@@ -707,7 +709,40 @@ function reportSections(root: string, kind: BodyKind) {
         }
       : {};
   }
-  return verificationSections(entries);
+  return verificationSections(entries, changedTests(root));
+}
+
+function changedTests(root: string) {
+  const changed = gitText(root, [
+    'diff',
+    '--name-only',
+    '--relative',
+    '-z',
+    '--no-renames',
+    '--diff-filter=AM',
+    'HEAD',
+    '--',
+    '.',
+  ]);
+  const added = gitText(root, ['ls-files', '--others', '--exclude-standard', '-z']);
+  const { testGlobs } = readConfig(root);
+  const tests = new Map<string, Buffer>();
+  for (const path of (changed + added).split('\0')) {
+    if (path && matchesAny(path, testGlobs) && lstatSync(join(root, path)).isFile()) {
+      tests.set(path, readFileSync(join(root, path)));
+    }
+  }
+  return tests;
+}
+
+function fingerprint(contents: Buffer) {
+  return `${contents.length}:${sha256(contents)}`;
+}
+
+function testSnapshot(root: string) {
+  return Object.fromEntries(
+    Array.from(changedTests(root), ([path, contents]) => [path, fingerprint(contents)]),
+  );
 }
 
 function verificationDetails(report: Record<string, unknown>) {
@@ -716,65 +751,125 @@ function verificationDetails(report: Record<string, unknown>) {
     : '';
 }
 
+type Evidence = [string, string][];
 type Verification = {
   id: string;
   history: string[];
   details: string;
-  status: 'unknown' | 'existing' | 'added';
-  missedAt?: number;
+  existing: boolean;
+  missed?: Record<string, unknown>;
+  evidence: Evidence;
 };
 
-function verificationResult(entry: Record<string, unknown>, item: Verification, edits: string[][]) {
-  const { verdict, detected, unobserved } = entry;
+function detectionEvidence(
+  entry: Record<string, unknown>,
+  item: Verification,
+  known: Map<string, string>,
+): Evidence {
+  const { snapshot, paths, digests } = entry;
+  if (entry.edited === true && isStringArray(paths)) {
+    return paths.map((path, i) => [
+      path,
+      isRecord(snapshot)
+        ? text(snapshot[path])
+        : text(Array.isArray(digests) ? digests[i] : undefined),
+    ]);
+  }
+  if (!isRecord(snapshot)) {
+    return [];
+  }
+  if (
+    item.evidence.length &&
+    item.evidence.every(([path, version]) => snapshot[path] === version)
+  ) {
+    return item.evidence;
+  }
+  const candidates = Object.entries(snapshot).filter(([path, version]) =>
+    item.missed ? item.missed[path] !== version : item.evidence.some(([file]) => file === path),
+  );
+  const [candidate] = candidates;
+  if (!candidate || candidates.length !== 1) {
+    return [];
+  }
+  const [path, version] = candidate;
+  return typeof version === 'string' && known.get(path) === version ? [[path, version]] : [];
+}
+
+function failedVerdict({ verdict, unobserved }: Record<string, unknown>) {
   if (unobserved === true) {
     return `${text(verdict)}（観測不能）`;
   }
-  if (detected !== true) {
-    if (entry.edited !== true && (verdict === 'survived' || verdict === 'uncovered')) {
-      item.missedAt = edits.length;
-    }
-    return verdict === 'killed' ? 'killed（検証失敗）' : text(verdict);
-  }
-  if (edits.length === 0 || item.status === 'existing') {
-    item.status = 'existing';
-    return 'killed（既存テストで検出済み）';
-  }
-  const from = entry.edited === true ? edits.length - 1 : item.missedAt;
-  if (from !== undefined && from < edits.length && item.status !== 'added') {
-    item.status = 'added';
-    const files = [...new Set(edits.slice(from).flat())];
-    item.details = [text(entry.details), ...files].filter(Boolean).join('、');
-  }
-  return item.status === 'added' ? 'killed' : 'killed（変更前の検出状況は未確認）';
+  return verdict === 'killed' ? 'killed（検証失敗）' : text(verdict);
 }
 
-function verificationSections(entries: Record<string, unknown>[]) {
-  const attempts = new Map<string, Verification>();
-  const edits: string[][] = [];
-  for (const entry of entries) {
-    const { module, key, details, paths } = entry;
-    if (entry.detected === true && entry.edited === true) {
-      edits.push(isStringArray(paths) ? paths : []);
+function verificationResult(
+  entry: Record<string, unknown>,
+  item: Verification,
+  known: Map<string, string>,
+) {
+  if (entry.detected !== true) {
+    item.evidence = [];
+    if (
+      entry.edited !== true &&
+      entry.unobserved !== true &&
+      ['survived', 'uncovered'].includes(text(entry.verdict))
+    ) {
+      item.missed = isRecord(entry.snapshot) ? entry.snapshot : {};
     }
+    return failedVerdict(entry);
+  }
+  const evidence = detectionEvidence(entry, item, known);
+  if (entry.edited === true) {
+    for (const [path, version] of evidence) {
+      known.set(path, version);
+    }
+  }
+  if (item.existing || (known.size === 0 && !item.missed)) {
+    item.existing = true;
+    return 'killed（既存テストで検出済み）';
+  }
+  item.evidence = evidence;
+  item.details = text(entry.details) || item.details;
+  return evidence.length ? 'killed' : 'killed（変更前の検出状況は未確認）';
+}
+
+function retainedEvidence(tests: Map<string, Buffer>, [path, version]: [string, string]) {
+  const contents = tests.get(path);
+  if (!contents) {
+    return false;
+  }
+  const [length, digest] = version.split(':');
+  return digest === undefined
+    ? sha256(contents) === version
+    : fingerprint(contents.subarray(0, Number(length))) === version;
+}
+
+function verificationSections(entries: Record<string, unknown>[], tests: Map<string, Buffer>) {
+  const attempts = new Map<string, Verification>();
+  const known = new Map<string, string>();
+  for (const entry of entries) {
+    const { module, key, details } = entry;
     const id = JSON.stringify([module, key]);
     const item: Verification = attempts.get(id) ?? {
       id: `${text(module)} ${text(key)}`,
       history: [],
-      status: 'unknown',
+      evidence: [],
+      existing: false,
       details: text(details),
     };
-    if (entry.detected !== true && item.status === 'added') {
-      item.status = 'unknown';
-    }
-    item.history.push(verificationResult(entry, item, edits));
+    item.history.push(verificationResult(entry, item, known));
     attempts.set(id, item);
   }
   const filled: Record<string, string> = {};
-  for (const { id, history, status, details } of attempts.values()) {
-    const heading = status === 'added' ? '埋めた壊し方' : '埋めていない壊し方';
+  for (const { id, history, evidence, details } of attempts.values()) {
+    const valid = evidence.every((edit) => retainedEvidence(tests, edit));
+    const files = valid ? evidence.map(([path]) => path) : [];
+    const heading = files.length ? '埋めた壊し方' : '埋めていない壊し方';
     filled[heading] = [
       filled[heading],
-      [`- ${id}: ${history.join(' → ')}`, details].filter(Boolean).join('、'),
+      [`- ${id}: ${history.join(' → ')}`, details, ...files, valid ? '' : '編集の再確認が必要']
+        .filter(Boolean)
+        .join('、'),
     ]
       .filter(Boolean)
       .join('\n');
@@ -935,6 +1030,7 @@ async function verifyMutation(
     'tests',
     items === undefined ? undefined : fileOutsideCheckout(root, items, '--items'),
     async (paths) => {
+      const snapshot = testSnapshot(root);
       const { stdout, code } = await runMutation(root, manager, [module, '--key', key]);
       const report: unknown = JSON.parse(stdout);
       assertObject(report);
@@ -943,7 +1039,7 @@ async function verifyMutation(
       if (!detected) {
         process.exitCode = 1;
       }
-      return { report, detected, paths };
+      return { report, detected, paths, snapshot };
     },
   );
   const { report, detected, paths } = verified;
@@ -955,6 +1051,7 @@ async function verifyMutation(
     unobserved: report.unobserved !== undefined,
     edited: paths.length > 0,
     paths: detected ? paths : [],
+    snapshot: verified.snapshot,
     details: verificationDetails(report),
   });
   return report;
