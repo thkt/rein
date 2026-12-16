@@ -69,7 +69,7 @@ export async function checkFaults(root: string, path: string, compare?: string, 
   function execute(filter: string, body: string) {
     return withCopy(async (copy) => {
       const options = { cwd: copy.root, env: copy.env, stdout: 'capture' as const };
-      if (config.prepare.length) {
+      if (!inspect && config.prepare.length) {
         await run(config.prepare, options);
       }
       const target = join(copy.root, module);
@@ -80,11 +80,22 @@ export async function checkFaults(root: string, path: string, compare?: string, 
       if (body !== source) {
         writeFileSync(target, body);
       }
+      if (inspect && config.prepare.length) {
+        await run(config.prepare, options);
+        assert(
+          realpathSync(target) === target && readFileSync(target, 'utf8') === body,
+          'prepare後の実装が異なるため故障を確認できません',
+        );
+      }
       const argv = probeCommand(config, test, copy.report);
       if (filter) {
         argv.push('-t', filter);
       }
-      const { code, signal } = await run(argv, { ...options, allowFailure: true });
+      const { code, signal } = await run(argv, {
+        ...options,
+        env: inspect ? { ...copy.env, CI: 'true' } : copy.env,
+        allowFailure: true,
+      });
       const result = probeCases(
         readFileSync(copy.report, 'utf8'),
         copy.root,

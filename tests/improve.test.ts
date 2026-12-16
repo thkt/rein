@@ -301,6 +301,68 @@ test('success', () => expect(lookup()).toBe(42));`;
   );
 });
 
+for (const scenario of ['生成物', 'only', '上書き']) {
+  test('faults --inspectは' + scenario + 'で確認できない故障を見逃しにしない', async () => {
+    const file = 'test/a.test.ts';
+    const module = 'src/input.ts';
+    const source = 'export const value = 42;';
+    const prepare =
+      scenario === '上書き'
+        ? "await Bun.write('src/input.ts', " + JSON.stringify(source) + ');'
+        : "await Bun.write('gen.ts', Bun.file('src/input.ts'));";
+    const fixtureFiles = {
+      ...files,
+      [module]: source,
+      'scripts/gen.ts': prepare,
+      'gen.ts': source,
+      '.rein.json': JSON.stringify({ ...config, prepare: [process.execPath, 'scripts/gen.ts'] }),
+      [file]:
+        header +
+        (scenario === '生成物'
+          ? "import { value } from '../gen.ts';\n"
+          : "import { value } from '../src/input.ts';\n") +
+        (scenario === 'only' ? "test.only('weak', () => {});\n" : '') +
+        "test('strong', () => expect(value).toBe(42));",
+    };
+    await installedFixture(fixtureFiles, async (f) => {
+      const plan = join(f.signalsOutsideRepo, 'fault.json');
+      await writeFile(
+        plan,
+        JSON.stringify({ test: file, module, faults: [{ from: '42', to: '43' }] }),
+      );
+      const inspect = () => improve(f, ['faults', plan, '--inspect'], { CI: 'false' });
+      if (scenario === '生成物') {
+        expect(parsed(expectSuccess(inspect()).stdout).results).toEqual([
+          { tests: ['strong'], failed: ['strong'] },
+        ]);
+      } else if (scenario === 'only') {
+        expect(expectFailure(inspect()).stderr).toContain('.only');
+        expectFailure(
+          run(
+            f,
+            [
+              '-u',
+              'CI',
+              process.execPath,
+              join(import.meta.dir, '../src/runtime.ts'),
+              'improve',
+              'faults',
+              plan,
+              '--inspect',
+            ],
+            {},
+            60000,
+            '/usr/bin/env',
+          ),
+        );
+      } else {
+        expect(expectFailure(inspect()).stderr).toContain('prepare');
+      }
+      expect(await readFile(join(f.repo, module), 'utf8')).toBe(source);
+    });
+  });
+}
+
 test('improve faultsは子の実装だけを写しで壊し、検出するテストが減ると拒否する', async () => {
   const file = 'test/a.test.ts';
   const child = 'scripts/price.ts';
@@ -2274,6 +2336,44 @@ console.log(JSON.stringify({key, verdict}));
   const revert = () => writeFile(join(f.repo, bTest), files[bTest]);
   return { verify, edit, report, revert };
 }
+
+test('improve bodyは同じファイルの途中を直接編集した後、再検出した変異だけを最終版に載せる', async () => {
+  await installedFixture(files, async (f) => {
+    const { verify, edit, report } = await mutationHistory(f);
+    verify('u', 'survived');
+    verify('v', 'survived');
+    await edit('u', aTest, ['u', 'v']);
+    verify('v', 'killed');
+    const path = join(f.repo, aTest);
+    const initial = await readFile(path, 'utf8');
+    await writeFile(
+      path,
+      initial.replace('toBeGreaterThan(0)', 'toBe(1)').replace('detects v', 'lost'),
+    );
+    expect(report().added).not.toContain('src/input.ts');
+    verify('u', 'killed');
+    verify('v', 'survived');
+    const { added, missed } = report();
+    expect(added).toContain('src/input.ts u: survived → killed → killed、test/a.test.ts');
+    expect(added).not.toContain('src/input.ts v:');
+    expect(missed).toContain('src/input.ts v: survived → killed → survived');
+    await writeFile(path, files[aTest]);
+    expect(report().added).not.toContain('src/input.ts');
+  });
+});
+
+test('improve bodyは直接編集した複数ファイルから以前の検出元を推測しない', async () => {
+  await installedFixture(files, async (f) => {
+    const { verify, edit, report } = await mutationHistory(f);
+    verify('u', 'survived');
+    await edit('u', aTest);
+    const detected = await readFile(join(f.repo, aTest), 'utf8');
+    await writeFile(join(f.repo, aTest), files[aTest] + '\n');
+    await writeFile(join(f.repo, bTest), detected);
+    verify('u', 'killed');
+    expect(report().added).not.toContain('src/input.ts u:');
+  });
+});
 
 test('improve bodyは通常の検出に成功した編集を示す', async () => {
   await installedFixture(files, async (f) => {

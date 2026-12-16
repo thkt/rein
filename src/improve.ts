@@ -638,9 +638,10 @@ async function openPullRequest(
 
 const additionalFaultSteps = [
   'scanで生き残りが0件でも指定モジュールごとに関連テストを読む。収集一覧、依存設定、間接利用や子プロセスも調べる。例外時のreturnや条件付き検証がどんな故障を見逃し得るか、テストの位置と仕様上の期待を根拠に示す。期待未定や選択用fixtureは変更しない。通常の変異で再現できれば上の手順を使う。',
-  'それ以外は故障ごとに {test, module, faults:[{from,to}]} を用意。製品を直接変えず、testだけを替えて全関連ファイルで faults <定義.json> --inspect を実行。作業コピーで正常版に続き一意の置換を試す。requestとresultsを保存し、失敗ログも読む。',
-  '別ファイルを含め一つでも意図した故障で落ちれば検出済み。ファイルとテスト名を示し変更しない。検出がなく範囲不足、通常版の失敗、注入不能、実行エラー、失敗理由不明なら未確認として理由を示し変更しない。',
+  'それ以外は故障ごとに {test, module, faults:[{from,to}]} を用意。製品を直接変えず、testだけを替えて全関連ファイルで faults <定義.json> --inspect を実行。作業コピーで正常版に続き一意の置換を試す。置換後にprepareし、テストはCI=trueで.onlyを拒否する。requestとresultsを保存し、失敗ログも読む。',
+  '別ファイルを含め一つでも意図した故障で落ちれば検出済み。ファイルとテスト名を示し変更しない。実測だけで見逃しとしない。モックや生成物で置換が効いたか不明、CIによる挙動の違い、範囲不足、通常版の失敗、注入不能、実行エラー、失敗理由不明なら未確認として理由を示し変更しない。',
   '全範囲で正常版と故障版が通った場合だけ見逃し。対象テストを改善し、最終版で全範囲を同じ定義で再検査。requestの一致、正常版の成功と同じ故障による失敗を確認できなければ自分の変更を戻す。',
+  '追加故障のために編集したテストが検出していた通常変異も、最終版で鍵ごとにverifyを--itemsなしで再実行。検出を失ったら今回の編集を戻して再検査。body testsで最終版の根拠を確認し、特定できないものは埋めた扱いにしない。',
   '追加故障に鍵や受容記録は作らない。PRの有無を問わず位置・期待と根拠・置換・確認範囲・判定・改善前後の両版の結果を報告。body testsでは改善を「埋めた壊し方」、見送りを「埋めていない壊し方」に追記。追加故障だけの改善も次のPR手順に含む。',
 ];
 
@@ -806,6 +807,14 @@ function detectionEvidence(
   if (preserved.length && preserved.length === item.evidence.length) {
     return preserved;
   }
+  return recheckedEvidence(snapshot, item, known);
+}
+
+function recheckedEvidence(
+  snapshot: Record<string, unknown>,
+  item: Verification,
+  known: Map<string, Set<string>>,
+): Evidence {
   const candidates = Object.entries(snapshot).filter(([path, version]) =>
     item.missed ? item.missed[path] !== version : item.evidence.some(([file]) => file === path),
   );
@@ -814,7 +823,18 @@ function detectionEvidence(
     return [];
   }
   const [path, version] = candidate;
-  return typeof version === 'string' && known.has(versionKey(path, version))
+  if (typeof version !== 'string') {
+    return [];
+  }
+  if (known.has(versionKey(path, version))) {
+    return [[path, version]];
+  }
+  const previous = item.evidence[0];
+  const baseline = item.missed ?? {};
+  const sameOthers = Object.keys({ ...baseline, ...snapshot }).every(
+    (file) => file === path || baseline[file] === snapshot[file],
+  );
+  return sameOthers && item.evidence.length === 1 && previous?.[0] === path && nonblank(previous[1])
     ? [[path, version]]
     : [];
 }
