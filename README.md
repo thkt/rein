@@ -107,6 +107,10 @@ if (candidate) {
 
 テストを改善する場合、Claude Code では `/rein:improve-tests src/shipping.ts`、Codex では `$improve-tests src/shipping.ts` を使います。この手順は PR を作成するため、作業ツリーをクリーンにして `gh` で認証しておきます。
 
+Bun では通常の変異をすべて検出しても、指定モジュールの関連テストを読みます。たとえば取得成功を検証するテストが例外時に検証を飛ばすなら、取得処理が例外を投げる故障を試します。[故障定義](#子プロセス内の実装に固有の故障を比べるとき)に `filter` なしの置換を1件だけ書き、関連ファイルごとに `test` を替えて `rein improve faults faults.json --inspect` を実行します。
+
+正常版の成功後、故障版の失敗が0件でも実行名と失敗名を返します。エージェントは範囲と失敗理由を確認し、別のテストが検出済みならその名前を、確認が不完全なら理由を報告します。全範囲で見逃した場合だけテストを直し、同じ置換で改善前後を確認して PR に記載します。追加故障に変異の鍵や受容記録は作りません。
+
 マージせずに PR を閉じると、同じ変更が次回も検査の候補になります。除外する場合は理由とともに `mutator.accepted.json` に記録します。
 
 Bun テストで `mutation` を有効にしている場合、`/rein:improve-tests speed` はローカルでテストの実行時間を短縮できる箇所を調べます。commit や PR は作成しません。対象を絞るには `/rein:improve-tests speed test/run-history-interface.test.ts` のように指定します。

@@ -48,7 +48,7 @@ import {
 const forms = {
   start: 'start <tests|lint>',
   measure: 'measure <テスト> --before <退避したテスト>',
-  faults: 'faults <定義.json> [--compare <比較元>]',
+  faults: 'faults <定義.json> [--inspect | --compare <比較元>]',
   probe:
     'probe <テスト> [--fault <repeat|copy|output|value> [--at <行番号>]] [--filter <正規表現>] [--compare <比較元>] -- <子スクリプト> [引数...]',
   startSpeed: 'start speed',
@@ -88,9 +88,15 @@ const diagnosisGuide =
 
 const bodySections = {
   tests: [
-    ['埋めた壊し方', '鍵、パスと行、規則、置き換えの前後、足したテスト、--keyで確かめたverdict'],
+    [
+      '埋めた壊し方',
+      '鍵、パスと行、規則、置き換えの前後、足したテスト、--keyで確かめたverdict。Bunの追加故障は鍵なしでテストの位置・期待と根拠・置換・確認範囲・改善前後の正常版と故障版の結果',
+    ],
     ['記録へ足した壊し方', '鍵、パスと行、置き換えの前後、動作が変わらない理由'],
-    ['埋めていない壊し方', '鍵、パスと行、置き換えの前後、埋めなかった理由'],
+    [
+      '埋めていない壊し方',
+      '鍵、パスと行、置き換えの前後、埋めなかった理由。Bunの追加故障は鍵なしでテストの位置・期待と根拠・置換・確認範囲・検出したテスト名か未確認の理由',
+    ],
     [
       '飛ばしたモジュール',
       '未完了に数えたモジュールのパスと、mutationが非ゼロで終わった理由か、時間の上限で止めたこと。一覧のJSONのerrorsがあれば、各壊し方の鍵、パスと行、reason',
@@ -245,8 +251,7 @@ async function start(root: string, kind: Kind, manager: PackageManager) {
     return { proceed: false as const, openPullRequests };
   }
   const { checkFeedback, astGrep } = lintCommands[manager];
-  readConfig(root);
-  const steps = improvementSteps(kind);
+  const steps = improvementSteps(kind, readConfig(root).runner === 'bun');
   const path = evidencePath(root, kind);
   mkdirSync(dirname(path), { recursive: true });
   writeFileSync(path, '');
@@ -631,7 +636,15 @@ async function openPullRequest(
   return { branch, url: url.trim() };
 }
 
-function improvementSteps(kind: Kind) {
+const additionalFaultSteps = [
+  'scanで生き残りが0件でも指定モジュールごとに関連テストを読む。収集一覧、依存設定、間接利用や子プロセスも調べる。例外時のreturnや条件付き検証がどんな故障を見逃し得るか、テストの位置と仕様上の期待を根拠に示す。期待未定や選択用fixtureは変更しない。通常の変異で再現できれば上の手順を使う。',
+  'それ以外は故障ごとに {test, module, faults:[{from,to}]} を用意。製品を直接変えず、testだけを替えて全関連ファイルで faults <定義.json> --inspect を実行。作業コピーで正常版に続き一意の置換を試す。requestとresultsを保存し、失敗ログも読む。',
+  '別ファイルを含め一つでも意図した故障で落ちれば検出済み。ファイルとテスト名を示し変更しない。検出がなく範囲不足、通常版の失敗、注入不能、実行エラー、失敗理由不明なら未確認として理由を示し変更しない。',
+  '全範囲で正常版と故障版が通った場合だけ見逃し。対象テストを改善し、最終版で全範囲を同じ定義で再検査。requestの一致、正常版の成功と同じ故障による失敗を確認できなければ自分の変更を戻す。',
+  '追加故障に鍵や受容記録は作らない。PRの有無を問わず位置・期待と根拠・置換・確認範囲・判定・改善前後の両版の結果を報告。body testsでは改善を「埋めた壊し方」、見送りを「埋めていない壊し方」に追記。追加故障だけの改善も次のPR手順に含む。',
+];
+
+function improvementSteps(kind: Kind, bun: boolean) {
   const steps =
     kind === 'tests'
       ? [
@@ -640,6 +653,7 @@ function improvementSteps(kind: Kind) {
           forms.verify,
           '製品を変えず独立した期待値で境界を検査。未検出の再試行は1回。同等・無価値な変異だけ理由付きで受容。',
           forms.accept,
+          ...(bun ? additionalFaultSteps : []),
           '検出・記録を追加した場合のみ: body tests → ' + forms.prTests,
           forms.finish,
         ]
@@ -1098,6 +1112,7 @@ export function improve(root: string, args: string[], targetManager: () => Packa
       fault: { type: 'string' },
       before: { type: 'string' },
       compare: { type: 'string' },
+      inspect: { type: 'boolean' },
       reason: { type: 'string' },
       key: { type: 'string' },
       'timeout-ms': { type: 'string' },
@@ -1149,8 +1164,8 @@ export function improve(root: string, args: string[], targetManager: () => Packa
       return measure(root, kind, options.before);
     },
     faults() {
-      assert(nonblank(kind) && only('compare'), help);
-      return checkFaults(root, kind, options.compare);
+      assert(nonblank(kind) && (only('compare') || only('inspect')), help);
+      return checkFaults(root, kind, options.compare, options.inspect);
     },
     probe() {
       const { fault, compare } = options;

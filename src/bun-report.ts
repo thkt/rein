@@ -179,7 +179,7 @@ export function probeCases(
   text: string,
   root: string,
   file: string,
-  mode: 'probe' | 'measure' = 'probe',
+  mode: 'probe' | 'measure' | 'inspect' = 'probe',
 ) {
   const result = readBunReport(
     text,
@@ -188,6 +188,7 @@ export function probeCases(
     mode === 'measure' ? false : undefined,
   ).get(file);
   assert(result, 'JUnitに対象ファイルがありません');
+  assert(mode !== 'inspect' || !result.skipped, 'skipがあるため確認範囲が不完全です');
   const tests: string[] = [];
   const failed: string[] = [];
   const label = (name: string) =>

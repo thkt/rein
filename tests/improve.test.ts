@@ -249,6 +249,58 @@ test('improve measureは作業中のテストと退避版を交互に測り、�
   });
 });
 
+test('Bunの追加故障は例外を握りつぶすlookupと別ファイルの検出を区別し、同じ故障で改善を確認できる', async () => {
+  const module = 'src/input.ts';
+  const source = 'export function lookup() { return 42; }';
+  const from = 'return 42;';
+  const to = 'throw new Error("fetch");';
+  const weak =
+    header +
+    `import { lookup } from '../src/input.ts';
+test('lookup', () => {
+  let value;
+  try { value = lookup(); } catch { return; }
+  expect(value).toBe(42);
+});`;
+  const strong =
+    header +
+    `import { lookup } from '../src/input.ts';
+test('success', () => expect(lookup()).toBe(42));`;
+  const file = 'test/a.test.ts';
+  const other = 'test/b.test.ts';
+  await installedFixture(
+    { ...files, [module]: source, [file]: weak, [other]: strong },
+    async (f) => {
+      const plan = join(f.signalsOutsideRepo, 'fault.json');
+      const inspect = async (path: string) => {
+        await writeFile(plan, JSON.stringify({ test: path, module, faults: [{ from, to }] }));
+        return improve(f, ['faults', plan, '--inspect'], {});
+      };
+      const results = async (path: string) =>
+        parsed(expectSuccess(await inspect(path)).stdout).results;
+      await writeFile(
+        plan,
+        JSON.stringify({ test: file, module, faults: [{ from, to, filter: 'lookup' }] }),
+      );
+      expect(expectFailure(improve(f, ['faults', plan, '--inspect'], {})).stderr).toContain(
+        'filterなし',
+      );
+      expect(await results(file)).toEqual([{ tests: ['lookup'], failed: [] }]);
+      expect(await results(other)).toEqual([{ tests: ['success'], failed: ['success'] }]);
+      await writeFile(
+        join(f.repo, file),
+        weak.replace('try { value = lookup(); } catch { return; }', 'value = lookup();'),
+      );
+      expect(await results(file)).toEqual([{ tests: ['lookup'], failed: ['lookup'] }]);
+      await writeFile(join(f.repo, file), strong.replace('toBe(42)', 'toBe(43)'));
+      expect(expectFailure(await inspect(file)).stderr).toContain('通常実行で失敗');
+      await writeFile(join(f.repo, file), weak + "\ntest.skip('missing', () => {});");
+      expect(expectFailure(await inspect(file)).stderr).toContain('skip');
+      expect(await readFile(join(f.repo, module), 'utf8')).toBe(source);
+    },
+  );
+});
+
 test('improve faultsは子の実装だけを写しで壊し、検出するテストが減ると拒否する', async () => {
   const file = 'test/a.test.ts';
   const child = 'scripts/price.ts';
@@ -686,10 +738,20 @@ test('improve start testsは、改善のPRが開いていなければ、scanか�
       proceed: true,
       steps: expect.arrayContaining([
         expect.stringContaining('scan --module'),
+        expect.stringContaining('faults <定義.json> --inspect'),
         expect.stringContaining('verify <モジュール>'),
         expect.stringContaining('finish tests'),
       ]),
     });
+    expect(expectSuccess(improve(f, ['body', 'tests'], gh.env)).stdout).toContain(
+      '改善前後の正常版と故障版',
+    );
+    await writeFile(
+      join(f.repo, '.rein.json'),
+      JSON.stringify({ ...config, runner: 'vitest', bunArgs: [] }),
+    );
+    commitFixture(f.repo, 'vitest');
+    expect(expectSuccess(improve(f, ['start', 'tests'], gh.env)).stdout).not.toContain('--inspect');
   });
 });
 

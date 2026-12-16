@@ -42,7 +42,7 @@ function readPlan(root: string, path: string) {
   return { source, request: { test, module, hash: sha256(source), faults: changes } };
 }
 
-export async function checkFaults(root: string, path: string, compare?: string) {
+export async function checkFaults(root: string, path: string, compare?: string, inspect = false) {
   const config = readConfig(root);
   assert(config.runner === 'bun' && process.versions.bun, 'faultsはBun専用です');
   const { source, request: plan } = readPlan(root, path);
@@ -54,6 +54,12 @@ export async function checkFaults(root: string, path: string, compare?: string) 
   };
   const { test, module } = request;
   assert(matchesAny(test, config.testGlobs), '対象テストを指定してください');
+  if (inspect) {
+    assert(
+      request.faults.length === 1 && request.faults[0]?.filter === '',
+      '調査にはfilterなしの故障を1件指定してください',
+    );
+  }
   const before = compare === undefined ? undefined : readObject(resolve(root, compare));
   if (before) {
     assert(isDeepStrictEqual(before.request, request), '比較元と検査条件または実装が異なります');
@@ -79,7 +85,12 @@ export async function checkFaults(root: string, path: string, compare?: string) 
         argv.push('-t', filter);
       }
       const { code, signal } = await run(argv, { ...options, allowFailure: true });
-      const result = probeCases(readFileSync(copy.report, 'utf8'), copy.root, test);
+      const result = probeCases(
+        readFileSync(copy.report, 'utf8'),
+        copy.root,
+        test,
+        inspect ? 'inspect' : 'probe',
+      );
       assert(!signal && code === (result.failed.length ? 1 : 0), '終了コードとJUnitが一致しません');
       return result;
     });
@@ -92,7 +103,7 @@ export async function checkFaults(root: string, path: string, compare?: string) 
       source.replace(from, () => to),
     );
     assert(isDeepStrictEqual(result.tests, normal.tests), '故障を入れるとテスト名が変わりました');
-    assert(result.failed.length, '故障を入れてもテストが通りました: ' + (index + 1));
+    assert(inspect || result.failed.length, '故障を入れてもテストが通りました: ' + (index + 1));
     return result;
   });
   if (before) {
