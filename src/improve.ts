@@ -761,10 +761,14 @@ type Verification = {
   evidence: Evidence;
 };
 
+function versionKey(path: string, version: string) {
+  return JSON.stringify([path, version]);
+}
+
 function detectionEvidence(
   entry: Record<string, unknown>,
   item: Verification,
-  known: Map<string, string>,
+  known: Map<string, Set<string>>,
 ): Evidence {
   const { snapshot, paths, digests } = entry;
   if (entry.edited === true && isStringArray(paths)) {
@@ -778,11 +782,15 @@ function detectionEvidence(
   if (!isRecord(snapshot)) {
     return [];
   }
-  if (
-    item.evidence.length &&
-    item.evidence.every(([path, version]) => snapshot[path] === version)
-  ) {
-    return item.evidence;
+  const preserved: Evidence = [];
+  for (const [path, version] of item.evidence) {
+    const current = text(snapshot[path]);
+    if (version && known.get(versionKey(path, current))?.has(version) === true) {
+      preserved.push([path, current]);
+    }
+  }
+  if (preserved.length && preserved.length === item.evidence.length) {
+    return preserved;
   }
   const candidates = Object.entries(snapshot).filter(([path, version]) =>
     item.missed ? item.missed[path] !== version : item.evidence.some(([file]) => file === path),
@@ -792,7 +800,9 @@ function detectionEvidence(
     return [];
   }
   const [path, version] = candidate;
-  return typeof version === 'string' && known.get(path) === version ? [[path, version]] : [];
+  return typeof version === 'string' && known.has(versionKey(path, version))
+    ? [[path, version]]
+    : [];
 }
 
 function failedVerdict({ verdict, unobserved }: Record<string, unknown>) {
@@ -802,10 +812,20 @@ function failedVerdict({ verdict, unobserved }: Record<string, unknown>) {
   return verdict === 'killed' ? 'killed（検証失敗）' : text(verdict);
 }
 
+function rememberVersions(known: Map<string, Set<string>>, evidence: Evidence, previous: unknown) {
+  const preserved = isRecord(previous) ? previous : {};
+  for (const [path, version] of evidence) {
+    const key = versionKey(path, version);
+    const prior = known.get(versionKey(path, text(preserved[path])));
+    const versions = known.get(key) ?? new Set([version]);
+    known.set(key, prior ? versions.union(prior) : versions);
+  }
+}
+
 function verificationResult(
   entry: Record<string, unknown>,
   item: Verification,
-  known: Map<string, string>,
+  known: Map<string, Set<string>>,
 ) {
   if (entry.detected !== true) {
     item.evidence = [];
@@ -820,9 +840,7 @@ function verificationResult(
   }
   const evidence = detectionEvidence(entry, item, known);
   if (entry.edited === true) {
-    for (const [path, version] of evidence) {
-      known.set(path, version);
-    }
+    rememberVersions(known, evidence, entry.preserved);
   }
   if (item.existing || (known.size === 0 && !item.missed)) {
     item.existing = true;
@@ -846,7 +864,7 @@ function retainedEvidence(tests: Map<string, Buffer>, [path, version]: [string, 
 
 function verificationSections(entries: Record<string, unknown>[], tests: Map<string, Buffer>) {
   const attempts = new Map<string, Verification>();
-  const known = new Map<string, string>();
+  const known = new Map<string, Set<string>>();
   for (const entry of entries) {
     const { module, key, details } = entry;
     const id = JSON.stringify([module, key]);
@@ -1029,7 +1047,15 @@ async function verifyMutation(
     root,
     'tests',
     items === undefined ? undefined : fileOutsideCheckout(root, items, '--items'),
-    async (paths) => {
+    async (edits) => {
+      const paths = edits.map(({ path }) => path);
+      const preserved = Object.fromEntries(
+        edits.flatMap(({ path, before, after }) =>
+          nonblank(before) && after?.includes(before) === true
+            ? [[path, fingerprint(Buffer.from(before))]]
+            : [],
+        ),
+      );
       const snapshot = testSnapshot(root);
       const { stdout, code } = await runMutation(root, manager, [module, '--key', key]);
       const report: unknown = JSON.parse(stdout);
@@ -1039,7 +1065,7 @@ async function verifyMutation(
       if (!detected) {
         process.exitCode = 1;
       }
-      return { report, detected, paths, snapshot };
+      return { report, detected, paths, snapshot, preserved };
     },
   );
   const { report, detected, paths } = verified;
@@ -1052,6 +1078,7 @@ async function verifyMutation(
     edited: paths.length > 0,
     paths: detected ? paths : [],
     snapshot: verified.snapshot,
+    preserved: verified.preserved,
     details: verificationDetails(report),
   });
   return report;

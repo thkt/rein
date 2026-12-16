@@ -148,7 +148,7 @@ export async function withEdits<T>(
   root: string,
   kind: 'tests' | 'lint',
   file: string | undefined,
-  check: (paths: string[]) => Promise<T>,
+  check: (edits: ReturnType<typeof plannedEdits>) => Promise<T>,
 ) {
   if (file === undefined) {
     return check([]);
@@ -162,7 +162,7 @@ export async function withEdits<T>(
       replace(edit.target, edit.before, edit.after);
       applied.push(edit);
     }
-    const result = await check(edits.map(({ path }) => path));
+    const result = await check(edits);
     for (const { target, after } of edits) {
       checkLocation(target);
       assert(contents(target) === after, `検査中にファイルが変わりました: ${target}`);

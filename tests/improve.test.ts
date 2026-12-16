@@ -2315,6 +2315,67 @@ for (const baseline of [true, false]) {
   });
 }
 
+test('improve bodyは追記だけを戻して再検出したときに以前の検証済み版を使う', async () => {
+  await installedFixture(files, async (f) => {
+    const { verify, edit, report } = await mutationHistory(f);
+    verify('u', 'survived');
+    verify('w', 'survived');
+    await edit('w', aTest, ['w', 'u']);
+    const path = join(f.repo, aTest);
+    const first = await readFile(path, 'utf8');
+    await edit('u', aTest, ['u', 'x']);
+    await writeFile(path, first);
+    verify('u', 'timedOut');
+    expect(report().added).not.toContain('src/input.ts u:');
+    verify('u', 'killed');
+    const { added, missed } = report();
+    expect(added).toContain(
+      'src/input.ts u: survived → killed → timedOut → killed、test/a.test.ts',
+    );
+    expect(added).toContain('src/input.ts w: survived → killed、test/a.test.ts');
+    expect(missed).not.toContain('src/input.ts');
+    await writeFile(path, files[aTest]);
+    expect(report().added).not.toContain('src/input.ts');
+  });
+});
+
+for (const keep of [true, false]) {
+  test(`improve bodyは先頭に追加して再検出したときに元の編集が${keep ? '残る場合だけ根拠にする' : '消えた場合は候補を推測しない'}`, async () => {
+    await installedFixture(files, async (f) => {
+      const { verify, edit, report } = await mutationHistory(f);
+      verify('u', 'survived');
+      verify('v', 'survived');
+      verify('w', 'survived');
+      await edit('u', aTest);
+      await edit('v', bTest, keep ? ['v'] : ['v', 'u']);
+      const path = join(f.repo, aTest);
+      const before = await readFile(path, 'utf8');
+      const after =
+        "test('detects w', () => expect(1).toBe(1));\n" + (keep ? before : files[aTest]);
+      const plan = join(f.signalsOutsideRepo, 'changes.json');
+      await writeFile(plan, JSON.stringify([{ path: aTest, before, after }]));
+      verify('w', 'killed', '--items', plan);
+      expect(report().added).not.toContain('src/input.ts u:');
+      verify('u', 'killed');
+      const { added, missed } = report();
+      expect(added).toContain('src/input.ts w: survived → killed、test/a.test.ts');
+      expect(added).toContain('src/input.ts v: survived → killed、test/b.test.ts');
+      if (keep) {
+        expect(added.split('\n')).toContain(
+          '- src/input.ts u: survived → killed → killed、test/a.test.ts',
+        );
+        expect(missed).not.toContain('src/input.ts u:');
+      } else {
+        expect(added).not.toContain('src/input.ts u:');
+        expect(missed).toContain('src/input.ts u: survived → killed → killed');
+        expect(missed).not.toContain('.test.ts');
+      }
+      await writeFile(path, files[aTest]);
+      expect(report().added).not.toContain('src/input.ts u:');
+    });
+  });
+}
+
 test('improve bodyは検証時点の差分がない旧記録から別の根拠を推定しない', async () => {
   await installedFixture(files, async (f) => {
     const { report } = await mutationHistory(f);
