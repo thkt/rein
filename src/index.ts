@@ -2,13 +2,19 @@ import assert from 'node:assert/strict';
 import { fork } from 'node:child_process';
 import { delimiter, dirname, join, resolve as resolvePath, sep } from 'node:path';
 import { commandRunner } from './command.ts';
+import { withoutGitLocation } from './mutation-copy.ts';
 import { mutation, type KeyReport, type MutationReport } from './mutator.ts';
 import { dependencyRange, errorMessage } from './values.ts';
 
 type Target = { root: string; module: string };
 type Result = KeyReport | MutationReport | { error: string };
 
-function mutationPath(root: string, path: string) {
+function apiEnvironment(root: string) {
+  const env = withoutGitLocation(process.env);
+  delete env.BUN_OPTIONS;
+  delete env.NODE_OPTIONS;
+  delete env.NODE_PATH;
+  delete env.INIT_CWD;
   const { directory, top } = dependencyRange(root);
   const bin = join('node_modules', '.bin');
   const local = [];
@@ -18,24 +24,22 @@ function mutationPath(root: string, path: string) {
       break;
     }
   }
-  const system = path
+  const system = (env.PATH ?? '/usr/bin:/bin')
     .split(delimiter)
     .filter((entry) => entry !== '' && !resolvePath(entry).endsWith(sep + bin));
-  return [...local, ...system].join(delimiter);
+  env.PATH = [...local, ...system].join(delimiter);
+  env.PWD = directory;
+  return env;
 }
 
 export function verifyMutation(target: Target & { key: string }): Promise<KeyReport>;
 export function verifyMutation(target: Target & { key?: undefined }): Promise<MutationReport>;
 export async function verifyMutation({ root, module, key }: Target & { key?: string }) {
   assert(key !== '', '再検査する鍵が空です');
-  const env = { ...process.env };
-  delete env.BUN_OPTIONS;
-  delete env.NODE_OPTIONS;
-  env.PATH = mutationPath(root, env.PATH ?? '/usr/bin:/bin');
   const child = fork(import.meta.path, key === undefined ? [module] : [module, key], {
     cwd: root,
     execArgv: ['--no-env-file'],
-    env,
+    env: apiEnvironment(root),
   });
   return new Promise<KeyReport | MutationReport>((resolve, reject) => {
     child.once('message', (result: Result) => {
