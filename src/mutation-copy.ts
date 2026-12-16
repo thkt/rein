@@ -100,7 +100,7 @@ function vitestTimeoutMs(testArgs: string[]) {
   );
 }
 
-function withoutGitLocation(env: NodeJS.ProcessEnv) {
+export function withoutGitLocation(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
   return Object.fromEntries(
     Object.entries(env).filter(([name]) => !gitLocationVariables.has(name)),
   );
