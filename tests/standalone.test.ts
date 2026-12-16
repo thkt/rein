@@ -33,6 +33,7 @@ function frontmatterName(body: string) {
 test('プラグインのスキルは、ディレクトリごとにSKILL.mdを持ち、frontmatterのnameがディレクトリの名前と一致する', async () => {
   const names = await skillDirectories();
   expect(names).toContain('improve-tests');
+  expect(names).toContain('improve-lint');
   expect(names).toContain('setup-rein');
   for (const name of names) {
     const file = join(pluginSkills, name, 'SKILL.md');
@@ -70,8 +71,8 @@ test('プラグインのhooks.jsonは、Bashの前と後と失敗の後にsrc/co
 test('improve-testsスキルの開始コマンドは未導入なら何も書かずに失敗する', async () => {
   const body = await readFile(join(pluginSkills, 'improve-tests/SKILL.md'), 'utf8');
   expect(body).toContain('rein improve start speed');
-  const command = /`(rein improve start tests)`/.exec(body)?.[1];
-  assert(command === 'rein improve start tests');
+  const command = /`(rein improve local tests)`/.exec(body)?.[1];
+  assert(command === 'rein improve local tests');
   await fixture(files, async (f) => {
     const result = spawnSync(join(repoRoot, 'bin/rein'), command.split(' ').slice(1), {
       cwd: f.repo,

@@ -47,6 +47,7 @@ import {
 
 const forms = {
   start: 'start <tests|lint>',
+  local: 'local <tests|lint>',
   measure: 'measure <テスト> --before <退避したテスト>',
   faults: 'faults <定義.json> [--inspect | --compare <比較元>]',
   probe:
@@ -642,8 +643,67 @@ const additionalFaultSteps = [
   '別ファイルを含め一つでも意図した故障で落ちれば検出済み。ファイルとテスト名を示し変更しない。実測だけで見逃しとしない。モックや生成物で置換が効いたか不明、CIによる挙動の違い、範囲不足、通常版の失敗、注入不能、実行エラー、失敗理由不明なら未確認として理由を示し変更しない。',
   '全範囲で正常版と故障版が通った場合だけ見逃し。対象テストを改善し、最終版で全範囲を同じ定義で再検査。requestの一致、正常版の成功と同じ故障による失敗を確認できなければ自分の変更を戻す。',
   '追加故障のために編集したテストが検出していた通常変異も、最終版で鍵ごとにverifyを--itemsなしで再実行。検出を失ったら今回の編集を戻して再検査。body testsで最終版の根拠を確認し、特定できないものは埋めた扱いにしない。',
-  '追加故障に鍵や受容記録は作らない。PRの有無を問わず位置・期待と根拠・置換・確認範囲・判定・改善前後の両版の結果を報告。body testsでは改善を「埋めた壊し方」、見送りを「埋めていない壊し方」に追記。追加故障だけの改善も次のPR手順に含む。',
+  '追加故障に鍵や受容記録は作らない。位置・期待と根拠・置換・確認範囲・判定・改善前後の両版の結果を報告。body testsでは改善を「埋めた壊し方」、見送りを「埋めていない壊し方」に追記。',
 ];
+
+const diagnosisSteps = [
+  '原典で各PRの採用された指摘と修正、前後の版と対応箇所を確認する。修正前後は別の版を指定し、移動先も確認。修正前後を流用せず似ているが正しい許容例を1件以上用意。',
+  '診断前に対象の構文全体を囲む範囲を指定し、診断に合わせて狭めない。全例と既存コードに同じ規則・設定を適用し、実測した既存件数を渡す。',
+  '--itemsは{issue,rule,existing,prs:[{pr,before,after}],valid:[許容例]}。issueは指摘名、ruleは規則ID、existingは既存の診断件数。prsは根拠PR番号ごとに1組。',
+  '各例は{source,revision,path,start,end,rule,command,status:"ok",diagnostics:[{rule,path,line,column}]}。sourceは出典、revisionは完全なコミットSHA（40桁。自作の許容例はsourceを「自作」、revisionを入力コードのSHA-256）。',
+  'pathはリポジトリ相対。startとendは{line,column}で開始を含み終了を含まない。診断は開始位置を記す。行と列は1始まり、列はUTF-16コード単位。同じ版・同じファイルの範囲を重ねない。',
+  '実行完了時だけstatusをokとし、診断なしならdiagnosticsは[]。版の取得不能・対応箇所不明・未実行・実行失敗はstatusをfailedとしreasonに理由を記す。仕様判断や実行時確認が必要なら結果があってもreasonを付けて保留。',
+  forms.diagnose,
+  '候補や規則を変えたら再検証し、最新の判定が終了0でseverityを返した候補だけを提案。採用は利用者が決める。',
+];
+
+function localPlan(root: string, kind: Kind, manager: PackageManager) {
+  const scripts = packageScripts(root);
+  assert(typeof scripts['check:feedback'] === 'string', 'check:feedbackを接続してください');
+  const common = [
+    'この担当だけで手元で完結する。外部取得・投稿・commit・別エージェント起動は禁止。以下のサブコマンドの先頭に rein improve を付ける。',
+    '作業ファイルはcheckout外。差分は[{path,before,after}]の全文JSON（不在はnull）。着手時の差分を記録し、戻すときは今回の編集だけを取り除く。競合時は上書きせず報告。',
+  ];
+  if (kind === 'lint') {
+    return {
+      proceed: true,
+      steps: [
+        ...common,
+        '提供されたcountの出力と原典を使う。収集結果と採用済みの修正依頼が提供された場合は[{issue,pr}]を作り ' +
+          forms.count +
+          ' --local。資料不足なら補作せず不足を報告して保留。rulesの候補（異なる2件以上のPR）だけを対象にする。',
+        '既存のlintを使い、規則案はcheckout外で試す。候補ごとに最新のcountの出力全体を加工せずに渡す。',
+        ...diagnosisSteps,
+        '誤検出・見逃し・未確認は保留。提案があり利用者が適用を希望するときだけ、検証した設定を次で適用。検査には規則の検査コマンドを指定。check:feedbackも自動実行され、失敗時は差分が戻る。失敗した案は採用しない。',
+        forms.apply,
+        'diagnoseのreportと適用・検査の成否を報告。' + diagnosisGuide,
+      ],
+    };
+  }
+  const { runner, mutation } = readConfig(root);
+  assert(mutation && typeof scripts.mutation === 'string', 'mutationを接続してください');
+  const session = crypto.randomUUID();
+  const path = evidencePath(root, kind, session);
+  mkdirSync(dirname(path), { recursive: true });
+  writeFileSync(path, '', { flag: 'wx' });
+  return {
+    proceed: true,
+    session,
+    steps: [
+      ...common,
+      forms.scan,
+      '非ゼロでもresultsを読み、incomplete・errors・timedOut・観測不能は未確認として理由を報告。survived・uncoveredは編集前に必ず--itemsなしで次を実行し、見逃しを記録。検出済みなら変更しない。',
+      forms.verify + ' --session ' + session,
+      'すべてのverifyに同じ--sessionを付ける。仕様が明確な見逃しだけ、製品を変えず独立した期待値のテストを--itemsで渡す。未検出なら差分は自動で戻る。',
+      ...(runner === 'bun' ? additionalFaultSteps : []),
+      '最終版と取り消し後に影響する鍵を--itemsなしで再検査。以前の検出を失うか ' +
+        lintCommands[manager].checkFeedback +
+        ' が失敗したら今回の編集を戻して再確認する。',
+      'body tests --session ' + session,
+      '上の報告を補完し、最終差分に残る編集と有効な再検出だけを改善の根拠にする。取り消し・未確認・検査結果も報告する。',
+    ],
+  };
+}
 
 function improvementSteps(kind: Kind, bun: boolean) {
   const steps =
@@ -655,7 +715,7 @@ function improvementSteps(kind: Kind, bun: boolean) {
           '製品を変えず独立した期待値で境界を検査。未検出の再試行は1回。同等・無価値な変異だけ理由付きで受容。',
           forms.accept,
           ...(bun ? additionalFaultSteps : []),
-          '検出・記録を追加した場合のみ: body tests → ' + forms.prTests,
+          '追加故障を含め検出・記録を追加した場合のみ: body tests → ' + forms.prTests,
           forms.finish,
         ]
       : [
@@ -665,14 +725,7 @@ function improvementSteps(kind: Kind, bun: boolean) {
           '採用された機械判定可能な修正依頼だけを[{issue,pr}]にまとめる。revertは元PRへ。未採用・主観・bot・CIは除外。',
           forms.count,
           'rulesのみ。既存lint優先、型依存は型認識lint限定。他は必要ならast-grep-init。最新のcountの出力全体を加工せず、rulesの候補ごとに1回ずつdiagnoseに渡す。',
-          '原典で各PRの採用された指摘と修正、前後の版と対応箇所を確認する。修正前後は別の版を指定し、移動先も確認。修正前後を流用せず似ているが正しい許容例を1件以上用意。',
-          '診断前に対象の構文全体を囲む範囲を指定し、診断に合わせて狭めない。全例と既存コードに同じ規則・設定を適用し、実測した既存件数を渡す。',
-          '--itemsは{issue,rule,existing,prs:[{pr,before,after}],valid:[許容例]}。issueは指摘名、ruleは規則ID、existingは既存の診断件数。prsは根拠PR番号ごとに1組。',
-          '各例は{source,revision,path,start,end,rule,command,status:"ok",diagnostics:[{rule,path,line,column}]}。sourceは出典、revisionは完全なコミットSHA（40桁。自作の許容例はsourceを「自作」、revisionを入力コードのSHA-256）。',
-          'pathはリポジトリ相対。startとendは{line,column}で開始を含み終了を含まない。診断は開始位置を記す。行と列は1始まり、列はUTF-16コード単位。同じ版・同じファイルの範囲を重ねない。',
-          '実行完了時だけstatusをokとし、診断なしならdiagnosticsは[]。版の取得不能・対応箇所不明・未実行・実行失敗はstatusをfailedとしreasonに理由を記す。仕様判断や実行時確認が必要なら結果があってもreasonを付けて保留。',
-          forms.diagnose,
-          '候補や規則を変えたら再検証し、最新の判定が終了0でseverityを返した候補だけを提案。採用は利用者が決める。',
+          ...diagnosisSteps,
           'body lintとbody reportにはdiagnoseのreportを転記。' +
             diagnosisGuide +
             '。全候補を保留したら提案PRを作らず見送り報告にまとめる。',
@@ -688,22 +741,31 @@ function improvementSteps(kind: Kind, bun: boolean) {
   ];
 }
 
-function evidencePath(root: string, kind: Kind) {
+function evidencePath(root: string, kind: Kind, session?: string) {
+  if (session !== undefined) {
+    assert(/^[a-f0-9-]{36}$/.test(session), 'sessionが不正です');
+    return join(dirname(resultPath(root)), 'local-' + session + '.jsonl');
+  }
   return join(dirname(resultPath(root)), `improve-${kind}.jsonl`);
 }
 
-function recordEvidence(root: string, kind: Kind, entry: Record<string, unknown>) {
-  const path = tryRead(() => evidencePath(root, kind));
+function recordEvidence(
+  root: string,
+  kind: Kind,
+  entry: Record<string, unknown>,
+  session?: string,
+) {
+  const path = tryRead(() => evidencePath(root, kind, session));
   if (path !== undefined && existsSync(path)) {
     appendFileSync(path, JSON.stringify(entry) + '\n');
   }
 }
 
-function reportSections(root: string, kind: BodyKind) {
+function reportSections(root: string, kind: BodyKind, session?: string) {
   if (kind === 'review') {
     return {};
   }
-  const path = tryRead(() => evidencePath(root, kind === 'tests' ? 'tests' : 'lint'));
+  const path = tryRead(() => evidencePath(root, kind === 'tests' ? 'tests' : 'lint', session));
   if (path === undefined || !existsSync(path)) {
     return {};
   }
@@ -1075,6 +1137,7 @@ async function verifyMutation(
   module: string,
   key: string,
   items?: string,
+  session?: string,
 ) {
   checkModule(root, module);
   const verified = await withEdits(
@@ -1103,18 +1166,23 @@ async function verifyMutation(
     },
   );
   const { report, detected, paths } = verified;
-  recordEvidence(root, 'tests', {
-    module,
-    key,
-    verdict: report.verdict,
-    detected,
-    unobserved: report.unobserved !== undefined,
-    edited: paths.length > 0,
-    paths: detected ? paths : [],
-    snapshot: verified.snapshot,
-    preserved: verified.preserved,
-    details: verificationDetails(report),
-  });
+  recordEvidence(
+    root,
+    'tests',
+    {
+      module,
+      key,
+      verdict: report.verdict,
+      detected,
+      unobserved: report.unobserved !== undefined,
+      edited: paths.length > 0,
+      paths: detected ? paths : [],
+      snapshot: verified.snapshot,
+      preserved: verified.preserved,
+      details: verificationDetails(report),
+    },
+    session,
+  );
   return report;
 }
 
@@ -1127,6 +1195,8 @@ export function improve(root: string, args: string[], targetManager: () => Packa
     args: separator === -1 ? args : args.slice(0, separator),
     allowPositionals: true,
     options: {
+      local: { type: 'boolean' },
+      session: { type: 'string' },
       at: { type: 'string' },
       filter: { type: 'string' },
       fault: { type: 'string' },
@@ -1170,11 +1240,21 @@ export function improve(root: string, args: string[], targetManager: () => Packa
     return result;
   }
 
+  const { session } = options;
+  if (session !== undefined) {
+    assert(action === 'verify' || (action === 'body' && kind === 'tests'), help);
+    assert(existsSync(evidencePath(root, 'tests', session)), 'local testsの記録がありません');
+  }
   const manager = targetManager();
 
   function findingInputs() {
     const { items } = options;
-    assert(nonblank(kind) && nonblank(items) && only('items'), help);
+    assert(
+      nonblank(kind) &&
+        nonblank(items) &&
+        (action === 'count' ? only('items', 'local') : only('items')),
+      help,
+    );
     return { source: readObject(kind), items: readJson(items) };
   }
 
@@ -1217,8 +1297,8 @@ export function improve(root: string, args: string[], targetManager: () => Packa
     },
     verify() {
       const { key, items } = options;
-      assert(nonblank(kind) && nonblank(key) && only('key', 'items'), help);
-      return verifyMutation(root, manager, kind, key, items);
+      assert(nonblank(kind) && nonblank(key) && only('key', 'items', 'session'), help);
+      return verifyMutation(root, manager, kind, key, items, session);
     },
     scan() {
       const { module: modules = [], 'timeout-ms': limit } = options;
@@ -1238,6 +1318,9 @@ export function improve(root: string, args: string[], targetManager: () => Packa
     count() {
       const { source, items } = findingInputs();
       const counted = countFindings(source, items);
+      if (options.local === true) {
+        return counted;
+      }
       const candidates =
         counted.candidates
           .map(
@@ -1257,8 +1340,12 @@ export function improve(root: string, args: string[], targetManager: () => Packa
       return initAstGrep(root, manager);
     },
     body() {
-      assert((kind === 'review' || kind === 'report' || isKind(kind)) && only(), help);
-      return bodyTemplate(kind, reportSections(root, kind));
+      assert((kind === 'review' || kind === 'report' || isKind(kind)) && only('session'), help);
+      return bodyTemplate(kind, reportSections(root, kind, session));
+    },
+    local() {
+      assert(isKind(kind) && only(), help);
+      return localPlan(root, kind, manager);
     },
     start() {
       if (kind === 'speed' && only()) {
