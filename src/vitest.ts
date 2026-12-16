@@ -5,7 +5,13 @@ import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { createRequire } from 'node:module';
 import { pathToFileURL } from 'node:url';
-import { readObject, assertObject, assertStringArray, versionAtLeast } from './values.ts';
+import {
+  dependencyManifest,
+  readObject,
+  assertObject,
+  assertStringArray,
+  versionAtLeast,
+} from './values.ts';
 import { isAssurance, readConfig, repoPath, type FeedbackConfig } from './config.ts';
 import { runSelection, selectQuality, type QualityRunInput } from './selection.ts';
 import type { Run } from './command.ts';
@@ -202,8 +208,8 @@ export function excludeArgs(root: string, paths: string[]) {
 }
 
 export function vitestPackage(root: string) {
-  const require = createRequire(join(root, 'package.json'));
-  const packagePath = require.resolve('vitest/package.json');
+  const packagePath = dependencyManifest(root, 'vitest');
+  const require = createRequire(packagePath);
   const installed = readObject(packagePath);
   assertObject(installed.bin);
   assert(typeof installed.bin.vitest === 'string', 'Vitestの公開CLIがありません');

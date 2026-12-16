@@ -89,6 +89,22 @@ Bun は依存記録、Vitest は import のつながりを使います。Bun で
 bun run mutation src/shipping.ts
 ```
 
+Bun で TypeScript から呼び出す場合は、`rein` の公開関数 `verifyMutation` を使えます。CLI と同じ quality テストで判定します。設定は対象の `root` から読み、mutator と Vitest はそこから Git ルートまでの `node_modules` で探します。API は呼び出し元の `BUN_OPTIONS` を引き継ぎません。対象のテストに必要な preload は `.rein.json` の `bunArgs` に指定してください。
+
+```ts
+import { verifyMutation } from 'rein';
+
+const target = { root: '../shop', module: 'src/shipping.ts' };
+const { survived, uncovered } = await verifyMutation(target);
+const candidate = survived[0] ?? uncovered[0];
+if (candidate) {
+  const result = await verifyMutation({ ...target, key: candidate.key });
+  console.log(result.key, result.verdict, result.unobserved);
+}
+```
+
+一覧は `survived`、`uncovered`、`timedOut`、`errors` に分かれます。再検査で検出を示すのは `verdict === 'killed'` です。時間切れは `timedOut`、子プロセスでの検出を確認できない場合は `unobserved` に理由が入ります。正常版の失敗、鍵の不一致、依存不足などで検査が成立しない場合は Promise が reject されます。対象の `.rein-records/mutator/report/mutation.json` は実行ごとに更新されるため、同じ対象は順番に検査してください。
+
 テストを改善する場合、Claude Code では `/rein:improve-tests src/shipping.ts`、Codex では `$improve-tests src/shipping.ts` を使います。この手順は PR を作成するため、作業ツリーをクリーンにして `gh` で認証しておきます。
 
 マージせずに PR を閉じると、同じ変更が次回も検査の候補になります。除外する場合は理由とともに `mutator.accepted.json` に記録します。

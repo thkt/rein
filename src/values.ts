@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
-import { existsSync, readFileSync } from 'node:fs';
+import { existsSync, readFileSync, realpathSync } from 'node:fs';
 import { dirname, isAbsolute, join } from 'node:path';
 
 export function isRecord(value: unknown): value is Record<string, unknown> {
@@ -43,6 +43,18 @@ export function nearestFile(root: string, name: string, top?: string) {
       return undefined;
     }
   }
+}
+
+export function dependencyManifest(root: string, name: string) {
+  const directory = realpathSync(root);
+  const git = nearestFile(directory, '.git');
+  const top = git === undefined ? directory : dirname(git);
+  const manifest = nearestFile(directory, `node_modules/${name}/package.json`, top);
+  assert(
+    manifest !== undefined,
+    `${name}を読み込めません。導入先のdevDependenciesに入れてください: ${directory}から${top}までのnode_modulesにありません`,
+  );
+  return realpathSync(manifest);
 }
 
 export function existingText(path: string) {
