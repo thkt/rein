@@ -26,9 +26,10 @@ useDefaultTimeout();
 
 const noChecks = { code: 0, stdout: '', stderr: '', ran: [] };
 const checkOutput = 'CHECK_FEEDBACK_OUTPUT';
-const checkScript = `import { appendFileSync } from 'node:fs';
+const recordCheck = `import { appendFileSync } from 'node:fs';
 appendFileSync(process.env.FEEDBACK_HOOK_MARK, process.cwd() + '\\n');
-console.log('${checkOutput}');
+`;
+const checkScript = `${recordCheck}console.log('${checkOutput}');
 console.error('CHECK_FEEDBACK_STDERR');
 process.exit(Number(process.env.FEEDBACK_HOOK_EXIT ?? 0));
 `;
@@ -1093,15 +1094,23 @@ function homeFixture(body: (home: Fixture, app: Fixture) => Promise<void>) {
   });
 }
 
-for (const command of ['git -C ../app commit -m x', 'cd ../app && git commit -m x']) {
+for (const command of [
+  'git -C ../app commit -m x',
+  'env git -C ../app commit -m x',
+  'env FOO=1 git -C ../app commit -m x',
+  'env -u FOO git -C ../app commit -m x',
+  'cd ../app && git commit -m x',
+]) {
   test(`Home Repoから対象だけを事前検査し、同じ内容なら再検査しない ${command}`, async () => {
     await homeFixture(async (home, app) => {
       await change(app);
+      await writeFile(join(home.repo, 'check.mjs'), recordCheck);
+      git(home.repo, 'add', '-A');
+      git(app.repo, 'add', '-A');
       const denied = beforeBash(home, command, { exit: 1 });
       expect(denied.ran).toEqual([app.repo]);
       expect(denyOutput(denied.stdout)).toContain(checkOutput);
       expect(beforeBash(home, command).ran).toEqual([app.repo]);
-      git(app.repo, 'add', '-A');
       git(app.repo, 'commit', '-m', 'x');
       expect(runHook(home, command, { event: 'PostToolUse', session: firstSession })).toEqual(
         noChecks,
@@ -1139,12 +1148,22 @@ test('動的な移動先や複数repoのcommitではHome Repoを代わりに検�
     await change(app);
     for (const command of [
       'cd "$TARGET" && git commit',
+      'env -C ../app git commit',
+      'env git -C ../app commit && git commit',
+      'env git -C "$TARGET" commit',
+      'env GIT_DIR=../app/.git git commit',
+      "env -S 'git -C ../app commit -m x'",
+      "eval 'git -C ../app commit -m x'",
       'git -C "$TARGET" commit',
       'git -C ../app commit && git commit',
       'cd ../missing && git commit',
     ]) {
       const result = beforeBash(home, command);
       expect(result.ran, command).toEqual([]);
+      expect(skipNotice(result.stdout)).toContain('未検査');
+      expect(
+        runHook(home, command, { event: 'PostToolUse', session: firstSession }).stdout,
+      ).toContain('check:feedback');
       expect(skipNotice(result.stdout)).toContain('check:feedback');
     }
   });

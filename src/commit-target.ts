@@ -74,7 +74,7 @@ function gitTarget(cwd: string | undefined, args: string[]) {
 
 function indirectMove(words: string[]) {
   const [program = '', ...args] = words;
-  if (!/(?:^|\/)(?:bash|zsh|sh|dash)$/.test(program)) {
+  if (!/(?:^|\/)(?:bash|zsh|sh|dash|eval)$/.test(program)) {
     return false;
   }
   const script = args.join(' ');
@@ -89,6 +89,22 @@ function differentDirectory(selected: string | undefined, directory: string) {
 }
 
 function commandTarget(cwd: string | undefined, words: string[]) {
+  if (words.at(0) !== 'env') {
+    return executableTarget(cwd, words);
+  }
+  words.shift();
+  while (words[0] === '-u' && /^[A-Za-z_][A-Za-z0-9_]*$/.test(words[1] ?? '')) {
+    words.splice(0, 2);
+  }
+  if ((words[0] ?? '').startsWith('-')) {
+    return /\bgit\b.*\bcommit\b/.test(words.join(' '))
+      ? { directory: undefined, direct: false }
+      : undefined;
+  }
+  return executableTarget(stripAssignments(words) ? undefined : cwd, words);
+}
+
+function executableTarget(cwd: string | undefined, words: string[]) {
   const [program, ...args] = words;
   if (program === 'git') {
     const target = gitTarget(cwd, args);

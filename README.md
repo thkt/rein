@@ -336,14 +336,19 @@ rein improve faults faults.json --review --compare "$dir/before.json" 2> "$dir/a
 | --- | --- |
 | `git commit -m x` | hook 入力の `cwd` を含む worktree |
 | `git -C repos/app commit -m x` | `repos/app` を含む worktree |
+| `env git -C repos/app commit -m x` | `repos/app` を含む worktree |
 | `cd ../app && git commit -m x` | `../app` を含む worktree |
 | `cd "../my app" && ./release.sh` | 移動先で commit があれば事後に検査 |
+
+`env FOO=1 git -C repos/app commit -m x` のような変数代入や `env -u FOO git -C repos/app commit -m x` にも対応します。`GIT_DIR` や `GIT_WORK_TREE` の指定、`env -S` や `eval` の文字列内での `git -C` による commit を検出した場合は手動検査を案内します。その他の `env` オプションでは対象を推定せず、Git の commit を検出した場合に手動検査を案内します。
 
 移動先は hook の `cwd` からの相対パスか絶対パスで指定します。空白を含むパスは引用符で囲んでください。hook はコマンドを実行して移動先を調べることはありません。変数で指定した移動先や、複数の異なるディレクトリでの commit を検出した場合は、自動検査を見送り、対象で `check:feedback` を手動実行するよう案内します。サブシェルや `pushd` での移動を検出した場合も手動検査を案内します。シェルの関数・別名・条件分岐や、スクリプト内部の移動は追跡できません。確実に検査するには、対象ごとに上表のコマンドを分けて実行してください。
 
 事後 hook は同じ入力から対象を求め、HEAD の reflog で新しい commit を探します。commit するか事前に分からないスクリプトでも、対象の worktree が分かれば事後に検査できます。commit で変わったファイルを含むディレクトリと、変更が残るディレクトリが対象です。同じ session で事前検査に通った内容と一致すれば、二重に検査しません。失敗時は SHA と診断を返し、commit は残します。読み取った位置と検査済みの内容の指紋は session と worktree ごとに OS の一時ディレクトリで管理します。
 
-Claude Code 2.1.346 と Codex CLI 0.177.4 では、上表の `git -C` と `cd … && git commit` の事前入力に、移動前の `cwd`、`tool_input.command`、`session_id` があることを確認しました。Claude Code では移動先の検査が失敗すると `git -C` の commit が止まることも確認しました。事後にも同じ情報が届くことを Claude Code では `git -C` の commit、Codex では両形式の `git status` で確認しました。Claude Code の `cd` を伴う commit と Codex の両形式の commit は実行許可が下りず、事後入力は未確認です。agy の別 repo 操作は `toolCall.args.CommandLine` と `conversationId` を使った模擬入力で確認しています。
+Claude Code 2.1.351 では、`env git -C` の事前・事後入力に移動前の `cwd`、`tool_input.command`、`session_id` があり、移動先の検査が失敗すると commit が止まることを確認しました。Codex と agy での `env git -C` の実入力は未確認です。
+
+Claude Code 2.1.346 と Codex CLI 0.177.4 では、`env` なしの `git -C` と `cd … && git commit` の事前入力に、移動前の `cwd`、`tool_input.command`、`session_id` があることを確認しました。Claude Code では移動先の検査が失敗すると `git -C` の commit が止まることも確認しました。事後にも同じ情報が届くことを Claude Code では `git -C` の commit、Codex では両形式の `git status` で確認しました。Claude Code の `cd` を伴う commit と Codex の両形式の commit は実行許可が下りず、事後入力は未確認です。agy の別 repo 操作は `toolCall.args.CommandLine` と `conversationId` を使った模擬入力で確認しています。
 
 事後 hook が検査できないものは次のとおりです。
 
