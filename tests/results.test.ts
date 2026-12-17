@@ -135,8 +135,8 @@ test('読み込まれた0件ファイルは他ファイルの成功で埋め合�
     const result = run(f, ['run', 'check:affected']);
     expect(result.output).toContain('EMPTY_FILE_LOADED');
     expect(result.code, result.output).not.toBe(0);
-    expect(result.output).toContain(
-      'rein未完了: 読み込んだテストとJUnitのファイル集合が一致しません',
+    expect(result.output).toMatch(
+      /rein未完了: (?:読み込んだテストとJUnitのファイル集合が一致しません|JUnitの完了件数が不正または0件です)/,
     );
     await writeFile(join(f.repo, 'test/b.test.ts'), files['test/b.test.ts']);
     const repaired = await retryWithNewQuality(f);

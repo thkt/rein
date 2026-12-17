@@ -97,6 +97,12 @@ function suiteResult(root: string, owner: string, suite: Bun.XML.Node) {
     tests: suiteTests,
     passed: suiteTests - suiteSkipped - failedCases,
     skipped: suiteSkipped,
+    unhandled:
+      failedCases > 0 &&
+      cases.some(
+        ({ attributes }) =>
+          attributes.name === '(unhandled error)' && attributes.line === undefined,
+      ),
     failedCases,
     failed: failedCases > 0 || hasReportedFailure(suite),
   };
