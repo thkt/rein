@@ -426,6 +426,23 @@ agy plugin install ./rein
 
 ## 開発
 
+開発用の Bun は 1.5.0-canary.1 です。npm の配布名は `bun@1.4.5-canary.20261214.1` です。次の手順で、現在のシェルとそこから起動する子プロセスに固定版を使えます。
+
+```sh
+version=$(node -p "require('./package.json').packageManager")
+bun_path=$(npm exec --package="$version" -- sh -c 'command -v bun')
+export PATH="$(dirname "$bun_path"):$PATH"
+bun --revision
+bun install --frozen-lockfile --ignore-scripts
+bun run check
+```
+
+このリポジトリの commit hook を使う場合は、上のシェルからエージェントを起動してください。Bun 1.5 をフルパスで起動しても、hook や子プロセスは `PATH` から Bun を探します。1.4.5 が先に見つかると `bun lint` が失敗し、`bun run mutation` の内蔵型検査も ES2026 を正しく扱えません。
+
+`bun lint --type-aware --max-warnings=0 scripts src tests` で、`.oxlintrc.json` のルールを使って検査します。`bun run typecheck` は TypeScript 7.1.1-rc で実行します。どちらも `tsconfig.json` の ES2026 を使います。固定版の Bun は Oxlint の `typescript/no-unsafe-class-instance-assignment` に未対応です。Oxlint 本体は導入先の lint 対象を調べる機能のテストで使います。
+
+組み込みの `bun lint` には Bun 1.5 が必要です。CI では固定版で全検査を実行し、最新安定版でも型検査、テストの分類と実行を確認します。導入先の最低バージョンは Bun 1.4.5 です。
+
 CIは `proofs/*.lean` のモデルを検証します。`bun run check`は`models/records.qnt`の Quint のモデルを実行し、依存記録の規則が 3 つの不変条件を破らないことを確かめます。どちらのモデルも TypeScript 実装との対応は手作業で確認します。
 
 | 置き場所 | 内容 |

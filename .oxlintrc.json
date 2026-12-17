@@ -5,6 +5,11 @@
     "suspicious": "error",
     "perf": "error"
   },
+  "rules": {
+    "typescript/no-non-null-asserted-nullish-coalescing": "error",
+    "typescript/no-unsafe-enum-assignment": "error",
+    "unicorn/no-useless-error-capture-stack-trace": "error"
+  },
   "options": {
     "typeAware": true,
     "reportUnusedDisableDirectives": "error"

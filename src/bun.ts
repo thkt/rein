@@ -42,8 +42,12 @@ function batchRecorder(
   ) {
     const candidates = new Set(files);
     const { allowSkipped } = config;
-    const read = async (strict?: boolean) =>
-      readBunReport(await readFile(path, 'utf8'), root, candidates, strict);
+    const read = async (strict?: boolean) => {
+      const report = readBunReport(await readFile(path, 'utf8'), root, candidates, strict);
+      return strict === undefined
+        ? new Map(report.entries().filter(([, result]) => !result.unhandled))
+        : report;
+    };
     const bunFoundNoAffectedTests =
       code === 0 &&
       partial &&

@@ -35,7 +35,7 @@ import {
   versionAtLeast,
 } from './values.ts';
 
-const minimumBun = pkg.packageManager.slice('bun@'.length);
+const minimumBun = '1.4.5';
 const mutatorVersion = pkg.devDependencies['@mizchi/mutator'];
 
 function publicationTime(value: unknown) {
@@ -253,6 +253,11 @@ async function compareTests(root: string, argv: string[]) {
       allowFailure: true,
     });
     const { suites } = readBunSuites(readJunit(report), root);
+    for (const [file, suite] of suites) {
+      if (suite.attributes.tests === '0') {
+        suites.delete(file);
+      }
+    }
     const listed = new Set(all);
     const missing = [...listed.difference(suites)];
     const extra = [...suites.keys()].filter((path) => !listed.has(path)).sort();
