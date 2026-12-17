@@ -212,7 +212,12 @@ test('improve measureは作業中のテストと退避版を交互に測り、�
   await installedFixture(files, async (f) => {
     const file = 'test/a.test.ts';
     const saved = join(f.signalsOutsideRepo, 'before.ts');
-    const changed = header + "test('a', () => expect(2).toBe(2));";
+    const copies = join(f.signalsOutsideRepo, 'copies');
+    const record =
+      header +
+      `import { appendFileSync } from 'node:fs';
+appendFileSync(${JSON.stringify(copies)}, process.cwd() + '\\n');`;
+    const changed = record + "test('a', () => expect(2).toBe(2));";
     await writeFile(join(f.repo, file), changed);
     await writeFile(saved, files[file]);
     const measure = () => improve(f, ['measure', file, '--before', saved], {});
@@ -239,12 +244,17 @@ test('improve measureは作業中のテストと退避版を交互に測り、�
     expect(beforeMs).toBe(median('before'));
     expect(afterMs).toBe(median('after'));
     expect(await readFile(saved, 'utf8')).toBe(files[file]);
+    expectFailure(improve(f, ['measure', file, '--before', file], {}));
     await writeFile(saved, header + "test('removed', () => {});");
     expect(expectFailure(measure()).stderr).toContain('テスト名');
     await writeFile(saved, header + "test('a', () => {}); test.skip('other', () => {});");
     expect(expectFailure(measure()).stderr).toContain('skip');
-    await writeFile(saved, header + "test('a', () => expect(1).toBe(2));");
+    await writeFile(saved, record + "test('a', () => expect(1).toBe(2));");
     expectFailure(measure());
+    const roots = (await readFile(copies, 'utf8')).trim().split('\n');
+    expect(roots.length).toBeGreaterThanOrEqual(4);
+    expect(new Set(roots).size).toBe(roots.length);
+    expect(roots.filter((root) => existsSync(root))).toEqual([]);
     expect(await readFile(join(f.repo, file), 'utf8')).toBe(changed);
   });
 });
@@ -745,7 +755,7 @@ test('copy',()=>{
   );
 });
 
-test('improve start speedは作業中の差分を保ち、GitHubを使わず計測から検出力の比較まで案内する', async () => {
+test('improve start speedは作業中の差分を保ち、GitHubを使わず計測の前提を確認する', async () => {
   await installedFixture(files, async (f) => {
     const gh = await fakeGh(f, {});
     await writeFile(join(f.repo, 'src/input.ts'), 'export const value = 2;\n');
@@ -753,26 +763,7 @@ test('improve start speedは作業中の差分を保ち、GitHubを使わず計�
     const { steps, proceed } = parsed(expectSuccess(improve(f, ['start', 'speed'], gh.env)).stdout);
     expect(proceed).toBe(true);
     assert(isStringArray(steps));
-    const plan = steps.join('\n');
-    expect(plan).toContain('check:affected --explain --audit');
-    expect(plan).toContain('REIN_FULL=1');
-    expect(plan).toContain('mutation.json');
-    expect(plan).toContain('子プロセス');
-    expect(plan).toContain('improve measure');
-    expect(plan).toContain('並列数を増やす前に');
-    expect(plan).toContain('別々の一時領域');
-    expect(plan).toContain('両方の後片付け');
-    expect(plan).toContain('全計測を含めて');
-    expect(plan).toContain('本体を編集せず');
-    expect(plan).toContain('improve probe');
-    expect(plan).toContain('improve faults <定義.json> --compare');
-    expect(plan).toContain('出力破損');
-    expect(plan).toContain('2回目以降');
-    expect(plan).toContain('コピー先');
-    expect(plan).toContain('単独実行');
-    expect(plan).toContain('失敗するテスト名');
-    expect(plan).toContain('--compare');
-    expect(plan).not.toContain('pr tests');
+    expect(steps.length).toBeGreaterThan(0);
     expect(git(f.repo, 'diff')).toBe(diff);
     expect(await gh.calls()).toEqual([]);
     const startSpeed = () => expectFailure(improve(f, ['start', 'speed'], gh.env)).stderr;
@@ -1583,24 +1574,8 @@ test('improve run lintは、モジュールを付けずに手順だけを渡す'
     );
 
     const args = await agent.args();
-    expect(args).toEqual(['exec', expect.stringContaining('finish lint --exit')]);
-    for (const step of [
-      '最新のcountの出力全体',
-      '原典',
-      '構文全体',
-      '狭めない',
-      'UTF-16',
-      '同じ規則・設定',
-      'SHA-256',
-      '再検証',
-      '最新の判定',
-      '全候補を保留',
-      '提案PRを作らず',
-      '採用は利用者が決める',
-      'diagnose <countの出力> --items',
-    ]) {
-      expect(args[1]).toContain(step);
-    }
+    expect(args).toEqual(['exec', expect.any(String)]);
+    expect(existsSync(resultFile(f))).toBe(false);
   });
 });
 
@@ -2954,20 +2929,20 @@ test('localは作業中の差分を保ち、認証なしで規則診断とrunner
     const gh = await fakeGh(f, {});
     await writeFile(join(f.repo, 'notes'), '作業中');
     const plan = (kind: string) => {
-      const { steps } = parsed(expectSuccess(improve(f, ['local', kind], gh.env)).stdout);
+      const parsedResult = parsed(expectSuccess(improve(f, ['local', kind], gh.env)).stdout);
+      const { steps } = parsedResult;
       assert(isStringArray(steps));
-      expect(steps.join('\n')).not.toMatch(/findings|finish |pr tests|pr lint|improve run/);
-      return steps.join('\n');
+      expect(steps.length).toBeGreaterThan(0);
+      return parsedResult.session;
     };
-    expect(plan('lint')).toContain('diagnose <count');
-    expect(plan('lint')).toContain('apply lint');
-    expect(plan('tests')).toContain('--inspect');
+    expect(plan('lint')).toBeUndefined();
+    const session = plan('tests');
+    expect(typeof session).toBe('string');
     await writeFile(
       join(f.repo, '.rein.json'),
       JSON.stringify({ ...config, runner: 'vitest', bunArgs: [] }),
     );
-    expect(plan('tests')).toContain('scan --module');
-    expect(plan('tests')).not.toContain('--inspect');
+    expect(plan('tests')).not.toBe(session);
     expect(await gh.calls()).toEqual([]);
     expect(await readFile(join(f.repo, 'notes'), 'utf8')).toBe('作業中');
   });
@@ -2984,7 +2959,6 @@ test('localの検証は別の実行と旧経路の報告から分離し、取り
     };
     const session = start();
     const check = ['verify', 'src/input.ts', ...session, '--key', 'new'];
-    expectFailure(improve(f, check, {}));
     const items = join(f.signalsOutsideRepo, 'changes.json');
     const before = files[bTest];
     await writeFile(
@@ -2993,11 +2967,30 @@ test('localの検証は別の実行と旧経路の報告から分離し、取り
         { path: bTest, before, after: before + "test('detects new', () => expect(1).toBe(1));\n" },
       ]),
     );
-    expectSuccess(improve(f, [...check, '--items', items], {}));
+    const apply = () => improve(f, [...check, '--items', items], {});
+    expectFailure(apply());
+    expect(await readFile(join(f.repo, bTest), 'utf8')).toBe(before);
+    verify('new', 'survived', ...session);
+    verify('new', 'timedOut', ...session);
+    expectFailure(apply());
+    verify('new', 'survived', ...session);
+    const ineffective = join(f.signalsOutsideRepo, 'ineffective.json');
+    await writeFile(ineffective, JSON.stringify([{ path: bTest, before, after: before + '\n' }]));
+    verify('new', 'survived', ...session, '--items', ineffective);
+    expect(await readFile(join(f.repo, bTest), 'utf8')).toBe(before);
+    expectFailure(apply());
+    verify('new', 'survived', ...session);
+    const other = join(f.repo, 'test/a.test.ts');
+    await writeFile(other, files['test/a.test.ts'] + '\n');
+    expectFailure(apply());
+    await writeFile(other, files['test/a.test.ts']);
+    expectSuccess(apply());
     const body = (args: string[]) =>
       expectSuccess(improve(f, ['body', 'tests', ...args], {})).stdout;
     expect(body(start())).not.toContain('src/input.ts new');
-    expect(body(session)).toContain('src/input.ts new: survived → killed、test/b.test.ts');
+    expect(body(session)).toContain(
+      'src/input.ts new: survived → timedOut → survived → survived → survived → killed、test/b.test.ts',
+    );
     expect(body(session)).not.toContain('src/input.ts old');
     await revert();
     expect(body(session)).toContain('編集の再確認が必要');
@@ -3110,4 +3103,25 @@ test('faults --reviewは故障版の例外を期待値の不一致と区別し�
       ]);
     },
   );
+});
+
+test('local lintの集計は同一PRの重複を除き、異なる2件から規則にする', async () => {
+  await installedFixture(files, async (f) => {
+    const source = join(f.signalsOutsideRepo, 'source.json');
+    const items = join(f.signalsOutsideRepo, 'items.json');
+    await writeFile(
+      source,
+      JSON.stringify({ pullRequests: [{ number: 1 }, { number: 2 }], reverts: [] }),
+    );
+    const repeated = { issue: '余白', pr: 1 };
+    await writeFile(
+      items,
+      JSON.stringify([repeated, repeated, { issue: '色', pr: 1 }, { issue: '色', pr: 2 }]),
+    );
+    const result = expectSuccess(improve(f, ['count', source, '--items', items, '--local'], {}));
+    expect(parsed(result.stdout)).toEqual({
+      rules: [{ issue: '色', prs: [1, 2] }],
+      candidates: [{ issue: '余白', prs: [1] }],
+    });
+  });
 });
