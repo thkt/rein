@@ -304,6 +304,28 @@ rein は故障ごとに正常版と故障版を別々の一時コピーで準備
 
 確認できるのは指定した故障とテストの組だけです。失敗理由までは照合しません。初回は意図した理由で失敗したかログを確認してください。標準検査で未到達だった件数は別に報告します。
 
+### テストや外部入力の変更で見逃すようになった故障を調べる
+
+Bun では上の定義から `filter` を外し、`test` に関連する全ファイルを指定します。1 ファイルなら文字列、複数なら `["test/a.test.ts", "test/b.test.ts"]` と書きます。変更のないファイルも含め、前後で同じ一覧を使います。
+
+```sh
+dir=$(mktemp -d "${TMPDIR:-/tmp}/rein-review-XXXXXX")
+rein improve faults faults.json --review > "$dir/before.json" 2> "$dir/before.log"
+# テストや入力を変更した後
+rein improve faults faults.json --review --compare "$dir/before.json" 2> "$dir/after.log"
+```
+
+各ファイルを個別に正常版と故障版で実行します。故障を入れてから `prepare` し、テストは `CI=true` で実行します。`request.faults` と同じ順の `results` で、変更前後の `before` と `after` に実行名と失敗名をファイル別に示します。
+
+| status | 読み方 |
+| --- | --- |
+| `lost` | 以前は検出し、変更後は指定範囲の全件が通った。検出力低下の候補 |
+| `retained` | 前後で検出した。`after` の `failed` で引き継いだテストを確認できる |
+| `previously-missed` | 以前から見逃していた。今回の低下に含めない |
+| `incomparable` | 実装や条件の不一致、正常版の失敗、skip、起動失敗、AssertionError 以外の失敗など。`reason` を確認する |
+
+終了コード 0 でも比較不能や低下候補を含みます。定義や比較元を読み込めない場合は非ゼロで終了します。対象モジュール以外の依存先や環境は固定し、両方のログで失敗理由を確認してください。無関係な期待値の失敗もあり得ます。レビューでは `from` と `to`、入力の差分、失敗した期待値を照らし合わせ、例えば「重なった一致も数える」という要件が今もあるか判断します。
+
 ### `check:feedback`の実行が漏れるとき
 
 プラグインは、`Bash`の前に動く`PreToolUse` hook と、`Bash`の後に動く`PostToolUse`と`PostToolUseFailure`の hook を同梱しています。3 つとも同じスクリプトです。プラグインを有効にし、repo に`.rein.json`があれば、hook は既定で動きます。

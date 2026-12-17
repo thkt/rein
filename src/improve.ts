@@ -49,7 +49,7 @@ const forms = {
   start: 'start <tests|lint>',
   local: 'local <tests|lint>',
   measure: 'measure <テスト> --before <退避したテスト>',
-  faults: 'faults <定義.json> [--inspect | --compare <比較元>]',
+  faults: 'faults <定義.json> [--inspect | [--review] [--compare <比較元>]]',
   probe:
     'probe <テスト> [--fault <repeat|copy|output|value> [--at <行番号>]] [--filter <正規表現>] [--compare <比較元>] -- <子スクリプト> [引数...]',
   startSpeed: 'start speed',
@@ -1203,6 +1203,7 @@ export function improve(root: string, args: string[], targetManager: () => Packa
       before: { type: 'string' },
       compare: { type: 'string' },
       inspect: { type: 'boolean' },
+      review: { type: 'boolean' },
       reason: { type: 'string' },
       key: { type: 'string' },
       'timeout-ms': { type: 'string' },
@@ -1264,8 +1265,9 @@ export function improve(root: string, args: string[], targetManager: () => Packa
       return measure(root, kind, options.before);
     },
     faults() {
-      assert(nonblank(kind) && (only('compare') || only('inspect')), help);
-      return checkFaults(root, kind, options.compare, options.inspect);
+      assert(nonblank(kind) && (only('compare', 'review') || only('inspect')), help);
+      const mode = options.inspect === true ? 'inspect' : 'probe';
+      return checkFaults(root, kind, options.compare, options.review === true ? 'review' : mode);
     },
     probe() {
       const { fault, compare } = options;
