@@ -426,7 +426,7 @@ agy plugin install ./rein
 
 ## 開発
 
-CIは `proofs/*.lean` のモデルを検証します。`bun run check`は`models/records.qnt`の Quint のモデルを実行し、依存記録の規則が 3 つの不変条件を破らないことを確かめます。どちらのモデルも TypeScript 実装との対応は手作業で確認します。
+CI は Lean でモデル上の定理を検査します。Quint は依存記録の実行例を最大 12 ステップ、計 20,000 回調べます。TypeScript との対応は手作業で確認します。[モデルごとの仮定・保証と実装テスト](docs/proofs.md)を参照してください。
 
 | 置き場所 | 内容 |
 | --- | --- |
