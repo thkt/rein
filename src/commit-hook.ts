@@ -421,7 +421,7 @@ function unresolved(top: string): AfterFindings {
     commits: [],
     failures: [],
     notices: [
-      'rein commit hook: commit先を特定できません。対象のリポジトリでcheck:feedbackを手動で実行してください',
+      'rein commit hook: commit先を特定できないため未検査です。対象のリポジトリでcheck:feedbackを手動で実行してください',
     ],
   };
 }
