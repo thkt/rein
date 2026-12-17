@@ -179,7 +179,7 @@ export function probeCases(
   text: string,
   root: string,
   file: string,
-  mode: 'probe' | 'measure' | 'inspect' = 'probe',
+  mode: 'probe' | 'measure' | 'inspect' | 'review' = 'probe',
 ) {
   const result = readBunReport(
     text,
@@ -188,7 +188,10 @@ export function probeCases(
     mode === 'measure' ? false : undefined,
   ).get(file);
   assert(result, 'JUnitに対象ファイルがありません');
-  assert(mode !== 'inspect' || !result.skipped, 'skipがあるため確認範囲が不完全です');
+  assert(
+    (mode !== 'inspect' && mode !== 'review') || !result.skipped,
+    'skipがあるため確認範囲が不完全です',
+  );
   const tests: string[] = [];
   const failed: string[] = [];
   const label = (name: string) =>
@@ -210,6 +213,14 @@ export function probeCases(
         !problems.some((problem) => problem.attributes.type === 'TimeoutError'),
         '時間切れで判定できません: ' + prefix + name,
       );
+      if (mode === 'review') {
+        assert(
+          problems.every(
+            (problem) => problem.name === 'failure' && problem.attributes.type === 'AssertionError',
+          ),
+          '期待値の不一致を確認できません: ' + prefix + name,
+        );
+      }
       if (problems.length) {
         failed.push(prefix + label(name));
       }

@@ -3005,3 +3005,109 @@ test('localの検証は別の実行と旧経路の報告から分離し、取り
     expect(report().missed).not.toContain('src/input.ts new');
   });
 });
+test('faults --reviewは外部入力だけの変更で失った検出と別ファイルでの検出、以前からの見逃しを区別する', async () => {
+  const module = 'src/matches.ts';
+  const first = 'test/a.test.ts';
+  const second = 'test/b.test.ts';
+  const source = "export const matches = (s:string) => s.indexOf('aa', 1) >= 0;";
+  const check = (input: string) =>
+    header +
+    `import {matches} from '../${module}'; test('repeat', async () => expect(matches(` +
+    input +
+    ')).toBe(true));';
+  await installedFixture(
+    {
+      ...files,
+      [module]: source,
+      [first]: check("await Bun.file('input.txt').text()"),
+      [second]: check("'aaaa'"),
+      'input.txt': 'aaa',
+    },
+    async (f) => {
+      const plan = join(f.signalsOutsideRepo, 'plan.json');
+      const saved = join(f.signalsOutsideRepo, 'before.json');
+      await writeFile(
+        plan,
+        JSON.stringify({
+          test: [first, second],
+          module,
+          faults: [
+            { from: ', 1', to: ', 2' },
+            { from: ', 1', to: ', 0' },
+          ],
+        }),
+      );
+      const review = (...args: string[]) =>
+        parsed(expectSuccess(improve(f, ['faults', plan, '--review', ...args], {})).stdout).results;
+      const snapshot = expectSuccess(improve(f, ['faults', plan, '--review'], {})).stdout;
+      await writeFile(saved, snapshot);
+      const compare = () => review('--compare', saved);
+      await writeFile(join(f.repo, 'input.txt'), 'aaaa');
+      expect(compare()).toMatchObject([
+        {
+          status: 'lost',
+          before: [
+            { file: first, failed: ['repeat'] },
+            { file: second, failed: [] },
+          ],
+          after: [
+            { file: first, failed: [] },
+            { file: second, failed: [] },
+          ],
+        },
+        { status: 'previously-missed' },
+      ]);
+      await writeFile(join(f.repo, second), check("'aaa'"));
+      expect(compare()).toMatchObject([
+        {
+          status: 'retained',
+          after: [
+            { file: first, failed: [] },
+            { file: second, failed: ['repeat'] },
+          ],
+        },
+        { status: 'previously-missed' },
+      ]);
+      await writeFile(join(f.repo, second), "throw Error('startup')");
+      expect(compare()).toMatchObject([{ status: 'incomparable' }, { status: 'incomparable' }]);
+      await writeFile(join(f.repo, module), source + '\n');
+      expect(compare()).toMatchObject([
+        { status: 'incomparable', reason: '比較元と検査条件または実装が異なります' },
+        { status: 'incomparable' },
+      ]);
+    },
+  );
+});
+
+test('faults --reviewは故障版の例外を期待値の不一致と区別して次の故障も記録する', async () => {
+  const module = 'src/input.ts';
+  const file = 'test/a.test.ts';
+  await installedFixture(
+    {
+      ...files,
+      [module]: 'export const value = () => 42;',
+      [file]:
+        header +
+        "import {value} from '../src/input.ts'; test('answer',()=>expect(value()).toBe(42));",
+    },
+    async (f) => {
+      const plan = join(f.signalsOutsideRepo, 'plan.json');
+      await writeFile(
+        plan,
+        JSON.stringify({
+          test: file,
+          module,
+          faults: [
+            { from: '42', to: "{throw Error('unrelated')}" },
+            { from: '42', to: '43' },
+          ],
+        }),
+      );
+      const result = expectSuccess(improve(f, ['faults', plan, '--review'], {}));
+      expect(parsed(result.stdout).results).toEqual([
+        { status: 'incomparable', reason: '期待値の不一致を確認できません: answer' },
+        { after: [{ file, tests: ['answer'], failed: ['answer'] }] },
+      ]);
+    },
+  );
+});
