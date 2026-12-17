@@ -70,17 +70,19 @@ test('プラグインのhooks.jsonは、Bashの前と後と失敗の後にsrc/co
 
 test('improve-testsスキルの開始コマンドは未導入なら何も書かずに失敗する', async () => {
   const body = await readFile(join(pluginSkills, 'improve-tests/SKILL.md'), 'utf8');
-  expect(body).toContain('rein improve start speed');
-  const command = /`(rein improve local tests)`/.exec(body)?.[1];
-  assert(command === 'rein improve local tests');
-  await fixture(files, async (f) => {
-    const result = spawnSync(join(repoRoot, 'bin/rein'), command.split(' ').slice(1), {
-      cwd: f.repo,
-      encoding: 'utf8',
+  const commands = Array.from(body.matchAll(/`rein improve ([^`]+)`/g), (match) => match[1]);
+  expect(commands).toHaveLength(2);
+  for (const command of commands) {
+    assert(command !== undefined);
+    await fixture(files, async (f) => {
+      const result = spawnSync(join(repoRoot, 'bin/rein'), ['improve', ...command.split(' ')], {
+        cwd: f.repo,
+        encoding: 'utf8',
+      });
+      expect(result.status).toBe(1);
+      expect(git(f.repo, 'status', '--porcelain')).toBe('');
     });
-    expect(result.status).toBe(1);
-    expect(git(f.repo, 'status', '--porcelain')).toBe('');
-  });
+  }
 });
 
 test('mutationは一覧・鍵指定・比較の使い方を表示する', async () => {

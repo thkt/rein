@@ -225,9 +225,9 @@ function speedPlan(root: string) {
       'ローカルでテストの重複した準備を減らすか、独立したケースを並列に実行する。既存の差分を保ち、commit・PRは作らない。編集前に失敗したら変更せず原因を報告する。',
       '差分があれば bun run check:affected --explain --audit。差分がなければ REIN_FULL=1 bun run check:affected --explain。指定範囲で時間のかかる1ファイルを読み、重複する準備、独立したケース、検査対象の実装を特定する。複数のテストで同じCLI起動が遅い場合は、起動時の処理を単独で測る。本体に原因があれば本体を編集せず、根拠と改善案を報告して止める。根拠がなければ変更しない。',
       '対象テストを単独で実行して成功を確認し、編集前の作業ファイルをcheckout外に退避する。テスト対象の本体ごとに bun run mutation <モジュール> が成功した直後に .rein-records/mutator/report/mutation.json を別々に退避する。子プロセス内の本体で全件が未到達なら、導入先の故障定義がある場合だけ rein improve faults <定義.json> の標準出力をcheckout外に保存して代用する。検出済みの故障が0件なら編集しない。',
-      'Bun の子プロセスをまとめる前に rein improve probe <テスト> -- <子スクリプト> [引数の先頭...] の標準出力をcheckout外に保存する。呼び出し元ごとに2回目以降、コピー先（単独実行も照合）、出力破損、JSONの値の変更を自動で試す。編集後は -- の前に --compare <保存先> を追加して失敗するテスト名を照合する。追えない条件は一時コピーで比べる。',
+      'Bun の子プロセスをまとめる前に rein improve probe <テスト> -- <子スクリプト> [引数の先頭...] の標準出力をcheckout外に保存する。編集後は -- の前に --compare <保存先> を追加して失敗するテスト名を照合する。追えない条件は一時コピーで比べる。',
       '実装・選択設定・検査内容を変えず、共有するのは不変の準備結果だけにする。並列数を増やす前に負荷と上限を示して利用者に確認する。許可を得たら、まず独立した2組を別々の一時領域で実行し、片方が失敗しても両方の後片付けを待って失敗を伝える。',
-      '編集後は rein improve measure <テスト> --before <退避したテスト> で新旧を各3回交互に測り、bun run check:affected --explain --audit、本体ごとの bun run mutation <モジュール> --compare <退避したファイル> を行う。代用した本体は improve faults <定義.json> --compare <保存先> で照合し、標準検査の未到達件数と分けて報告する。',
+      '編集後は rein improve measure <テスト> --before <退避したテスト> の各回を確認し、bun run check:affected --explain --audit、本体ごとの bun run mutation <モジュール> --compare <退避したファイル> を行う。代用した本体は improve faults <定義.json> --compare <保存先> で照合し、標準検査の未到達件数と分けて報告する。',
       '編集後の通常検査の失敗、テスト名や結果の不一致、見逃し、判定不能、必要な検査の未実施があれば自分の変更だけを戻す。中央値に加えて各組の差を見る。短縮が不明確なら同条件でもう一度だけ交互に測り、全計測を含めて判断する。それでもばらつきに埋もれる場合は戻す。前後の中央値、実行件数、再検出・見逃し・判定不能の件数と未確認範囲を報告する。',
     ],
   };
@@ -639,7 +639,7 @@ async function openPullRequest(
 
 const additionalFaultSteps = [
   'scanで生き残りが0件でも指定モジュールごとに関連テストを読む。収集一覧、依存設定、間接利用や子プロセスも調べる。例外時のreturnや条件付き検証がどんな故障を見逃し得るか、テストの位置と仕様上の期待を根拠に示す。期待未定や選択用fixtureは変更しない。通常の変異で再現できれば上の手順を使う。',
-  'それ以外は故障ごとに {test, module, faults:[{from,to}]} を用意。製品を直接変えず、testだけを替えて全関連ファイルで faults <定義.json> --inspect を実行。作業コピーで正常版に続き一意の置換を試す。置換後にprepareし、テストはCI=trueで.onlyを拒否する。requestとresultsを保存し、失敗ログも読む。',
+  'それ以外は故障ごとに {test, module, faults:[{from,to}]} を用意。製品を直接変えず、testだけを替えて全関連ファイルで faults <定義.json> --inspect を実行。requestとresultsを保存し、失敗ログも読む。',
   '別ファイルを含め一つでも意図した故障で落ちれば検出済み。ファイルとテスト名を示し変更しない。実測だけで見逃しとしない。モックや生成物で置換が効いたか不明、CIによる挙動の違い、範囲不足、通常版の失敗、注入不能、実行エラー、失敗理由不明なら未確認として理由を示し変更しない。',
   '全範囲で正常版と故障版が通った場合だけ見逃し。対象テストを改善し、最終版で全範囲を同じ定義で再検査。requestの一致、正常版の成功と同じ故障による失敗を確認できなければ自分の変更を戻す。',
   '追加故障のために編集したテストが検出していた通常変異も、最終版で鍵ごとにverifyを--itemsなしで再実行。検出を失ったら今回の編集を戻して再検査。body testsで最終版の根拠を確認し、特定できないものは埋めた扱いにしない。',
@@ -671,10 +671,10 @@ function localPlan(root: string, kind: Kind, manager: PackageManager) {
         ...common,
         '提供されたcountの出力と原典を使う。収集結果と採用済みの修正依頼が提供された場合は[{issue,pr}]を作り ' +
           forms.count +
-          ' --local。資料不足なら補作せず不足を報告して保留。rulesの候補（異なる2件以上のPR）だけを対象にする。',
+          ' --local。資料不足なら補作せず不足を報告して保留。rulesだけを対象にする。',
         '既存のlintを使い、規則案はcheckout外で試す。候補ごとに最新のcountの出力全体を加工せずに渡す。',
         ...diagnosisSteps,
-        '誤検出・見逃し・未確認は保留。提案があり利用者が適用を希望するときだけ、検証した設定を次で適用。検査には規則の検査コマンドを指定。check:feedbackも自動実行され、失敗時は差分が戻る。失敗した案は採用しない。',
+        '誤検出・見逃し・未確認は保留。提案があり利用者が適用を希望するときだけ、検証した設定を次で適用。検査には規則の検査コマンドを指定。失敗した案は採用しない。',
         forms.apply,
         'diagnoseのreportと適用・検査の成否を報告。' + diagnosisGuide,
       ],
@@ -694,7 +694,7 @@ function localPlan(root: string, kind: Kind, manager: PackageManager) {
       forms.scan,
       '非ゼロでもresultsを読み、incomplete・errors・timedOut・観測不能は未確認として理由を報告。survived・uncoveredは編集前に必ず--itemsなしで次を実行し、見逃しを記録。検出済みなら変更しない。',
       forms.verify + ' --session ' + session,
-      'すべてのverifyに同じ--sessionを付ける。仕様が明確な見逃しだけ、製品を変えず独立した期待値のテストを--itemsで渡す。未検出なら差分は自動で戻る。',
+      'すべてのverifyに同じ--sessionを付ける。仕様が明確な見逃しだけ、製品を変えず独立した期待値のテストを--itemsで渡す。テスト変更後や差分が自動で戻った後の再試行でも、先に--itemsなしで見逃しを再確認する。',
       ...(runner === 'bun' ? additionalFaultSteps : []),
       '最終版と取り消し後に影響する鍵を--itemsなしで再検査。以前の検出を失うか ' +
         lintCommands[manager].checkFeedback +
@@ -761,6 +761,17 @@ function recordEvidence(
   }
 }
 
+function evidenceEntries(path: string) {
+  return readFileSync(path, 'utf8')
+    .split('\n')
+    .filter(Boolean)
+    .map((line) => {
+      const entry: unknown = JSON.parse(line);
+      assertObject(entry);
+      return entry;
+    });
+}
+
 function reportSections(root: string, kind: BodyKind, session?: string) {
   if (kind === 'review') {
     return {};
@@ -769,14 +780,7 @@ function reportSections(root: string, kind: BodyKind, session?: string) {
   if (path === undefined || !existsSync(path)) {
     return {};
   }
-  const entries = readFileSync(path, 'utf8')
-    .split('\n')
-    .filter(Boolean)
-    .map((line) => {
-      const entry: unknown = JSON.parse(line);
-      assertObject(entry);
-      return entry;
-    });
+  const entries = evidenceEntries(path);
   if (kind !== 'tests') {
     const candidates = text(entries.at(-1)?.candidates);
     return candidates
@@ -1140,6 +1144,18 @@ async function verifyMutation(
   session?: string,
 ) {
   checkModule(root, module);
+  if (session !== undefined && items !== undefined) {
+    const prior = evidenceEntries(evidencePath(root, 'tests', session)).findLast(
+      (entry) => entry.module === module && entry.key === key,
+    );
+    assert(
+      prior?.edited === false &&
+        prior.unobserved === false &&
+        (prior.verdict === 'survived' || prior.verdict === 'uncovered') &&
+        isDeepStrictEqual(prior.snapshot, testSnapshot(root)),
+      '同じsession・モジュール・鍵で、現在のテストの見逃しを--itemsなしで再確認してください',
+    );
+  }
   const verified = await withEdits(
     root,
     'tests',
@@ -1262,7 +1278,7 @@ export function improve(root: string, args: string[], targetManager: () => Packa
   const actions: Record<string, () => unknown> = {
     measure() {
       assert(nonblank(kind) && nonblank(options.before) && only('before'), help);
-      return measure(root, kind, options.before);
+      return measure(root, kind, fileOutsideCheckout(root, options.before, '--before'));
     },
     faults() {
       assert(nonblank(kind) && (only('compare', 'review') || only('inspect')), help);

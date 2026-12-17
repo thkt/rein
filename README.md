@@ -117,6 +117,8 @@ Bun では通常の変異をすべて検出しても、指定モジュールの�
 
 手順を確認するには `rein improve local tests` を実行します。通常変異は返された `--session` を毎回の `verify` と `body tests` に付けます。実行ごとの記録は Git ディレクトリの `rein/local-<session>.jsonl` に残ります。編集を取り消したら影響する鍵を再検査し、最終差分で根拠を確認できた改善だけを報告します。
 
+`--items` を使う前に、同じセッション、モジュール、鍵で `--items` なしの見逃しを確認してください。テストを変更した場合や、差分が自動で戻った後に再試行する場合も再確認が必要です。[CLI が確認する条件と担当者の判断](docs/improve.md)を参照してください。
+
 `body tests` は通常変異の記録を反映した報告のひな形です。「埋めていない壊し方」にある「既存テストで検出済み」は、改善前から検出できた変異です。鍵のない追加故障は、担当エージェントが `--inspect` の実測から改善・検出済み・未確認を区別して書き足します。
 
 規則の検証には Claude Code で `/rein:improve-lint`、Codex で `$improve-lint` を使います。`rein improve local lint` の手順に沿って、採用された指摘の集計（`count` の出力）と、根拠となる各 PR の修正前後を読める資料を渡してください。収集結果と指摘があれば `rein improve count <収集結果> --items <指摘> --local` で定期実行の記録を変えずに集計できます。異なる PR が 2 件に満たない場合や、修正前後と独立した許容例を検証できない場合は保留します。見逃しや誤検出があれば適用しません。利用者が適用を希望した案は `apply lint` で検査し、規則の検査や `check:feedback` に失敗したらその編集だけを戻します。競合は上書きしません。
@@ -201,7 +203,7 @@ REIN_FULL=1 bun run check:affected
 
 #### 1ファイルの新旧を交互に測る
 
-未コミットの変更も含め、編集直前のテストを退避します。
+未コミットの変更も含め、編集直前のテストを checkout の外に退避します。
 
 ```sh
 work=$(mktemp -d "${TMPDIR:-/tmp}/rein-speed-XXXXXX")
@@ -425,6 +427,23 @@ agy plugin install ./rein
 0.6.4 以前の`mutation.md`の例に沿って、エージェントの出力の`improve-tests: exit`か`improve-lint: exit`の行を読む shell で CI を組んだ対象 repo は、更新の後、その CI が常に非ゼロで終わります。改善の手順は、終わり方を最後の行に書かず、`improve finish`で渡すようになったためです。CI のコマンドを、[定期実行の手順](#改善を定期実行する)の`improve run`の形へ替えます。
 
 ## 開発
+
+開発用の Bun は 1.5.0-canary.1 です。npm の配布名は `bun@1.4.5-canary.20261214.1` です。次の手順で、現在のシェルとそこから起動する子プロセスに固定版を使えます。
+
+```sh
+version=$(node -p "require('./package.json').packageManager")
+bun_path=$(npm exec --package="$version" -- sh -c 'command -v bun')
+export PATH="$(dirname "$bun_path"):$PATH"
+bun --revision
+bun install --frozen-lockfile --ignore-scripts
+bun run check
+```
+
+このリポジトリの commit hook を使う場合は、上のシェルからエージェントを起動してください。Bun 1.5 をフルパスで起動しても、hook や子プロセスは `PATH` から Bun を探します。1.4.5 が先に見つかると `bun lint` が失敗し、`bun run mutation` の内蔵型検査も ES2026 を正しく扱えません。
+
+`bun lint --type-aware --max-warnings=0 scripts src tests` で、`.oxlintrc.json` のルールを使って検査します。`bun run typecheck` は TypeScript 7.1.1-rc で実行します。どちらも `tsconfig.json` の ES2026 を使います。固定版の Bun は Oxlint の `typescript/no-unsafe-class-instance-assignment` に未対応です。Oxlint 本体は導入先の lint 対象を調べる機能のテストで使います。
+
+組み込みの `bun lint` には Bun 1.5 が必要です。CI では固定版で全検査を実行し、最新安定版でも型検査、テストの分類と実行を確認します。導入先の最低バージョンは Bun 1.4.5 です。
 
 CI は Lean でモデル上の定理を検査します。Quint は依存記録の実行例を最大 12 ステップ、計 20,000 回調べます。TypeScript との対応は手作業で確認します。[モデルごとの仮定・保証と実装テスト](docs/proofs.md)を参照してください。
 
