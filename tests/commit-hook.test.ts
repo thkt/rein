@@ -1219,3 +1219,17 @@ test('同じ移動先をcdとgitの異なる表記で指定しても事前検査
     expect(beforeBash(home, command).ran).toEqual([app.repo]);
   });
 });
+
+test('事前検査後に環境変数だけで検査が失敗するようになっても、再検査を省いたsessionには通知がない', async () => {
+  await fixture(feedbackPackage(''), async (f) => {
+    await change(f);
+    git(f.repo, 'add', '-A');
+    expect(beforeBash(f, unreadCommit, { session: 'session-b' })).toEqual(noChecks);
+    expect(beforeBash(f, 'git commit -m x')).toEqual({ ...noChecks, ran: [f.repo] });
+    git(f.repo, 'commit', '-m', 'x');
+    expect(afterBash(f, { exit: 1 })).toEqual(noChecks);
+    const checked = afterBash(f, { session: 'session-b', exit: 1 });
+    expect(checked.ran).toEqual([f.repo]);
+    expect(blockReason(checked.stdout)).toContain(checkOutput);
+  });
+});

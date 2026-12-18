@@ -132,38 +132,6 @@ theorem retry_does_not_push (r t i c clean : Bool) :
 
 end RuntimeContracts
 
-namespace Placement
-
-inductive Plan where
-  | unchanged | write | conflict | downgrade
-  deriving DecidableEq
-
-def plan (changed present update clean newer : Bool) :=
-  if !changed then Plan.unchanged
-  else if !present then .write
-  else if update && newer then .downgrade
-  else if !update || !clean then .conflict else .write
-
-theorem overwrite_iff (changed update clean newer : Bool) :
-    plan changed true update clean newer = .write ↔ changed ∧ update ∧ clean ∧ ¬newer := by
-  decide +revert
-
-def allowed (plans : List Plan) := plans.all fun p => p == .write || p == .unchanged
-
-theorem conflict_blocks_all (plans : List Plan) (h : .conflict ∈ plans ∨ .downgrade ∈ plans) :
-    allowed plans = false := by
-  apply Bool.eq_false_iff.mpr
-  intro ok
-  have each := List.all_eq_true.mp ok
-  rcases h with h | h
-  · exact absurd (each .conflict h) (by decide)
-  · exact absurd (each .downgrade h) (by decide)
-
-theorem new_file_does_not_require_clean_status :
-    plan true false true false false = .write := by decide
-
-end Placement
-
 namespace RecordsInput
 
 inductive Key where
@@ -313,54 +281,6 @@ theorem deletion_reusable_iff {Path Digest : Type} (path : Path)
   cases snapshot path <;> simp [reuseDeletion, RuntimeContracts.reuse_requires_all]
 
 end VerifiedRun
-
-namespace Placement
-
-def twoPass (changed present update clean newer : Bool) :=
-  let downgrade := changed && present && update && newer
-  let conflict := changed && present && (!update || !clean)
-  if downgrade then Plan.downgrade else if conflict then .conflict
-  else if changed then .write else .unchanged
-
-theorem single_pass_eq (changed present update clean newer : Bool) :
-    plan changed present update clean newer = twoPass changed present update clean newer := by
-  decide +revert
-
-inductive Decision where
-  | proceed | stopConflict | stopDowngrade
-  deriving DecidableEq
-
-def combine : Plan → Decision → Decision
-  | .downgrade, _ | _, .stopDowngrade => .stopDowngrade
-  | .conflict, _ | _, .stopConflict => .stopConflict
-  | _, _ => .proceed
-
-def decideBatch (ps : List Plan) := ps.foldr combine Decision.proceed
-
-theorem downgrade_first (ps : List Plan) :
-    decideBatch ps = .stopDowngrade ↔ .downgrade ∈ ps := by
-  induction ps with
-  | nil => simp [decideBatch]
-  | cons p ps ih =>
-    change combine p (decideBatch ps) = _ ↔ _
-    rw [List.mem_cons, ← ih]
-    cases p <;> cases decideBatch ps <;> decide
-
-theorem proceed_iff (ps : List Plan) :
-    decideBatch ps = .proceed ↔ allowed ps = true := by
-  induction ps with
-  | nil => decide
-  | cons p ps ih =>
-    change combine p (decideBatch ps) = _ ↔ _
-    simp only [allowed, List.all_cons, Bool.and_eq_true] at ih ⊢
-    rw [← ih]
-    cases p <;> cases decideBatch ps <;> decide
-
-theorem ignored_is_not_clean (ignored : Bool) :
-    plan true true true (!ignored) false = .write ↔ ignored = false := by
-  decide +revert
-
-end Placement
 
 namespace HookDispatch
 

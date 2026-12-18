@@ -1,0 +1,51 @@
+# モデルの結論を実装に当てはめる条件
+
+基準は 5f6079c。Lean が検査するのは定義した入力と遷移についての命題。TypeScript がその入力を漏れなく作るか、外部コマンドが想定どおり動くかは下表のテストで別に調べる。実装名は src/ 以下、テスト名は tests/ 以下の .test.ts を省略した。
+
+| proofs/ のファイルとモデル | 実装の対応先 | 仮定と保証 | 対象外 | 確認用テスト |
+|---|---|---|---|---|
+| Inputs / GitPaths | git.ts の prefixOf, nulSeparated, gitDirectory | 所定の終端文字で区切れば先頭の空白や内部の改行を区別できる | バイト列の文字変換 | paths, subdirectory |
+| Inputs / Discovery | nearestLockfiles, detectPackageManager, bunfigHasSettingsOutsideInstall | 階層、宣言、節を正しく分類したとき最寄りを優先し、矛盾する管理系を一意としない。install 節だけの設定を区別する | TOML 全構文と探索時の権限 | config, cli |
+| Inputs / Recorder | record-modules.ts の recorderEnv, recordLine, readRecords | オプションをトークン化済みなら preload の追加は冪等。所有者を含む入力集合は重複や順序に依存しない | 全プロセスの読取捕捉 | recording, file-reads |
+| ProjectTraversal | test-targets.ts の tscProjects, referencedProjects | 同じ識別子と参照順なら Set への追加順で各プロジェクトを一度だけ問い合わせる | 無限に新しい参照が来る場合の停止、tsc の出力 | test-targets, typecheck |
+| Records / DependencyRecords | batchRecorder, openRecords, saveRecordFile | 実行、失敗、記録済みの集合を与えたとき更新と削除は重ならず、補足保存で対象を上書きする | 書込みの原子性 | recording, record-safety |
+| Records / DirectoryIndex | records.ts の changedDuringRun（listings.tree） | 祖先について閉じた印に経路を加えても閉性を保つ | 実際の列挙漏れや symlink 解決 | file-reads |
+| Records / SelectionSoundness | openRecords, selectBunQuality | 必要な入力が記録され、証明書が正しいときだけ再利用による省略が安全。missing_input_counterexample は入力漏れの反例 | 未観測の依存、非決定性 | selection-properties, worktree-records |
+| Selection / BunSelection, TransposeReads | selectionReasons, selectBunQuality | 明示入力と読取関係を固定すれば追加の冪等性と転置前後の選択一致が成り立つ | 関係そのものの正しさ、実時間 | bun-selection, selection-properties |
+| Selection / BunBatch, Quality | readBunReport, runBunTests, selectQuality | 報告と選択理由を正しく分類すれば成功判定と全件への切替条件を区別できる | JUnit 解析と実際のテスト網羅性 | batch, results, bun-selection |
+| TestTimeout | mutator.ts の bunTestEnvironment, mutation-copy.ts の bunDefaultTimeoutMs, tests/support/default-timeout.ts の useDefaultTimeout | Bun の既定値と優先順を仮定。変異実行の既定値は3倍でも個別・ファイル指定が優先 | Bun の将来の仕様、実際の経過時間 | bun-timeout |
+| RuntimeContracts / quality, reason, verified, VerifiedRun | classification, runAffected, openRecords, openVerified | 分類集合と比較元・入力ハッシュを与えると完了範囲、再利用条件、最後の全件成功の保存を追える | 観測間に変更して元に戻す操作 | changed, record-safety, worktree-records |
+| RuntimeContracts / complete, judge | commandResult, mutation-copy.ts の judgeInCopy（呼出元は copyVerdict） | 中断、時間切れ、対照実行と検出根拠を区別する。非ゼロ終了だけでは検出としない | OS の信号配送、故障の妥当性 | command-result, mutation, verify-mutation |
+| RuntimeContracts / finish, EditTransaction | improve-files.ts の withEdits, restore | 読み取った内容が一致するときの復元を扱い、競合時は他の編集を残す | 読取と書込の間の競合 | improve, recovery |
+| RuntimeContracts / publish | improve-pr.ts の preparePullRequest, resume | 要求、tree、index、commit、作業状態とリモート判定を前提に再送条件を制限する | GitHub 側の競合。#514 の移行対象 | improve |
+| RuntimeContracts / RecordsInput | readDependencyRecords, saveRecordFile | キーをデータとして扱うと書いた値と他のキーを保てる | 壊れたファイルや I/O 失敗 | record-safety, recording |
+| RuntimeContracts / HookDispatch と別ファイル CommitGate | commitTarget, inspectHook, inspectWorktree, entriesAfter, newCommits, checkAfterCommit, frontOutput, backOutput | 下記の条件で走査、再検査、ホスト別の応答を扱う | シェルの完全な解釈、ホストが応答を利用するか | commit-hook |
+
+## 通知がなくても成功とは限らない
+
+1. commit-target.ts の commitTarget が解釈したディレクトリを worktreeOf で解決する。直接の commit と認識した場合に事前検査する。解釈できない間接実行まで常に事前に止める保証はない。
+2. 事後走査にはセッションが必要。セッションと作業ツリーごとの cursor がなければ現在の末尾を記録し、過去分を検査しない。追記だけの履歴と正しい開始位置なら順に一度ずつ走査できる。同一項目が複数ある場合は古い一致から、保存位置が消えた場合は全体から読むため再検査があり得る。消えた commit の復元は保証しない。
+3. targetDirectories は追跡済みまたは無視されていない未追跡の設定が存在し、check:feedback がある場所に限る。commitHook が false なら除外する。事前は変更のある場所、事後は commit が触れた場所か変更の残る場所が対象。変更パスを取得できなければ候補を絞らない。検査するのはその時の作業ツリー。
+4. fingerprint は Git が列挙した通常ファイルのパスと内容、シンボリックリンクのパスとリンク先文字列を使う。環境変数、無視された未追跡ファイル、実行権限、index だけの差は含まない。事前の成功時と指紋が同じならその場所の再検査を省く。commit-hook の「事前検査後に環境変数」で、同じ commit に対して一方は無通知、事前の指紋を持たない別セッションは失敗を報告する。
+5. silent_commit_passes はcommit を観測済みで、検査結果 ok が指紋だけで決まるという仮定を置く。環境変数に依存する例はこの仮定を満たさない。応答の定理は Claude と agy の分岐を扱う。Codex への一般化や、事後に commit が取り消されることは含まない。
+
+## 旧実装と現行の性質
+
+- 8a52780（#507）で planGeneratedFiles を廃止した。setup.ts の apply --update は差分を示す。5f6079c の RuntimeContracts.lean にあった Placement の単体計画と一括判定をともに外した。上書き条件、競合時の一括停止、downgrade 優先、無視ファイルの扱いと二方式の同値性は旧配布方式のもの。現行の確認先は update。TestTimeout の Placement は時間制限の指定位置なので残す。
+- 旧 Verification.lean（3d6581a、cdf6dd2）は二つのフラグと三状態の同値性、編集回数と最後の見逃しからの履歴要約を扱った。現行の verificationResult は見逃し時の snapshot を持ち、detectionEvidence と recheckedEvidence がファイルごとの版と候補数を調べ、retainedEvidence が最終内容を照合する。たとえば初期状態で missed → detected と進めると旧モデルは existing になる。現行は同じ鍵で編集せず survived → killed となっても、見逃し記録があるため既存検出とせず、根拠がなければ変更前の検出状況を未確認とする。別の編集があったという真偽値だけでは証拠にならないため旧モデルを外した。既存検出の維持や再検出の確認先は improve。#514 で移行する旧 run と異なり単独の verify と body にも必要な処理である。
+- reason_eq、same_dispatch、shared_output_eq、set_iteration_eq_queue、cache_eq、whole_cache_eq、success_state_eq、selection_eq は二つの定義の比較。現行の必要条件は no_force_iff、scan_iff、failure_reaches_every_host、once_per_project、write_delete_disjoint、selected_iff などで別に読む。同値だけでは両方式に共通する誤りを除外できない。
+
+## 再検査
+
+CI と同じく各ファイルに次を実行する。依存公理は同じファイルの末尾に照会を加えた入力で確認できる。
+
+```sh
+for file in proofs/*.lean; do
+  lean +leanprover/lean4:v4.36.0 -DwarningAsError=true "$file" || exit 1
+done
+{ cat proofs/Records.lean; echo '#print axioms SelectionSoundness.sound'; } | lean +leanprover/lean4:v4.36.0 --stdin
+```
+
+bun test tests/records-model.test.ts は models/records.qnt の step を最大12ステップ、5,000例ずつ4回実行する。sound、noWaste、noLoss の違反を探し、壊した4規則でも期待した違反が出るか試す。有限のサンプルで違反が見つからなくても、全履歴についての証明にはならない。
+
+整理後の7ファイルで名前付き theorem 137件に同じ照会を行い、依存公理の和集合は propext、Classical.choice、Quot.sound だった。これはモデルの仮定と実装が一致することの確認にはならない。
