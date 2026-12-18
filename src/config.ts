@@ -130,14 +130,39 @@ const globTokens: Record<string, string> = {
   '?': '[^/]',
 };
 
-export function matchesAny(path: string, globs: string[]): boolean {
-  return globs.some((glob) => {
+type CompiledGlob = { glob: string; regex: RegExp };
+const compiledGlobs = new WeakMap<string[], CompiledGlob[]>();
+
+function globPredicate(path: string, globs: string[]) {
+  let cached = compiledGlobs.get(globs);
+  if (!cached) {
+    cached = [];
+    compiledGlobs.set(globs, cached);
+  }
+  if (cached.length > globs.length) {
+    cached.length = globs.length;
+  }
+  return (glob: string, index: number) => {
+    const entry = cached[index];
+    if (entry?.glob === glob) {
+      return entry.regex.test(path);
+    }
     const pattern = glob.replace(
       /\*\*\/|\*\*|[.*+?^${}()|[\]\\]/g,
       (token) => globTokens[token] ?? `\\${token}`,
     );
-    return new RegExp(`^${pattern}$`).test(path);
-  });
+    const regex = new RegExp(`^${pattern}$`);
+    cached[index] = { glob, regex };
+    return regex.test(path);
+  };
+}
+
+export function matchesAny(path: string, globs: string[]): boolean {
+  return globs.some(globPredicate(path, globs));
+}
+
+export function matchingGlobs(path: string, globs: string[]) {
+  return globs.filter(globPredicate(path, globs));
 }
 
 export const mutantsRecordFile = 'mutator.accepted.json';
