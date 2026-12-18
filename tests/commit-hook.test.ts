@@ -1243,3 +1243,109 @@ test('事前検査後に環境変数だけで検査が失敗するようにな�
     expect(blockReason(checked.stdout)).toContain(checkOutput);
   });
 });
+
+test('改名の両端、削除、未追跡の入れ子を検査し、同名接頭辞と無効な設定を除く', async () => {
+  await fixture(
+    {
+      ...feedbackPackage(''),
+      ...feedbackPackage('app'),
+      ...feedbackPackage('apple'),
+      ...feedbackPackage('apple/lib'),
+      ...feedbackPackage('to [x]'),
+      ...feedbackPackage('deleted'),
+      ...feedbackPackage('off', { commitHook: false }),
+      'apple/lib/from': 'move',
+      'deleted/file': 'delete',
+    },
+    async (f) => {
+      beforeBash(f);
+      git(f.repo, 'mv', 'apple/lib/from', 'to [x]/line\nbreak');
+      git(f.repo, 'rm', 'deleted/file');
+      await change(f, 'off/file');
+      const committed = ['', 'apple', 'apple/lib', 'deleted', 'to [x]'].map((name) =>
+        join(f.repo, name),
+      );
+      expect(runHook(f, 'git commit').ran).toEqual(committed);
+      git(f.repo, 'commit', '-m', 'move');
+      for (const [name, body] of Object.entries(feedbackPackage('new/nested'))) {
+        mkdirSync(dirname(join(f.repo, name)), { recursive: true });
+        writeFileSync(join(f.repo, name), body);
+      }
+      expect(afterBash(f).ran).toEqual([
+        ...committed.slice(0, 4),
+        join(f.repo, 'new/nested'),
+        join(f.repo, 'to [x]'),
+      ]);
+    },
+  );
+});
+
+test('statusに失敗してもcommitの前後に有効な全ディレクトリを検査する', async () => {
+  await fixture(
+    {
+      ...feedbackPackage('a'),
+      ...feedbackPackage('b'),
+      ...feedbackPackage('off', { commitHook: false }),
+    },
+    async (f) => {
+      const realGit = execFileSync('which', ['git'], { encoding: 'utf8' }).trim();
+      writeFileSync(
+        join(f.signalsOutsideRepo, 'git'),
+        `#!/bin/sh
+if [ "$1" = status ]; then exit 1; fi
+exec "${realGit}" "$@"
+`,
+        { mode: 0o755 },
+      );
+      const path = f.signalsOutsideRepo + ':' + process.env.PATH;
+      const expected = [join(f.repo, 'a'), join(f.repo, 'b')];
+      expect(runHook(f, 'git commit', { path }).ran).toEqual(expected);
+      beforeBash(f);
+      commitChange(f, 'a/change');
+      expect(afterBash(f, { path }).ran).toEqual(expected);
+    },
+  );
+});
+
+test('submodule内の作業差分はその親のパッケージで検査する', async () => {
+  await fixture({ ...feedbackPackage('a'), ...feedbackPackage('b') }, async (f) => {
+    git(f.repo, '-c', 'protocol.file.allow=always', 'submodule', 'add', f.repo, 'a/sub');
+    git(f.repo, 'commit', '-m', 'submodule');
+    expect(runHook(f, 'git commit')).toEqual(noChecks);
+    await change(f, 'a/sub/untracked');
+    expect(runHook(f, 'git commit').ran).toEqual([join(f.repo, 'a')]);
+  });
+});
+
+for (const kind of ['通常ファイル', 'symlink']) {
+  test(`追跡中の${kind}を未ステージのディレクトリに置き換えると、別のcommitの前後に直下と入れ子を検査する`, async () => {
+    await fixture({ ...feedbackPackage('apple'), ...feedbackPackage('other') }, async (f) => {
+      const app = join(f.repo, 'app');
+      if (kind === 'symlink') {
+        symlinkSync('other/package.json', app);
+      } else {
+        writeFileSync(app, 'tracked');
+      }
+      git(f.repo, 'add', 'app');
+      git(f.repo, 'commit', '-m', 'track app');
+      rmSync(app);
+      for (const name of ['app', 'app/q']) {
+        mkdirSync(join(f.repo, name));
+        for (const [path, body] of Object.entries(feedbackPackage(name))) {
+          writeFileSync(join(f.repo, path), body);
+        }
+      }
+      const before = runHook(f, 'git commit').ran;
+      beforeBash(f);
+      await change(f, 'other/change');
+      git(f.repo, 'add', 'other/change');
+      git(f.repo, 'commit', '-m', 'other only');
+      const after = afterBash(f).ran;
+      const replaced = [app, join(app, 'q')];
+      expect({ before, after }).toEqual({
+        before: replaced,
+        after: [...replaced, join(f.repo, 'other')],
+      });
+    });
+  });
+}
