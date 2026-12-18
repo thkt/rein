@@ -1316,3 +1316,36 @@ test('submodule内の作業差分はその親のパッケージで検査する',
     expect(runHook(f, 'git commit').ran).toEqual([join(f.repo, 'a')]);
   });
 });
+
+for (const kind of ['通常ファイル', 'symlink']) {
+  test(`追跡中の${kind}を未ステージのディレクトリに置き換えると、別のcommitの前後に直下と入れ子を検査する`, async () => {
+    await fixture({ ...feedbackPackage('apple'), ...feedbackPackage('other') }, async (f) => {
+      const app = join(f.repo, 'app');
+      if (kind === 'symlink') {
+        symlinkSync('other/package.json', app);
+      } else {
+        writeFileSync(app, 'tracked');
+      }
+      git(f.repo, 'add', 'app');
+      git(f.repo, 'commit', '-m', 'track app');
+      rmSync(app);
+      for (const name of ['app', 'app/q']) {
+        mkdirSync(join(f.repo, name));
+        for (const [path, body] of Object.entries(feedbackPackage(name))) {
+          writeFileSync(join(f.repo, path), body);
+        }
+      }
+      const before = runHook(f, 'git commit').ran;
+      beforeBash(f);
+      await change(f, 'other/change');
+      git(f.repo, 'add', 'other/change');
+      git(f.repo, 'commit', '-m', 'other only');
+      const after = afterBash(f).ran;
+      const replaced = [app, join(app, 'q')];
+      expect({ before, after }).toEqual({
+        before: replaced,
+        after: [...replaced, join(f.repo, 'other')],
+      });
+    });
+  });
+}

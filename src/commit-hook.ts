@@ -294,14 +294,16 @@ function changedPaths(top: string, commits: Entry[]) {
 }
 
 function touches(paths: Set<string>, directory: string) {
-  return directory === '.'
-    ? paths.size > 0
-    : paths
-        .values()
-        .some(
-          (path) =>
-            path.startsWith(`${directory}/`) || (path.endsWith('/') && directory.startsWith(path)),
-        );
+  if (directory === '.') {
+    return paths.size > 0;
+  }
+  const prefix = `${directory}/`;
+  return paths
+    .values()
+    .some(
+      (path) =>
+        path.startsWith(prefix) || prefix.startsWith(path.endsWith('/') ? path : `${path}/`),
+    );
 }
 
 function checkingDirectories(top: string, directories: string[], touched: Set<string> | undefined) {
