@@ -461,7 +461,7 @@ CI は Lean でモデル上の定理を検査します。Quint は依存記録�
 
 `bun run mutation <モジュール>` の一覧は直接 import したテストで判定します。`childProcess: true` の項目は `bun run mutation <モジュール> --key '<鍵>'` で 1 件ずつ確かめます。各回に全テスト 1 回分の時間がかかります。
 
-Bun のバージョンは`package.json`の`packageManager`、Node.js のバージョンは`.node-version`で固定しています。CI も同じファイルを読みます。`~/.bun`へ書き込めないサンドボックスでは、`bun install --frozen-lockfile --ignore-scripts --cache-dir=<書ける場所>`で依存を導入します。
+Bun のバージョンは`package.json`の`packageManager`で固定しています。Node.js は`.node-version`で`latest`を指定しています。CI も同じファイルを読みますが、更新のタイミングによってはローカルと CI で Node.js のメジャーバージョンが異なることがあります。`~/.bun`へ書き込めないサンドボックスでは、`bun install --frozen-lockfile --ignore-scripts --cache-dir=<書ける場所>`で依存を導入します。
 
 thkt/dotagents の`5d572fc36408`から移しました。それ以前の履歴は thkt/dotagents にあります。
 
