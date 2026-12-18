@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { stripVTControlCharacters } from 'node:util';
-import { matchesAny, repoPath } from './config.ts';
+import { matchingGlobs, repoPath } from './config.ts';
 import { withTemporaryDirectory } from './mutation-copy.ts';
 import {
   type Change,
@@ -104,8 +104,10 @@ function elapsed(ms: number | undefined) {
 }
 
 function configuredReason({ path, rules }: Change, file: string) {
-  const inputs = rules.filter((rule) => rule.tests.includes(file)).flatMap((rule) => rule.inputs);
-  const matched = [...new Set(inputs.filter((input) => matchesAny(path, [input])))];
+  const inputs = rules
+    .filter((rule) => rule.tests.includes(file))
+    .flatMap((rule) => matchingGlobs(path, rule.inputs));
+  const matched = [...new Set(inputs)];
   const patterns =
     matched.length === 1 && matched[0] === path ? '' : `（${matched.map(shownPath).join(', ')}）`;
   return `設定 ${shownPath(path)}${patterns}`;
