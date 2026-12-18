@@ -50,8 +50,14 @@ jobs:
         if: matrix.name == 'checks'
         run: |
           sudo apt-get update && sudo apt-get install -y elan
+          set -o pipefail
+          lean=(lean +leanprover/lean4:v4.36.0 -DwarningAsError=true)
           for file in proofs/*.lean; do
-            lean +leanprover/lean4:v4.36.0 -DwarningAsError=true "$file"
+            if [[ "$file" == proofs/Selection.lean ]]; then
+              "${lean[@]}" --run "$file" | bun scripts/check-selection.ts
+            else
+              "${lean[@]}" "$file"
+            fi
           done
 
   verify:
