@@ -332,13 +332,15 @@ rein improve faults faults.json --review --compare "$dir/before.json" 2> "$dir/a
 
 プラグインは、`Bash`の前に動く`PreToolUse` hook と、`Bash`の後に動く`PostToolUse`と`PostToolUseFailure`の hook を同梱しています。3 つとも同じスクリプトです。プラグインを有効にし、repo に`.rein.json`があれば、hook は既定で動きます。
 
-次の表の最初の 3 例では、commit の直前に対象の Git worktree を特定し、変更のあるディレクトリで `check:feedback` を実行します。失敗すると commit を止め、診断をエージェントへ返します。部分的にステージした場合、検査した作業ツリーと commit の内容は異なることがあります。
+次の表で Git を直接呼び出す例では、commit の直前に対象の Git worktree を特定し、変更のあるディレクトリで `check:feedback` を実行します。失敗すると commit を止め、診断をエージェントへ返します。部分的にステージした場合、検査した作業ツリーと commit の内容は異なることがあります。
 
 | Home Repo で実行するコマンド | 検査する worktree |
 | --- | --- |
 | `git commit -m x` | hook 入力の `cwd` を含む worktree |
 | `git -C repos/app commit -m x` | `repos/app` を含む worktree |
 | `env git -C repos/app commit -m x` | `repos/app` を含む worktree |
+| `command git -C repos/app commit -m x` | `repos/app` を含む worktree |
+| `/usr/bin/git -C repos/app commit -m x` | `repos/app` を含む worktree |
 | `cd ../app && git commit -m x` | `../app` を含む worktree |
 | `cd "../my app" && ./release.sh` | 移動先で commit があれば事後に検査 |
 
@@ -347,6 +349,8 @@ rein improve faults faults.json --review --compare "$dir/before.json" 2> "$dir/a
 移動先は hook の `cwd` からの相対パスか絶対パスで指定します。空白を含むパスは引用符で囲んでください。hook はコマンドを実行して移動先を調べることはありません。変数で指定した移動先や、複数の異なるディレクトリでの commit を検出した場合は、自動検査を見送り、対象で `check:feedback` を手動実行するよう案内します。サブシェルや `pushd` での移動を検出した場合も手動検査を案内します。シェルの関数・別名・条件分岐や、スクリプト内部の移動は追跡できません。確実に検査するには、対象ごとに上表のコマンドを分けて実行してください。
 
 事後 hook は同じ入力から対象を求め、HEAD の reflog で新しい commit を探します。commit するか事前に分からないスクリプトでも、対象の worktree が分かれば事後に検査できます。commit で変わったファイルを含むディレクトリと、変更が残るディレクトリが対象です。同じ session で事前検査に通った内容と一致すれば、二重に検査しません。失敗時は SHA と診断を返し、commit は残します。読み取った位置と検査済みの内容の指紋は session と worktree ごとに OS の一時ディレクトリで管理します。
+
+Claude Code 2.1.352 では、`command git -C ../app` と `/usr/bin/git -C ../app` のどちらでも、移動先だけで検査が実行され、失敗すると commit が止まることを確認しました。この 2 形式の事後検査は模擬入力で確認しました。Codex と agy での実入力は未確認です。
 
 Claude Code 2.1.351 では、`env git -C` の事前・事後入力に移動前の `cwd`、`tool_input.command`、`session_id` があり、移動先の検査が失敗すると commit が止まることを確認しました。Codex と agy での `env git -C` の実入力は未確認です。
 
@@ -445,7 +449,7 @@ bun run check
 
 組み込みの `bun lint` には Bun 1.5 が必要です。CI では固定版で全検査を実行し、最新安定版でも型検査、テストの分類と実行を確認します。導入先の最低バージョンは Bun 1.4.5 です。
 
-CIは `proofs/*.lean` のモデルを検証します。`bun run check`は`models/records.qnt`の Quint のモデルを実行し、依存記録の規則が 3 つの不変条件を破らないことを確かめます。どちらのモデルも TypeScript 実装との対応は手作業で確認します。
+CI は Lean でモデル上の定理を検査します。Quint は依存記録の実行例を最大 12 ステップ、計 20,000 回調べます。TypeScript との対応は手作業で確認します。[モデルごとの仮定・保証と実装テスト](docs/proofs.md)を参照してください。
 
 | 置き場所 | 内容 |
 | --- | --- |
@@ -461,7 +465,7 @@ CIは `proofs/*.lean` のモデルを検証します。`bun run check`は`models
 
 `bun run mutation <モジュール>` の一覧は直接 import したテストで判定します。`childProcess: true` の項目は `bun run mutation <モジュール> --key '<鍵>'` で 1 件ずつ確かめます。各回に全テスト 1 回分の時間がかかります。
 
-Bun のバージョンは`package.json`の`packageManager`、Node.js のバージョンは`.node-version`で固定しています。CI も同じファイルを読みます。`~/.bun`へ書き込めないサンドボックスでは、`bun install --frozen-lockfile --ignore-scripts --cache-dir=<書ける場所>`で依存を導入します。
+Bun のバージョンは`package.json`の`packageManager`で固定しています。Node.js は`.node-version`で`latest`を指定しています。CI も同じファイルを読みますが、更新のタイミングによってはローカルと CI で Node.js のメジャーバージョンが異なることがあります。`~/.bun`へ書き込めないサンドボックスでは、`bun install --frozen-lockfile --ignore-scripts --cache-dir=<書ける場所>`で依存を導入します。
 
 thkt/dotagents の`5d572fc36408`から移しました。それ以前の履歴は thkt/dotagents にあります。
 
