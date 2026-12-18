@@ -43,17 +43,6 @@ function observeMatchers(run: () => void, record: (matcher: Matcher) => void) {
   }
 }
 
-function countMatchers(name: string, run: () => void) {
-  let count = 0;
-  observeMatchers(run, () => {
-    count++;
-  });
-  if (measuring) {
-    console.log(name, 'RegExp + Bun.Glob', count);
-  }
-  return count;
-}
-
 for (const { name, patterns, hits, created } of cases) {
   test(`${name}で同じ設定の変換結果を再利用する`, () => {
     if (measuring) {
@@ -70,31 +59,26 @@ for (const { name, patterns, hits, created } of cases) {
 
     const original = globalThis.RegExp;
     let regexpCount = 0;
-    let regexpMatched: string[] = [];
+    let count = 0;
+    let matched: string[] = [];
     observeMatchers(
       () => {
         const globs = [...patterns];
-        regexpMatched = paths.filter((path) => matchesAny(path, globs));
+        matched = paths.filter((path) => matchesAny(path, globs));
       },
       (matcher) => {
+        count++;
         if (matcher instanceof original) {
           regexpCount++;
         }
       },
     );
     if (measuring) {
-      console.log(name, 'RegExp', regexpCount);
+      console.log(name, 'RegExp', regexpCount, 'RegExp + Bun.Glob', count);
     }
-    expect(regexpMatched).toHaveLength(hits);
+    expect(matched).toHaveLength(hits);
     const baseline = paths.length * (hits ? 1 : patterns.length);
     expect(regexpCount).toBeLessThan(baseline);
-
-    const globs = [...patterns];
-    let matched: string[] = [];
-    const count = countMatchers(name, () => {
-      matched = paths.filter((path) => matchesAny(path, globs));
-    });
-    expect(matched).toHaveLength(hits);
     expect(count).toBe(created);
   }, 60000);
 
@@ -115,7 +99,6 @@ for (const { name, patterns, hits, created } of cases) {
         count++;
       },
     );
-    expect(matched.length).toBe(hits);
     if (!matchesAnyCount || measuring) {
       console.log(name, 'RegExp + Bun.Glob', matchesAnyCount || '生成経路未観測');
     }
@@ -146,7 +129,6 @@ test('固有の設定を手放した後の照合器の残存数を記録する',
       },
       (matcher) => refs.push(new WeakRef(matcher)),
     );
-    expect(matched.length).toBe(size * 2);
     expect(matched).toHaveLength(size * 2);
     expect(refs.length - observed, '照合器の生成経路を観測できない').toBeGreaterThanOrEqual(size);
     await Bun.sleep(1);
