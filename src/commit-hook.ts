@@ -47,21 +47,9 @@ function targetDirectories(top: string) {
     .toSorted();
 }
 
-function hasStatus(top: string, directory: string) {
-  const status = gitOutput(top, ['status', '--porcelain', '--', directory], {
-    ...process.env,
-    GIT_LITERAL_PATHSPECS: '1',
-  });
-  return status !== '';
-}
-
 function hookEnabled(top: string, directory: string) {
   const config = optionalObject(join(top, directory, configName));
   return config?.commitHook !== false;
-}
-
-function shouldCheck(top: string, directory: string) {
-  return hasStatus(top, directory) && hookEnabled(top, directory);
 }
 
 function shortenedOutput(output: string, root: string, manager: string) {
@@ -251,7 +239,7 @@ function checkBeforeCommit(
   failures: string[],
   notices: string[],
 ) {
-  const checking = directories.filter((directory) => shouldCheck(top, directory));
+  const checking = checkingDirectories(top, directories, new Set());
   const print =
     session !== undefined && checking.length > 0
       ? guarded(notices, () => fingerprint(top))
@@ -308,7 +296,29 @@ function changedPaths(top: string, commits: Entry[]) {
 function touches(paths: Set<string>, directory: string) {
   return directory === '.'
     ? paths.size > 0
-    : paths.values().some((path) => path.startsWith(`${directory}/`));
+    : paths
+        .values()
+        .some(
+          (path) =>
+            path.startsWith(`${directory}/`) || (path.endsWith('/') && directory.startsWith(path)),
+        );
+}
+
+function checkingDirectories(top: string, directories: string[], touched: Set<string> | undefined) {
+  const enabled = directories.filter((directory) => hookEnabled(top, directory));
+  if (touched === undefined || enabled.every((directory) => touches(touched, directory))) {
+    return enabled;
+  }
+  const status = gitOutput(top, ['status', '--porcelain=v1', '-z', '--no-renames']);
+  if (status === undefined) {
+    return enabled;
+  }
+  for (const entry of status.split('\0')) {
+    if (entry !== '') {
+      touched.add(entry.slice(3));
+    }
+  }
+  return enabled.filter((directory) => touches(touched, directory));
 }
 
 function checkAfterCommit(
@@ -320,11 +330,7 @@ function checkAfterCommit(
   notices: string[],
 ) {
   const touched = tryRead(() => changedPaths(top, commits));
-  const candidates = directories.filter(
-    (directory) =>
-      hookEnabled(top, directory) &&
-      (touched === undefined || touches(touched, directory) || hasStatus(top, directory)),
-  );
+  const candidates = checkingDirectories(top, directories, touched);
   if (candidates.length === 0) {
     return;
   }
