@@ -2,6 +2,7 @@
   "$schema": "./node_modules/fallow/schema.json",
   "entry": [
     "scripts/lint/fallow.ts",
+    "scripts/check-selection.ts",
     "src/setup.ts",
     "src/runtime.ts",
     "src/mutation-preload.ts",

@@ -135,3 +135,18 @@ theorem selected_may_equal_all :
     fallback false true false = .some ∧ [1, 2].filter (fun _ => true) = [1, 2] := by decide
 
 end Quality
+
+def main : IO Unit := do
+  for i in [:64] do
+    let forced := i.testBit 0
+    let record := i.testBit 1
+    let inputs := i.testBit 2
+    let unknown := i.testBit 3
+    let selected := i.testBit 4
+    let exempt := i.testBit 5
+    let kind := match Quality.unified forced record inputs unknown selected exempt with
+      | .all => "all"
+      | .some => "some"
+      | .exempt => "exempt"
+      | .none => "none"
+    IO.println s!"{forced} {record} {inputs} {unknown} {selected} {exempt} {kind}"
