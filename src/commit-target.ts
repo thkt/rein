@@ -106,7 +106,8 @@ function commandTarget(cwd: string | undefined, words: string[]) {
 
 function executableTarget(cwd: string | undefined, words: string[]) {
   const [program, ...args] = words;
-  if (program === 'git') {
+  const executable = literal(program) ?? '';
+  if (executable === 'git' || (isAbsolute(executable) && executable.endsWith('/git'))) {
     const target = gitTarget(cwd, args);
     if (target.direct) {
       return target;
@@ -124,6 +125,19 @@ function executableTarget(cwd: string | undefined, words: string[]) {
   return undefined;
 }
 
+function stripCommand(words: string[]) {
+  if (words.at(0) !== 'command') {
+    return;
+  }
+  words.shift();
+  if (words.at(0) === '-p') {
+    words.shift();
+  }
+  if (words[0] === '--') {
+    words.shift();
+  }
+}
+
 function stripAssignments(words: string[]) {
   let redirected = false;
   while (/^[A-Za-z_][A-Za-z0-9_]*=/.test(words[0] ?? '')) {
@@ -139,6 +153,7 @@ export function commitTarget(cwd: string, command: string) {
   let direct = false;
   for (const { words, separator } of commands(command)) {
     const redirected = stripAssignments(words);
+    stripCommand(words);
     if (/^\(*(?:cd|pushd|popd)$/.test(words[0] ?? '')) {
       current = changeDirectory(current, words, separator);
       continue;

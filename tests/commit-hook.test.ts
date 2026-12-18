@@ -183,6 +183,10 @@ test('git commitで始まるコマンドを含まないコマンドでは、chec
     await change(f);
     for (const command of [
       'echo git commit',
+      'echo command git -C ../app commit',
+      'echo /usr/bin/git -C ../app commit',
+      'command -v git commit',
+      '/usr/bin/notgit commit',
       "cat <<'EOF'\ngit commit -m x\nEOF",
       'cat <<-EOF\n\tgit commit -m x\n\tEOF',
       'echo "cd ../app && git commit -m x"',
@@ -1097,6 +1101,10 @@ function homeFixture(body: (home: Fixture, app: Fixture) => Promise<void>) {
 for (const command of [
   'git -C ../app commit -m x',
   'env git -C ../app commit -m x',
+  'command git -C ../app commit -m x',
+  'command -p -- git -C ../app commit -m x',
+  '/usr/bin/git -C ../app commit -m x',
+  'command env "/opt/git tools/bin/git" -C ../app commit -m x',
   'env FOO=1 git -C ../app commit -m x',
   'env -u FOO git -C ../app commit -m x',
   'cd ../app && git commit -m x',
@@ -1151,6 +1159,8 @@ test('動的な移動先や複数repoのcommitではHome Repoを代わりに検�
       'env -C ../app git commit',
       'env git -C ../app commit && git commit',
       'env git -C "$TARGET" commit',
+      'command git -C "$TARGET" commit',
+      '/usr/bin/git -C "$TARGET" commit',
       'env GIT_DIR=../app/.git git commit',
       "env -S 'git -C ../app commit -m x'",
       "eval 'git -C ../app commit -m x'",
