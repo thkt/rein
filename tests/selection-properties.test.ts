@@ -2,7 +2,7 @@ import { rm, symlink, writeFile } from 'node:fs/promises';
 import { openVerified, verifiedPath } from '../src/records.ts';
 import { fixture } from './support/runner-affected.ts';
 import { expect, test } from 'bun:test';
-import fc from 'fast-check';
+import * as fc from 'fast-check';
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
@@ -193,7 +193,7 @@ test('変更が届くqualityはすべて選ばれ、届く先の分からない�
       writeFileSync(join(root, path), '');
     }
     await fc.assert(
-      fc.asyncProperty(input, async (generated) => {
+      fc.property(input, async (generated) => {
         const selected = await selectQuality(
           {
             root,
@@ -274,7 +274,7 @@ test('全件確認の記録は削除と復元を含め、最後に保存した�
       save: true,
     };
     await fc.assert(
-      fc.asyncProperty(fc.array(step, { minLength: 2, maxLength: 10 }), async (steps) => {
+      fc.property(fc.array(step, { minLength: 2, maxLength: 10 }), async (steps) => {
         await rm(verifiedPath(repo), { force: true });
         let saved: (typeof steps)[number] | undefined;
         for (const event of steps) {
