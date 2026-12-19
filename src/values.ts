@@ -1,5 +1,4 @@
 import assert from 'node:assert/strict';
-import { createHash } from 'node:crypto';
 import { existsSync, readFileSync, realpathSync } from 'node:fs';
 import { dirname, isAbsolute, join } from 'node:path';
 
@@ -87,14 +86,16 @@ export function optionalObject(path: string | number) {
   return tryRead(() => readObject(path));
 }
 
-export function stringRecord(value: unknown): Record<string, string> {
+export function assertStringRecord(value: unknown): asserts value is Record<string, string> {
   assertObject(value);
-  return Object.fromEntries(
-    Object.entries(value).map(([key, item]) => {
-      assert(typeof item === 'string', `${key}は文字列で指定してください`);
-      return [key, item];
-    }),
-  );
+  for (const [key, item] of Object.entries(value)) {
+    assert(typeof item === 'string', `${key}は文字列で指定してください`);
+  }
+}
+
+export function stringRecord(value: unknown) {
+  assertStringRecord(value);
+  return value;
 }
 
 export function* optionValues(args: string[], ...names: string[]) {
@@ -120,7 +121,7 @@ export function hasErrorCode(error: unknown, code: string) {
 }
 
 export function sha256(body: string | Uint8Array) {
-  return createHash('sha256').update(body).digest('hex');
+  return Bun.SHA256.hash(body, 'hex');
 }
 
 function parseVersion(text: string | undefined) {

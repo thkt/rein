@@ -3,7 +3,7 @@ import { spawn, spawnSync, type SpawnOptions } from 'node:child_process';
 import { constants } from 'node:os';
 
 import type { Readable } from 'node:stream';
-import { assertObject, errorMessage, hasErrorCode, stringRecord } from './values.ts';
+import { assertObject, assertStringRecord, errorMessage, hasErrorCode } from './values.ts';
 
 type CommandOptions = {
   cwd: string;
@@ -135,7 +135,7 @@ async function runMonitor() {
   assert(typeof allowFailure === 'boolean');
   assert(typeof relayStdout === 'boolean');
   assert(Array.isArray(argv) && argv.length > 0 && argv.every((arg) => typeof arg === 'string'));
-  const environment: NodeJS.ProcessEnv = stringRecord(env);
+  assertStringRecord(env);
   process.stderr.on('error', keepMonitoringAfterParentPipeCloses);
   const [command, ...args] = argv;
   assert(command !== undefined && command !== '', '実行コマンドがありません');
@@ -145,7 +145,7 @@ async function runMonitor() {
     {
       stdio: ['inherit', relayStdout ? 'pipe' : 'inherit', 'pipe'],
       cwd: process.cwd(),
-      env: environment,
+      env,
     },
     { relayStdout, allowFailure },
   );
@@ -390,7 +390,9 @@ async function superviseCommand(
         if (!process.stderr.destroyed) {
           process.stderr.write(chunk);
         }
-        stderr += chunk.slice(0, Math.max(0, keptStderrChars - stderr.length));
+        if (!monitorsParent && stderr.length < keptStderrChars) {
+          stderr += chunk.slice(0, keptStderrChars - stderr.length);
+        }
       });
       if (relayed === null) {
         child.stdout?.setEncoding('utf8');

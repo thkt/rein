@@ -1,4 +1,6 @@
 import { expect, test } from 'bun:test';
+import { createHash } from 'node:crypto';
+import { sha256 } from '../src/values.ts';
 import { chmod, stat, utimes, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { commitFixture, git, internalRecordFile } from './support/runner-affected.ts';
@@ -7,6 +9,12 @@ import { expectSuccess } from './support/command-exit.ts';
 import { useDefaultTimeout } from './support/default-timeout.ts';
 
 useDefaultTimeout();
+
+test('依存記録のハッシュは文字列とバイト列の範囲に対して従来のSHA-256と一致する', () => {
+  for (const input of ['', '日本語😀', new Uint8Array([1, 0, 255, 2]).subarray(1, 3)]) {
+    expect(sha256(input)).toBe(createHash('sha256').update(input).digest('hex'));
+  }
+});
 
 const affected = (f: Fixture) => run(f, ['run', 'check:affected']);
 const direct = (f: Fixture, path: string) => run(f, ['--no-env-file', 'test', `./${path}`]);
