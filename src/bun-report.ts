@@ -1,11 +1,21 @@
 import assert from 'node:assert/strict';
 import { type FeedbackConfig, repoPath } from './config.ts';
 
-function elements(node: Bun.XML.Node, name: string): Bun.XML.Node[] {
-  return node.children.filter(
-    (child): child is Bun.XML.Node =>
-      typeof child !== 'string' && 'name' in child && child.name === name,
-  );
+function named(name: string) {
+  return (child: Bun.XML.Node['children'][number]): child is Bun.XML.Node =>
+    typeof child !== 'string' && 'name' in child && child.name === name;
+}
+
+function elements(node: Bun.XML.Node, name: string) {
+  return node.children.filter(named(name));
+}
+
+const skippedElement = named('skipped');
+const failure = named('failure');
+const error = named('error');
+
+function failedCase(item: Bun.XML.Node) {
+  return item.children.some(failure) || item.children.some(error);
 }
 
 function testcasesInNestedSuites(node: Bun.XML.Node): Bun.XML.Node[] {
@@ -49,10 +59,14 @@ export function durationMs(time: string | undefined) {
   return Number.isFinite(ms) ? ms : undefined;
 }
 
+type LineTiming = { number: number; count: number; ms: number };
+
+const emptyLine = (number: number): LineTiming => ({ number, count: 0, ms: 0 });
+
 function slowestLine(cases: Bun.XML.Node[]) {
-  const lines = new Map<number, { number: number; count: number; ms: number }>();
+  const lines = new Map<number, LineTiming>();
   for (const item of cases) {
-    if (elements(item, 'skipped').length) {
+    if (item.children.some(skippedElement)) {
       continue;
     }
     const number = Number(item.attributes.line);
@@ -60,12 +74,16 @@ function slowestLine(cases: Bun.XML.Node[]) {
     if (!Number.isSafeInteger(number) || number < 1 || ms === undefined) {
       return undefined;
     }
-    const line = lines.get(number) ?? { number, count: 0, ms: 0 };
+    const line = lines.getOrInsertComputed(number, emptyLine);
     line.count++;
     line.ms += ms;
-    lines.set(number, line);
   }
-  return [...lines.values()].sort((a, b) => b.ms - a.ms)[0];
+  return lines
+    .values()
+    .reduce<LineTiming | undefined>(
+      (longest, line) => (!longest || line.ms > longest.ms ? line : longest),
+      undefined,
+    );
 }
 
 function suiteResult(root: string, owner: string, suite: Bun.XML.Node) {
@@ -83,9 +101,9 @@ function suiteResult(root: string, owner: string, suite: Bun.XML.Node) {
         repoPath(root, item.attributes.file) === owner,
       `JUnitのtestcaseのファイルが一致しません: ${file}`,
     );
-    if (elements(item, 'failure').length > 0 || elements(item, 'error').length > 0) {
+    if (failedCase(item)) {
       failedCases++;
-    } else if (elements(item, 'skipped').length > 0) {
+    } else if (item.children.some(skippedElement)) {
       skippedCases++;
     }
   }
@@ -152,11 +170,7 @@ export function failedBunFiles(text: string, root: string) {
   const { suites } = readBunSuites(text, root);
   return [...suites]
     .filter(
-      ([, suite]) =>
-        hasReportedFailure(suite) ||
-        testcasesInNestedSuites(suite).some(
-          (item) => elements(item, 'failure').length > 0 || elements(item, 'error').length > 0,
-        ),
+      ([, suite]) => hasReportedFailure(suite) || testcasesInNestedSuites(suite).some(failedCase),
     )
     .map(([owner]) => owner);
 }
@@ -208,7 +222,7 @@ export function probeCases(
       visit(child, prefix + label(child.attributes.name ?? '') + separator);
     }
     for (const item of elements(node, 'testcase')) {
-      if (elements(item, 'skipped').length) {
+      if (item.children.some(skippedElement)) {
         continue;
       }
       const name = item.attributes.name;

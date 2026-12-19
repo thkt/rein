@@ -19,7 +19,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        name: [checks, checks-latest]
+        name: [checks, checks-minimum, checks-latest]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1 (Node 24)
         with:
@@ -35,13 +35,18 @@ jobs:
           npm install --prefix "$RUNNER_TEMP/bun" --ignore-scripts "@oven/bun-linux-x64@$version"
           echo "$RUNNER_TEMP/bun/node_modules/@oven/bun-linux-x64/bin" >> "$GITHUB_PATH"
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
-        if: matrix.name == 'checks-latest'
+        if: matrix.name != 'checks'
         with:
-          bun-version: latest
+          bun-version: ${{ matrix.name == 'checks-minimum' && '1.4.5' || 'latest' }}
       - run: bun --revision
       - run: bun install --frozen-lockfile --ignore-scripts
       - run: bun run check
         if: matrix.name == 'checks'
+      - name: Check minimum supported Bun
+        if: matrix.name == 'checks-minimum'
+        run: |
+          bun run typecheck
+          bun test --parallel=4 ./tests/bun-selection.test.ts ./tests/config.test.ts ./tests/results.test.ts ./tests/record-safety.test.ts
       - run: bun run typecheck && bun run check:classification && bun run test
         if: matrix.name == 'checks-latest'
       - name: Check Lean proofs

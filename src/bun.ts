@@ -117,9 +117,7 @@ function selectionReasons(stale: Set<string>, failing: Set<string>) {
   const rows: { label: string; ms: number | undefined }[] = [];
   const reasons = new Map<string, Set<string>>();
   function add(file: string, reason: string) {
-    const entries = reasons.get(file) ?? new Set<string>();
-    entries.add(reason);
-    reasons.set(file, entries);
+    reasons.getOrInsertComputed(file, () => new Set<string>()).add(reason);
   }
   return {
     inputs(changes: Change[], reached: Map<string, string[]>, unrecorded: string[]) {
@@ -187,14 +185,23 @@ export function selectBunQuality(
     async reach(changes) {
       const directlyMapped = new Set(changes.flatMap(({ targets }) => targets));
       const reached = new Map(changes.map(({ path }) => [path, new Array<string>()]));
+      const unrecorded: string[] = [];
       for (const file of ctx.quality) {
-        for (const path of previous.get(file)?.intersection(reached) ?? []) {
-          reached.get(path)?.push(file);
+        const inputs = previous.get(file);
+        if (!inputs) {
+          if (!directlyMapped.has(file)) {
+            unrecorded.push(file);
+          }
+        } else if (inputs.size <= reached.size) {
+          inputs.forEach((path) => reached.get(path)?.push(file));
+        } else {
+          reached.forEach((files, path) => {
+            if (inputs.has(path)) {
+              files.push(file);
+            }
+          });
         }
       }
-      const unrecorded = ctx.quality.filter(
-        (file) => !previous.has(file) && !directlyMapped.has(file),
-      );
       reasons?.inputs(changes, reached, unrecorded);
       return { reached, unrecorded };
     },

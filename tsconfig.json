@@ -1,13 +1,12 @@
 {
   "compilerOptions": {
-    "target": "ES2026",
-    "lib": ["ES2026"],
-    "module": "Preserve",
-    "types": ["bun"],
-    "allowImportingTsExtensions": true,
-    "noEmit": true,
-    "strict": true,
+    "target": "ESNext",
+    "lib": ["ESNext"],
+    "verbatimModuleSyntax": true,
+    "noUnusedParameters": true,
     "noUncheckedIndexedAccess": true,
+    "noEmit": true,
+    "allowImportingTsExtensions": true,
     "skipLibCheck": true
   },
   "include": ["scripts/**/*.ts", "src/**/*.ts", "tests/**/*.ts"]

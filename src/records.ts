@@ -245,14 +245,8 @@ function changedDuringRun(before: Map<string, string>, after: Map<string, string
 
 function cachedHash(workspace: Workspace) {
   const cache = new Map<string, string>();
-  return (path: string) => {
-    let value = cache.get(path);
-    if (value === undefined) {
-      value = inputHash(workspace, path);
-      cache.set(path, value);
-    }
-    return value;
-  };
+  const hash = (path: string) => inputHash(workspace, path);
+  return (path: string) => cache.getOrInsertComputed(path, hash);
 }
 
 function snapshot(
