@@ -40,7 +40,8 @@ function managerFor(root: string) {
 
 type Operation = 'affected' | 'classification' | 'changed' | 'mutation';
 
-const verificationDir = process.env.REIN_VERIFY_DIR;
+const verificationDir = process.env.REIN_VERIFY_RUNTIME_DIR ?? process.env.REIN_VERIFY_DIR;
+delete process.env.REIN_VERIFY_RUNTIME_DIR;
 delete process.env.REIN_VERIFY_DIR;
 
 function confirmVerification(root: string, operation: 'classification' | 'affected') {

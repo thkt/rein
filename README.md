@@ -46,7 +46,7 @@ rein setup verify --repo "$PWD"
 
 `apply` が追加する `check:classification` と `check:affected` は PATH 上の `rein` を呼びます。既存の `check:feedback` は上書きしません。静的検査がなければ、対象の管理ツールで `check:affected` だけを呼べます。その場合、静的検査は未実施です。検査対象は `rein setup test-targets` で別途確認し、`outside` に挙がったパスと、`unchecked` で対象を確認できなかった検査を区別します。
 
-package scripts ではローカルの `node_modules/.bin` が共有版より優先される場合があります。`verify` は分類・関連テスト・feedback から起動した Rein と Bun が setup と一致しなければ失敗します。共有版への移行時は共有 checkout の `bin/rein` を直接指定して検証し、異なる場合は対象と workspace の依存、PATH、既存の scripts を確認してください。元に戻すには移行前の PATH と依存を復元し、同じ手順で検証します。
+package scripts ではローカルの `node_modules/.bin` が共有版より優先される場合があります。`verify` は分類用 script の `classification` と、関連テスト・feedback 用 script の全件実行の `affected` について、Rein と Bun が setup と一致するか照合します。実行先を記録しない旧版が混在した場合も失敗します。commit hook は実行先を照合しないため、PATH や依存を変更したら `verify` を再実行してください。共有版への移行時は共有 checkout の `bin/rein` を直接指定して検証し、異なる場合は対象と workspace の依存、PATH、既存の scripts を確認してください。元に戻すには移行前の PATH と依存を復元し、同じ手順で検証します。
 
 ### Claude Code へ導入する
 

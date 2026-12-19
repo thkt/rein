@@ -752,6 +752,22 @@ test('共有版のverifyは対象のローカル版が代わりに起動した�
   });
 });
 
+test('verifyはfeedbackで旧版と共有版のaffectedが混在しても旧版を検出する', async () => {
+  await fixture(files, async (f) => {
+    await writeFile(
+      join(f.repo, 'legacy.ts'),
+      `import { mkdirSync } from 'node:fs';
+import { createHash } from 'node:crypto';
+const key = createHash('sha256').update(process.cwd()).digest('hex');
+mkdirSync(process.env.REIN_VERIFY_DIR + '/' + key + '/affected', { recursive: true });`,
+    );
+    expectSuccess(applyFeedback(f, 'bun legacy.ts && bun run check:affected'));
+    const result = expectFailure(run(f, [setup, 'verify', '--repo', f.repo]));
+    expect(result.stderr).toContain('check:feedback');
+    expect(result.stderr).toContain('旧版');
+  });
+});
+
 test('共有CLIは対象のlintと型検査を順に実行し、失敗したら関連テストを始めない', async () => {
   const pkg = {
     packageManager: 'bun@1.5.0',

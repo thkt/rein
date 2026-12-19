@@ -278,6 +278,7 @@ async function verifyProject(repo: string) {
     const operation = script === 'check:classification' ? 'classification' : 'affected';
     const directory = mkdtempSync(join(tmpdir(), 'rein-verify-'));
     try {
+      const runtimeDir = join(directory, 'runtime');
       const { code, stdout } = await run([packageManager, 'run', script], {
         cwd: repo,
         stdout: 'capture',
@@ -285,13 +286,18 @@ async function verifyProject(repo: string) {
         env: {
           ...process.env,
           REIN_VERIFY_DIR: directory,
+          REIN_VERIFY_RUNTIME_DIR: runtimeDir,
           ...(operation === 'affected' ? { [fullVariable]: '1' } : {}),
         },
       });
       assert(code === 0, `${script}が失敗しました\n${stdout}`);
       const expected =
         operation === 'classification' ? '分類' : 'check:affectedによる全qualityの実行';
-      const receipts = verificationPath(directory, repo, operation);
+      assert(
+        !existsSync(verificationPath(directory, repo, operation)),
+        `${script}で実行先を照合できません。旧版のReinまたは環境変数の引き継ぎ漏れがないか、対象とworkspaceのnode_modules/.bin、PATH、scriptsを確認してください`,
+      );
+      const receipts = verificationPath(runtimeDir, repo, operation);
       const files = existsSync(receipts) ? readdirSync(receipts) : [];
       assert(
         files.length > 0,
