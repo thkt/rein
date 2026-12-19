@@ -1,8 +1,9 @@
-import { expect, test } from 'bun:test';
+import { afterAll, beforeAll, expect, test } from 'bun:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { existsSync } from 'node:fs';
-import { mkdir, readFile, unlink, writeFile } from 'node:fs/promises';
+import { cp, mkdir, mkdtemp, readFile, rm, unlink, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
 import {
@@ -34,10 +35,48 @@ import {
 } from './support/rein-batch.ts';
 import type { Fixture } from './support/rein-batch.ts';
 
-import { commitFixture, git } from './support/runner-affected.ts';
+import { commitFixture, git, withFixtureDirectory } from './support/runner-affected.ts';
 import { useDefaultTimeout } from './support/default-timeout.ts';
 
 useDefaultTimeout();
+
+let fixtureTemplate: string;
+
+beforeAll(async () => {
+  await installedFixture(files, async (f) => {
+    fixtureTemplate = await mkdtemp(join(tmpdir(), 'rein-improve-'));
+    await cp(f.repo, fixtureTemplate, { recursive: true });
+  });
+});
+
+afterAll(async () => {
+  if (fixtureTemplate) {
+    await rm(fixtureTemplate, { recursive: true, force: true });
+  }
+});
+
+function configuredFixture(body: (f: Fixture) => Promise<void>) {
+  return withFixtureDirectory(async (f) => {
+    await cp(fixtureTemplate, f.repo, { recursive: true });
+    await body(f);
+  });
+}
+
+test('設定済みのコピー間で作業ツリー、Gitの履歴、外部ファイルを共有しない', async () => {
+  await configuredFixture(async (first) => {
+    const head = git(first.repo, 'rev-parse', 'HEAD');
+    await writeFile(join(first.repo, 'src/input.ts'), 'changed');
+    commitFixture(first.repo, 'changed');
+    await writeFile(join(first.signalsOutsideRepo, 'signal'), 'changed');
+    await configuredFixture(async (second) => {
+      expect(git(second.repo, 'rev-parse', 'HEAD')).toBe(head);
+      expect(git(second.repo, 'status', '--porcelain')).toBe('');
+      expect(await readFile(join(second.repo, 'src/input.ts'), 'utf8')).toBe(files['src/input.ts']);
+      expect(existsSync(join(second.signalsOutsideRepo, 'signal'))).toBe(false);
+      expect(second.runnerTmpdirOutsideRepo).not.toBe(first.runnerTmpdirOutsideRepo);
+    });
+  });
+});
 
 const pullRequestUrl = 'https://github.com/owner/repo/pull/7';
 
@@ -111,7 +150,7 @@ for (const [kind, script] of [
   ['lint', 'check:feedback'],
 ] as const) {
   test(`improve start ${kind}は、package.jsonのscriptsに${script}が無いと、ghを呼ばずに終了1で終わる`, async () => {
-    await installedFixture(files, async (f) => {
+    await configuredFixture(async (f) => {
       await setScript(f, script, undefined);
       const gh = await fakeGh(f, {});
 
@@ -124,7 +163,7 @@ for (const [kind, script] of [
 }
 
 test('improve startは、作業ツリーに変更があると、ghを呼ばずに終了1で終わり、変更のあるパスを示す', async () => {
-  await installedFixture(files, async (f) => {
+  await configuredFixture(async (f) => {
     await writeFile(join(f.repo, 'src/input.ts'), 'export const value = 2;\n');
     const gh = await fakeGh(f, {});
 
@@ -137,7 +176,7 @@ test('improve startは、作業ツリーに変更があると、ghを呼ばず�
 });
 
 test('improve startは、ghが認証されていないと、開いているPRを数えずに終了1で終わる', async () => {
-  await installedFixture(files, async (f) => {
+  await configuredFixture(async (f) => {
     const gh = await fakeGh(f, {
       'auth status': { status: 1, stderr: 'You are not logged into any GitHub hosts.' },
     });
@@ -150,7 +189,7 @@ test('improve startは、ghが認証されていないと、開いているPRを
 });
 
 test('improve startはtestsとlintのどちらの改善PRが開いていても両方の開始を止める', async () => {
-  await installedFixture(files, async (f) => {
+  await configuredFixture(async (f) => {
     for (const open of ['rein/improve-tests-20260101000000', 'rein/improve-lint-20260101000000']) {
       const gh = await fakeGh(f, {
         ...authenticated,
@@ -179,7 +218,7 @@ const managers = [
 ] as const;
 
 test('improve start lintは別の接頭辞のPRを除き、管理ツールごとの検査コマンドを返す', async () => {
-  await installedFixture(files, async (f) => {
+  await configuredFixture(async (f) => {
     const gh = await fakeGh(f, {
       ...authenticated,
       'pr list --state open': JSON.stringify([{ headRefName: 'feat/rein/improve-tests-1' }]),
@@ -209,7 +248,7 @@ test('improve measureは空白でつなぐと同名になる別のdescribeを区
 });
 
 test('improve measureは作業中のテストと退避版を交互に測り、結果の違いを拒否する', async () => {
-  await installedFixture(files, async (f) => {
+  await configuredFixture(async (f) => {
     const file = 'test/a.test.ts';
     const saved = join(f.signalsOutsideRepo, 'before.ts');
     const copies = join(f.signalsOutsideRepo, 'copies');
@@ -756,7 +795,7 @@ test('copy',()=>{
 });
 
 test('improve start speedは作業中の差分を保ち、GitHubを使わず計測の前提を確認する', async () => {
-  await installedFixture(files, async (f) => {
+  await configuredFixture(async (f) => {
     const gh = await fakeGh(f, {});
     await writeFile(join(f.repo, 'src/input.ts'), 'export const value = 2;\n');
     const diff = git(f.repo, 'diff');
@@ -782,7 +821,7 @@ test('improve start speedは作業中の差分を保ち、GitHubを使わず計�
 });
 
 test('improve start testsは、改善のPRが開いていなければ、scanからfinishまでの手順を返す', async () => {
-  await installedFixture(files, async (f) => {
+  await configuredFixture(async (f) => {
     const gh = await fakeGh(f, { ...authenticated, 'pr list --state open': '[]' });
 
     const result = expectSuccess(improve(f, ['start', 'tests'], gh.env));
@@ -812,7 +851,7 @@ const sgconfig = 'ruleDirs:\n  - ast-grep/rules\ntestConfigs:\n  - testDir: ast-
 
 for (const [manager, , , install] of managers) {
   test(`improve ast-grep-initは、${manager}のrepoにsgconfig.ymlが無ければ、@ast-grep/cliを固定の版で入れ、sgconfig.ymlと規則のディレクトリを作り、check:feedbackの先頭でast-grep scanを走らせる`, async () => {
-    await installedFixture(files, async (f) => {
+    await configuredFixture(async (f) => {
       await setScript(f, 'check:feedback', 'echo ok');
       await installRuntimeFor(f, manager);
       const { env, log } = await fakeManager(f, manager);
@@ -836,7 +875,7 @@ for (const [manager, , , install] of managers) {
 }
 
 test('improve ast-grep-initは、sgconfig.ymlが既にあれば、何も入れず、package.jsonも変えずに、createdをfalseで返す', async () => {
-  await installedFixture(files, async (f) => {
+  await configuredFixture(async (f) => {
     await setScript(f, 'check:feedback', 'echo ok');
     await writeFile(join(f.repo, 'sgconfig.yml'), 'ruleDirs:\n  - rules\n');
     const { env, log } = await fakeManager(f, 'bun');
@@ -850,7 +889,7 @@ test('improve ast-grep-initは、sgconfig.ymlが既にあれば、何も入れ�
 });
 
 test('improve ast-grep-initは、@ast-grep/cliを入れるコマンドが落ちると、sgconfig.ymlを作らず、check:feedbackも変えずに終了1で終わる', async () => {
-  await installedFixture(files, async (f) => {
+  await configuredFixture(async (f) => {
     await setScript(f, 'check:feedback', 'echo ok');
     const { env } = await fakeManager(f, 'bun');
 
@@ -863,7 +902,7 @@ test('improve ast-grep-initは、@ast-grep/cliを入れるコマンドが落ち�
 });
 
 test('improve ast-grep-initは、package.jsonのscriptsにcheck:feedbackが無いと、何も入れずに終了1で終わる', async () => {
-  await installedFixture(files, async (f) => {
+  await configuredFixture(async (f) => {
     await setScript(f, 'check:feedback', undefined);
     const { env, log } = await fakeManager(f, 'bun');
 
@@ -875,7 +914,7 @@ test('improve ast-grep-initは、package.jsonのscriptsにcheck:feedbackが無�
 });
 
 test('improve pr testsは、テストのファイルの変更だけを、rein/improve-tests-にUTCの14桁を続けたbranchへcommitしてoriginへpushし、既定のブランチへのdraft PRを作る', async () => {
-  await installedFixture(files, async (f) => {
+  await configuredFixture(async (f) => {
     const origin = addOrigin(f);
     await writeFile(join(f.repo, 'test/a.test.ts'), passingTest);
     await writeFile(join(f.repo, 'test/new.test.ts'), passingTest);
@@ -905,7 +944,7 @@ test('improve pr testsは、テストのファイルの変更だけを、rein/im
 });
 
 test('improve pr testsは、テストでないファイルの変更があると、branchもpushもPRも作らずに終了1で終わる', async () => {
-  await installedFixture(files, async (f) => {
+  await configuredFixture(async (f) => {
     const origin = addOrigin(f);
     await writeFile(join(f.repo, 'test/a.test.ts'), passingTest);
     await writeFile(join(f.repo, 'src/input.ts'), 'export const value = 2;\n');
@@ -1053,7 +1092,7 @@ test('improve pr testsは、.github/の下に足した新しいファイルを�
 });
 
 test('improve prは、check:feedbackが落ちると、branchもpushもPRも作らずに終了1で終わる', async () => {
-  await installedFixture(files, async (f) => {
+  await configuredFixture(async (f) => {
     await setScript(f, 'check:feedback', 'exit 1');
     const origin = addOrigin(f);
     await writeFile(join(f.repo, 'test/a.test.ts'), passingTest);
@@ -1074,7 +1113,7 @@ test('improve prは、check:feedbackが落ちると、branchもpushもPRも作�
 });
 
 test('improve prは、--body-fileがcheckoutの中にあると、check:feedbackを走らせずに終了1で終わる', async () => {
-  await installedFixture(files, async (f) => {
+  await configuredFixture(async (f) => {
     await setScript(f, 'check:feedback', 'echo FEEDBACK_RAN');
     await writeFile(join(f.repo, 'test/a.test.ts'), passingTest);
     await writeFile(join(f.repo, 'body.md'), 'body\n');
@@ -1090,7 +1129,7 @@ test('improve prは、--body-fileがcheckoutの中にあると、check:feedback�
 });
 
 test('improve pr lintは、--pathに無い変更があると、branchもPRも作らずに終了1で終わり、そのパスを示す', async () => {
-  await installedFixture(files, async (f) => {
+  await configuredFixture(async (f) => {
     await setScript(f, 'check:feedback', 'echo ok');
     const origin = addOrigin(f);
     await writeFile(join(f.repo, 'sgconfig.yml'), 'ruleDirs:\n  - rules\n');
@@ -1121,7 +1160,7 @@ test('improve pr lintは、--pathに無い変更があると、branchもPRも作
 });
 
 test('improve pr lintは、変更がすべて--pathにあると、rein/improve-lint-のbranchへcommitしてdraft PRを作る', async () => {
-  await installedFixture(files, async (f) => {
+  await configuredFixture(async (f) => {
     await setScript(f, 'check:feedback', 'echo ok');
     const origin = addOrigin(f);
     await mkdir(join(f.repo, 'rules'));
@@ -1160,7 +1199,7 @@ test('improve pr lintは、変更がすべて--pathにあると、rein/improve-l
 });
 
 test('improve pr lintは、--pathにlinterの設定でないコードのファイルがあると、branchもPRも作らずに終了1で終わり、そのパスを示す', async () => {
-  await installedFixture(files, async (f) => {
+  await configuredFixture(async (f) => {
     await setScript(f, 'check:feedback', 'echo ok');
     const origin = addOrigin(f);
     await writeFile(join(f.repo, '.oxlintrc.json'), '{}\n');
@@ -1199,7 +1238,7 @@ test('improve pr lintは、--pathにlinterの設定でないコードのファ�
 });
 
 test('improve pr lintは、--pathのコードのファイルの名前が、.で始まるか.config.を含めば、linterの設定としてdraft PRにする', async () => {
-  await installedFixture(files, async (f) => {
+  await configuredFixture(async (f) => {
     await setScript(f, 'check:feedback', 'echo ok');
     const origin = addOrigin(f);
     await mkdir(join(f.repo, 'packages/web'), { recursive: true });
@@ -1254,7 +1293,7 @@ async function astGrepSetUp(
 }
 
 test('improve pr lintは、ast-grep-initが変えるpackage.jsonの3か所とlockfile、sgconfig.yml、ast-grep/の下の変更を、--pathが無くてもdraft PRにする', async () => {
-  await installedFixture(files, async (f) => {
+  await configuredFixture(async (f) => {
     const { origin, args, env } = await astGrepSetUp(f, (pkg) => ({
       ...pkg,
       scripts: { ...pkg.scripts, 'check:feedback': 'ast-grep scan && echo ok' },
@@ -1276,7 +1315,7 @@ test('improve pr lintは、ast-grep-initが変えるpackage.jsonの3か所とloc
 });
 
 test('improve pr lintは--pathで許可してもast-grep導入以外の依存・script・属性の変更を公開しない', async () => {
-  await installedFixture(files, async (f) => {
+  await configuredFixture(async (f) => {
     const { origin, gh, args, env } = await astGrepSetUp(f, (pkg) => pkg);
     const pkg = await readPackage(f);
     for (const changed of [
@@ -1307,7 +1346,7 @@ for (const [name, atHead, edit] of [
   ['@ast-grep/cliがHEADのpackage.jsonに既にある', { '@ast-grep/cli': '0.40.0' }, scanFirst],
 ] as const satisfies [string, Record<string, string>, Parameters<typeof astGrepSetUp>[1]][]) {
   test(`improve pr lintは、${name}のにlockfileが変わっていると、--pathに無い変更としてそのパスを示して終了1で終わる`, async () => {
-    await installedFixture(files, async (f) => {
+    await configuredFixture(async (f) => {
       const pkg = await readPackage(f);
       await writeFile(
         join(f.repo, 'package.json'),
@@ -1324,7 +1363,7 @@ for (const [name, atHead, edit] of [
 }
 
 test('improve prは、作業ツリーに変更が無いと、branchを作らずに終了1で終わる', async () => {
-  await installedFixture(files, async (f) => {
+  await configuredFixture(async (f) => {
     await setScript(f, 'check:feedback', 'echo ok');
     const gh = await fakeGh(f, {});
 
@@ -1338,7 +1377,7 @@ test('improve prは、作業ツリーに変更が無いと、branchを作らず�
 });
 
 test('improve bodyは4種類の雛形を指定順の見出しで出し、ghに接続しない', async () => {
-  await installedFixture(files, async (f) => {
+  await configuredFixture(async (f) => {
     const gh = await fakeGh(f, {});
     for (const [kind, headings] of Object.entries(bodyHeadings)) {
       const result = expectSuccess(improve(f, ['body', kind], gh.env));
@@ -1356,7 +1395,7 @@ test('improve bodyは4種類の雛形を指定順の見出しで出し、ghに�
 });
 
 test('improve prは不足・別種・未記入の節を示し、検査やブランチ作成の前に止まる', async () => {
-  await installedFixture(files, async (f) => {
+  await configuredFixture(async (f) => {
     const origin = addOrigin(f);
     await setScript(f, 'check:feedback', 'touch feedback-ran');
     await writeFile(join(f.repo, 'test/b.test.ts'), passingTest);
@@ -1400,7 +1439,7 @@ test('improve prは不足・別種・未記入の節を示し、検査やブラ�
 });
 
 test('improve pr lintは、見直しの節が揃った本文でdraft PRを作る', async () => {
-  await installedFixture(files, async (f) => {
+  await configuredFixture(async (f) => {
     const origin = addOrigin(f);
     await writeFile(join(f.repo, '.oxlintrc.json'), '{}\n');
     const gh = await fakeGh(f, { ...defaultBranchIsMain, 'pr create': `${pullRequestUrl}\n` });
@@ -1428,7 +1467,7 @@ test('improve pr lintは、見直しの節が揃った本文でdraft PRを作る
 });
 
 test('improve runは改善PRが開いていれば起動もfinishも不要で成功し、lintは未集計の理由を報告する', async () => {
-  await installedFixture(files, async (f) => {
+  await configuredFixture(async (f) => {
     addOrigin(f);
     const gh = await fakeGh(f, {
       ...readyToRun,
@@ -1481,7 +1520,7 @@ async function writeStaleResult(f: Fixture, kind: string, exit: number) {
 }
 
 test('improve run testsは、originの既定のブランチの最新のcommitをcheckoutし、7日より前の最後のcommitから追加・変更したモジュールだけを、手順と並べてエージェントのコマンドの最後の引数にする', async () => {
-  await installedFixture(files, async (f) => {
+  await configuredFixture(async (f) => {
     await writeFile(join(f.repo, 'src/kept.ts'), 'export const kept = 1;\n');
     await writeFile(join(f.repo, 'src/removed.ts'), 'export const removed = 1;\n');
     commitDaysAgo(f, 10);
@@ -1517,7 +1556,7 @@ test('improve run testsは、originの既定のブランチの最新のcommitを
 });
 
 test('improve run testsは、7日より前のcommitが無いと、pathspecに合うすべてのモジュールを渡す', async () => {
-  await installedFixture(files, async (f) => {
+  await configuredFixture(async (f) => {
     await writeFile(join(f.repo, 'src/other.ts'), 'export const other = 1;\n');
     await writeFile(join(f.repo, 'src/other.test.ts'), passingTest);
     commitFixture(f.repo, 'モジュールを足す');
@@ -1539,7 +1578,7 @@ test('improve run testsは、7日より前のcommitが無いと、pathspecに合
 });
 
 test('improve run testsは、渡すモジュールが無いと、エージェントを起動せずに終了0で終わる', async () => {
-  await installedFixture(files, async (f) => {
+  await configuredFixture(async (f) => {
     await writeFile(join(f.repo, 'src/old.ts'), 'export const old = 1;\n');
     commitDaysAgo(f, 10);
     await writeFile(join(f.repo, 'notes.ts'), 'export const note = 1;\n');
@@ -1561,7 +1600,7 @@ test('improve run testsは、渡すモジュールが無いと、エージェン
 });
 
 test('improve run lintは、モジュールを付けずに手順だけを渡す', async () => {
-  await installedFixture(files, async (f) => {
+  await configuredFixture(async (f) => {
     addOrigin(f);
     const gh = await fakeGh(f, readyToRun);
     const agent = await fakeAgent(f);
@@ -1580,7 +1619,7 @@ test('improve run lintは、モジュールを付けずに手順だけを渡す'
 });
 
 test('improve finish testsは結果を最後の終了コードで上書きし、何も表示しない', async () => {
-  await installedFixture(files, async (f) => {
+  await configuredFixture(async (f) => {
     for (const exit of [0, 1]) {
       const result = expectSuccess(improve(f, ['finish', 'tests', '--exit', String(exit)], {}));
       expect(result.stdout).toBe('');
@@ -1590,7 +1629,7 @@ test('improve finish testsは結果を最後の終了コードで上書きし、
 });
 
 test('末尾に空白がある作業ツリー内の報告をimprove finishが拒否する', async () => {
-  await installedFixture(files, async (f) => {
+  await configuredFixture(async (f) => {
     const repo = f.repo + ' ';
     git(f.repo, 'worktree', 'add', '--detach', repo);
     await writeFile(join(repo, 'report.md'), filledBody(bodyHeadings.report));
@@ -1602,7 +1641,7 @@ test('末尾に空白がある作業ツリー内の報告をimprove finishが拒
 });
 
 test('末尾に空白があるGit管理ディレクトリに結果を保存し未完了のPRを検出する', async () => {
-  await installedFixture(files, async (f) => {
+  await configuredFixture(async (f) => {
     const dir = join(f.signalsOutsideRepo, 'admin ');
     git(f.repo, 'init', '--separate-git-dir', dir);
     expectSuccess(improve(f, ['finish', 'tests', '--exit', '0'], {}));
@@ -1616,7 +1655,7 @@ test('末尾に空白があるGit管理ディレクトリに結果を保存し�
 });
 
 test('improve finish lintは、報告を結果のファイルへ書き、報告を表示して終了0で終わる', async () => {
-  await installedFixture(files, async (f) => {
+  await configuredFixture(async (f) => {
     const report = filledBody(bodyHeadings.report);
 
     const result = expectSuccess(
@@ -1633,7 +1672,7 @@ test('improve finish lintは、報告を結果のファイルへ書き、報告�
 });
 
 test('improve finish lintは報告の場所・必須欄・未記入欄の不備を示し、前の結果を保持する', async () => {
-  await installedFixture(files, async (f) => {
+  await configuredFixture(async (f) => {
     const template = expectSuccess(improve(f, ['body', 'report'], {})).stdout;
     const unfilled = template
       .replace(/(## 見直した規則\n\n)<[^\n]*>/, '$1なし')
@@ -1660,7 +1699,7 @@ test('improve finish lintは報告の場所・必須欄・未記入欄の不備�
 });
 
 test('improve runはエージェントの終了値より最後のfinishを優先し、報告を出して結果を消す', async () => {
-  await installedFixture(files, async (f) => {
+  await configuredFixture(async (f) => {
     addOrigin(f);
     const gh = await fakeGh(f, readyToRun);
     await fakeAgent(f);
@@ -1688,7 +1727,7 @@ test('improve runはエージェントの終了値より最後のfinishを優先
 });
 
 test('improve runはfinishなし・別種のfinish・標準出力だけ・前回の結果を受け付けず結果を残さない', async () => {
-  await installedFixture(files, async (f) => {
+  await configuredFixture(async (f) => {
     addOrigin(f);
     const gh = await fakeGh(f, readyToRun);
     await fakeAgent(f);
@@ -1717,7 +1756,7 @@ test('improve runはfinishなし・別種のfinish・標準出力だけ・前回
 });
 
 test('improve runは、結果のファイルを消せないと、エージェントを起動せずに終了1で終わる', async () => {
-  await installedFixture(files, async (f) => {
+  await configuredFixture(async (f) => {
     addOrigin(f);
     const gh = await fakeGh(f, readyToRun);
     const agent = await fakeAgent(f);
@@ -1730,7 +1769,7 @@ test('improve runは、結果のファイルを消せないと、エージェン
 });
 
 test('improve runは、エージェントのコマンドを起動できないと、終了1で終わる', async () => {
-  await installedFixture(files, async (f) => {
+  await configuredFixture(async (f) => {
     addOrigin(f);
     const gh = await fakeGh(f, readyToRun);
 
@@ -1741,7 +1780,7 @@ test('improve runは、エージェントのコマンドを起動できないと
 });
 
 test('improveは、不正な引数ではghを呼ばずに使い方を示して終了1で終わり、結果を作らない', async () => {
-  await installedFixture(files, async (f) => {
+  await configuredFixture(async (f) => {
     const gh = await fakeGh(f, {});
     for (const args of [
       [],
@@ -1806,7 +1845,7 @@ function mergedPullRequests(count: number) {
 }
 
 test('improve findingsは、mergeした日時の新しい順の100件だけのレビューとコメントと本文と変えたファイルを読み、それより古いPRは番号と日時だけを返す', async () => {
-  await installedFixture(files, async (f) => {
+  await configuredFixture(async (f) => {
     const merged = mergedPullRequests(101);
     const newest = merged.toSorted((a, b) => b.mergedAt.localeCompare(a.mergedAt))[0];
     const oldest = merged.toSorted((a, b) => a.mergedAt.localeCompare(b.mergedAt))[0];
@@ -1851,7 +1890,7 @@ test('improve findingsは、mergeした日時の新しい順の100件だけの�
 });
 
 test('improve findingsは、読んだPRの一番古いmergeより後のrevertだけを、戻したcommit、それを持ち込んだPRの番号、revertの本文とともに返す', async () => {
-  await installedFixture(files, async (f) => {
+  await configuredFixture(async (f) => {
     const revertedCommit = git(f.repo, 'rev-parse', 'HEAD');
     const revert = (date: string) => {
       const dated = spawnSync(
@@ -1902,7 +1941,7 @@ test('improve findingsは、読んだPRの一番古いmergeより後のrevertだ
 });
 
 test('improve countは同じPRの指摘をまとめ、revertも含め2つ以上のPRにある指摘だけを規則にする', async () => {
-  await installedFixture(files, async (f) => {
+  await configuredFixture(async (f) => {
     const source = join(f.signalsOutsideRepo, 'findings.json');
     const items = join(f.signalsOutsideRepo, 'items.json');
     await writeFile(
@@ -1947,7 +1986,7 @@ test('improve countは同じPRの指摘をまとめ、revertも含め2つ以上�
 });
 
 test('improve reviewは規則ごとに最後の改善PRを起点にして以後のPRだけを返す', async () => {
-  await installedFixture(files, async (f) => {
+  await configuredFixture(async (f) => {
     const source = join(f.signalsOutsideRepo, 'findings.json');
     const items = join(f.signalsOutsideRepo, 'items.json');
     const merged = [5, 4, 3, 2, 1].map((number) => ({
@@ -1977,7 +2016,7 @@ test('improve reviewは規則ごとに最後の改善PRを起点にして以後�
 });
 
 test('improve diagnoseは各PRを個別に検査し、合計2件でも片方の見逃しを保留する', async () => {
-  await installedFixture(files, async (f) => {
+  await configuredFixture(async (f) => {
     const { input, first, second, allowed, hit, counts } = diagnosticExamples();
     const source = join(f.signalsOutsideRepo, 'counts.json');
     const items = join(f.signalsOutsideRepo, 'items.json');
@@ -2172,7 +2211,7 @@ test('improve diagnoseは各PRを個別に検査し、合計2件でも片方の�
 });
 
 test('improve scanは読めた変異を残し、失敗・壊れた一覧・時間切れの後も次のモジュールを調べる', async () => {
-  await installedFixture(files, async (f) => {
+  await configuredFixture(async (f) => {
     const report = { survived: [], uncovered: [], timedOut: [], errors: [] };
     await writeFile(
       join(f.repo, 'list.ts'),
@@ -2230,7 +2269,7 @@ if (name === 'failed.ts') process.exit(1);
 });
 
 test('improve verifyは指定した鍵がkilledのときだけ成功し、未検出でも判定を返す', async () => {
-  await installedFixture(files, async (f) => {
+  await configuredFixture(async (f) => {
     await writeFile(
       join(f.repo, 'judge.ts'),
       `
@@ -2313,7 +2352,7 @@ console.log(JSON.stringify({key, verdict}));
 }
 
 test('improve bodyは同じファイルの途中を直接編集した後、再検出した変異だけを最終版に載せる', async () => {
-  await installedFixture(files, async (f) => {
+  await configuredFixture(async (f) => {
     const { verify, edit, report } = await mutationHistory(f);
     verify('u', 'survived');
     verify('v', 'survived');
@@ -2338,7 +2377,7 @@ test('improve bodyは同じファイルの途中を直接編集した後、再�
 });
 
 test('improve bodyは直接編集した複数ファイルから以前の検出元を推測しない', async () => {
-  await installedFixture(files, async (f) => {
+  await configuredFixture(async (f) => {
     const { verify, edit, report } = await mutationHistory(f);
     verify('u', 'survived');
     await edit('u', aTest);
@@ -2351,7 +2390,7 @@ test('improve bodyは直接編集した複数ファイルから以前の検出�
 });
 
 test('improve bodyは通常の検出に成功した編集を示す', async () => {
-  await installedFixture(files, async (f) => {
+  await configuredFixture(async (f) => {
     const { verify, edit, report } = await mutationHistory(f);
     verify('w', 'survived');
     await edit('w', aTest);
@@ -2366,7 +2405,7 @@ test('improve bodyは通常の検出に成功した編集を示す', async () =>
 for (const reverse of [false, true]) {
   const order = reverse ? 'wが先' : 'uが先';
   test(`improve bodyは時間切れの後に再検出した変異に残った編集だけを示す（${order}）`, async () => {
-    await installedFixture(files, async (f) => {
+    await configuredFixture(async (f) => {
       const { verify, edit, report, revert } = await mutationHistory(f);
       for (const key of reverse ? ['w', 'u'] : ['u', 'w']) {
         verify(key, 'survived');
@@ -2403,7 +2442,7 @@ for (const reverse of [false, true]) {
     });
   });
   test(`improve bodyは取り消し前の再検査を別の編集の根拠にしない（w用の編集が再検査の${reverse ? '前' : '後'}）`, async () => {
-    await installedFixture(files, async (f) => {
+    await configuredFixture(async (f) => {
       const { verify, edit, report, revert } = await mutationHistory(f);
       verify('u', 'survived');
       verify('w', 'survived');
@@ -2432,7 +2471,7 @@ for (const reverse of [false, true]) {
 
 for (const baseline of [true, false]) {
   test(`improve bodyは同じファイルへの追記後も先の検出を示す（事前検査${baseline ? 'あり' : 'なし'}）`, async () => {
-    await installedFixture(files, async (f) => {
+    await configuredFixture(async (f) => {
       const { verify, edit, report } = await mutationHistory(f);
       if (baseline) {
         verify('u', 'survived');
@@ -2453,7 +2492,7 @@ for (const baseline of [true, false]) {
 }
 
 test('improve bodyは追記だけを戻して再検出したときに以前の検証済み版を使う', async () => {
-  await installedFixture(files, async (f) => {
+  await configuredFixture(async (f) => {
     const { verify, edit, report } = await mutationHistory(f);
     verify('u', 'survived');
     verify('w', 'survived');
@@ -2478,7 +2517,7 @@ test('improve bodyは追記だけを戻して再検出したときに以前の�
 
 for (const keep of [true, false]) {
   test(`improve bodyは先頭に追加して再検出したときに元の編集が${keep ? '残る場合だけ根拠にする' : '消えた場合は候補を推測しない'}`, async () => {
-    await installedFixture(files, async (f) => {
+    await configuredFixture(async (f) => {
       const { verify, edit, report } = await mutationHistory(f);
       verify('u', 'survived');
       verify('v', 'survived');
@@ -2514,7 +2553,7 @@ for (const keep of [true, false]) {
 }
 
 test('improve bodyは検証時点の差分がない旧記録から別の根拠を推定しない', async () => {
-  await installedFixture(files, async (f) => {
+  await configuredFixture(async (f) => {
     const { report } = await mutationHistory(f);
     await writeFile(join(f.repo, aTest), files[aTest] + passingTest);
     const entries = [
@@ -2537,7 +2576,7 @@ test('improve bodyは検証時点の差分がない旧記録から別の根拠�
 });
 
 test('improve bodyは編集なしの検出を複数の候補に一括で割り当てない', async () => {
-  await installedFixture(files, async (f) => {
+  await configuredFixture(async (f) => {
     const { verify, edit, report } = await mutationHistory(f);
     verify('u', 'survived');
     await edit('w', aTest, ['w', 'u']);
@@ -2551,7 +2590,7 @@ test('improve bodyは編集なしの検出を複数の候補に一括で割り�
 });
 
 test('improve bodyは同じ編集で検出した別の変異を変更前の検証結果で区別する', async () => {
-  await installedFixture(files, async (f) => {
+  await configuredFixture(async (f) => {
     await writeFile(
       join(f.repo, 'judge.ts'),
       'console.log(JSON.stringify({key:process.argv.at(-1),verdict:process.env.VERDICT}));',
@@ -2583,7 +2622,7 @@ test('improve bodyは同じ編集で検出した別の変異を変更前の検�
 });
 
 test('improve acceptは記録を作り、同じ理由なら変更せず、衝突や壊れた記録を上書きしない', async () => {
-  await installedFixture(files, async (f) => {
+  await configuredFixture(async (f) => {
     const file = join(f.repo, 'mutator.accepted.json');
     const accept = (key: string, reason: string) =>
       improve(f, ['accept', '--key', key, '--reason', reason], {});
@@ -2611,7 +2650,7 @@ test('improve acceptは記録を作り、同じ理由なら変更せず、衝突
 });
 
 test('improve verifyは今回のテスト差分だけを検査し、未検出なら新規ファイルと変更を戻し、検出したら残す', async () => {
-  await installedFixture(files, async (f) => {
+  await configuredFixture(async (f) => {
     const plan = join(f.signalsOutsideRepo, 'changes.json');
     const path = 'test/a.test.ts';
     const added = 'test/new.test.ts';
@@ -2739,7 +2778,7 @@ test('improve apply lintは明示した規則の追加・修正・撤回を検�
 });
 
 test('improve prはcommitとpushの失敗後に同じbranchで再開し、違う本文・追加変更・別のリモートcommitなら止まる', async () => {
-  await installedFixture(files, async (f) => {
+  await configuredFixture(async (f) => {
     await setScript(f, 'check:feedback', 'echo ok');
     const origin = addOrigin(f);
     await writeFile(join(f.repo, 'test/a.test.ts'), passingTest);
@@ -2792,7 +2831,7 @@ test('improve prはcommitとpushの失敗後に同じbranchで再開し、違う
 });
 
 test('improve prは作成の応答を失っても同じcommitのdraft PRがあれば再作成せず返す', async () => {
-  await installedFixture(files, async (f) => {
+  await configuredFixture(async (f) => {
     await setScript(f, 'check:feedback', 'echo ok');
     addOrigin(f);
     await writeFile(join(f.repo, '.oxlintrc.json'), '{}\n');
@@ -2844,7 +2883,7 @@ test('improve prは作成の応答を失っても同じcommitのdraft PRがあ�
 });
 
 test('improve apply lintはcheckout内の..で始まるファイルを差分に使わない', async () => {
-  await installedFixture(files, async (f) => {
+  await configuredFixture(async (f) => {
     const path = join(f.repo, '..changes.json');
     await writeFile(path, JSON.stringify([{ path: '.oxlintrc.json', before: null, after: '{}' }]));
     expectFailure(
@@ -2855,7 +2894,7 @@ test('improve apply lintはcheckout内の..で始まるファイルを差分に�
 });
 
 test('improve prはpush後にPRがなければ同じcommitで作成を再試行し、再開まで定期実行を止める', async () => {
-  await installedFixture(files, async (f) => {
+  await configuredFixture(async (f) => {
     await setScript(f, 'check:feedback', 'echo ok');
     addOrigin(f);
     await writeFile(join(f.repo, 'test/a.test.ts'), passingTest);
@@ -2925,7 +2964,7 @@ test('copy', async () => {
 }
 
 test('localは作業中の差分を保ち、認証なしで規則診断とrunner別のテスト改善を案内する', async () => {
-  await installedFixture(files, async (f) => {
+  await configuredFixture(async (f) => {
     const gh = await fakeGh(f, {});
     await writeFile(join(f.repo, 'notes'), '作業中');
     const plan = (kind: string) => {
@@ -2949,7 +2988,7 @@ test('localは作業中の差分を保ち、認証なしで規則診断とrunner
 });
 
 test('localの検証は別の実行と旧経路の報告から分離し、取り消したテストを根拠にしない', async () => {
-  await installedFixture(files, async (f) => {
+  await configuredFixture(async (f) => {
     const { verify, report, revert } = await mutationHistory(f);
     verify('old', 'survived');
     const start = () => {
@@ -3106,7 +3145,7 @@ test('faults --reviewは故障版の例外を期待値の不一致と区別し�
 });
 
 test('local lintの集計は同一PRの重複を除き、異なる2件から規則にする', async () => {
-  await installedFixture(files, async (f) => {
+  await configuredFixture(async (f) => {
     const source = join(f.signalsOutsideRepo, 'source.json');
     const items = join(f.signalsOutsideRepo, 'items.json');
     await writeFile(
