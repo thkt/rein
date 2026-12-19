@@ -68,10 +68,12 @@ const files = {
   'test/assurance.test.ts': quality('assurance', `${sharedImport}\nimport './explicit.test.ts';`),
 };
 
-async function runAffected(f: Fixture, env = baseEnv(f), args: string[] = []) {
+async function runAffected(f: Fixture, env = baseEnv(f), npmArgs?: string[]) {
   await rm(f.signalsOutsideRepo, { recursive: true });
   await mkdir(f.signalsOutsideRepo);
-  const result = spawnSync('npm', ['run', 'check:affected', ...args], {
+  const command = npmArgs ? 'npm' : 'node';
+  const args = npmArgs ? ['run', 'check:affected', ...npmArgs] : ['--run', 'check:affected'];
+  const result = spawnSync(command, args, {
     cwd: f.repo,
     encoding: 'utf8',
     timeout: 60000,
@@ -86,8 +88,7 @@ async function runAffected(f: Fixture, env = baseEnv(f), args: string[] = []) {
 }
 
 async function affected(f: Fixture) {
-  const result = expectSuccess(await runAffected(f));
-  return result;
+  return expectSuccess(await runAffected(f));
 }
 
 async function configured(f: Fixture) {
@@ -111,7 +112,7 @@ test('Vitestは--baseで指定した比較元からの変更で、届くquality�
   await configuredFixture(files, async (f) => {
     await writeFile(join(f.repo, 'src/shared.ts'), 'export const value = 2;\n');
     commitFixture(f.repo, 'sharedを変える');
-    const comparedToMainAtCurrentCommit = expectFailure(await runAffected(f));
+    const comparedToMainAtCurrentCommit = expectFailure(await runAffected(f, baseEnv(f), []));
     expect(comparedToMainAtCurrentCommit.output).toContain('変更なし: テストを実行しません');
 
     const baseAfterDoubleDash = expectSuccess(
@@ -138,7 +139,7 @@ test('Vitestは、設定や外側のscriptから引き継いだnpm_config_base�
   await configuredFixture(files, async (f) => {
     await writeFile(join(f.repo, 'src/shared.ts'), 'export const value = 3;\n');
     const inherited = expectSuccess(
-      await runAffected(f, { ...baseEnv(f), npm_config_base: 'true' }),
+      await runAffected(f, { ...baseEnv(f), npm_config_base: 'true' }, []),
     );
     expect(inherited.ran, inherited.output).toEqual(['explicit', 'imported']);
   });
@@ -684,30 +685,49 @@ const filesEnablingRecordDependencies = {
   'test/static.test.ts': quality('static', "import '../src/dyn.ts';"),
 };
 
-async function vitestRecords(f: Fixture) {
+async function recordPath(f: Fixture) {
   const [path] = await Array.fromAsync(
     new Bun.Glob('.vitest-cache/vitest/*/dependencies.json').scan({ cwd: f.repo, dot: true }),
   );
-  return path === undefined ? undefined : await Bun.file(join(f.repo, path)).text();
+  assert(path !== undefined);
+  return path;
 }
+
+async function vitestRecords(f: Fixture) {
+  return Bun.file(join(f.repo, await recordPath(f))).text();
+}
+
+const initialRecords = new Map<
+  typeof filesEnablingRecordDependencies,
+  { path: string; body: string }
+>();
 
 async function afterFullRunRecordsDependencies(
   run: (f: Fixture) => Promise<void>,
   seeded = filesEnablingRecordDependencies,
 ) {
   await configuredFixture(seeded, async (f) => {
-    const full = spawnSync(
-      'node',
-      [join(pinnedRealVitestModulesForDependencyGraph, 'vitest/vitest.mjs'), 'run'],
-      {
-        cwd: f.repo,
-        encoding: 'utf8',
-        timeout: 60000,
-        env: { ...baseEnv(f), RAN_DIR: f.signalsOutsideRepo },
-      },
-    );
-    expect(full.status, full.stdout + full.stderr).toBe(0);
-    expect(await vitestRecords(f), full.stdout + full.stderr).toContain('test/mid.test.ts');
+    const initial = initialRecords.get(seeded);
+    if (initial) {
+      await Bun.write(join(f.repo, initial.path), initial.body);
+    } else {
+      const full = spawnSync(
+        'node',
+        [join(pinnedRealVitestModulesForDependencyGraph, 'vitest/vitest.mjs'), 'run'],
+        {
+          cwd: f.repo,
+          encoding: 'utf8',
+          timeout: 60000,
+          env: { ...baseEnv(f), RAN_DIR: f.signalsOutsideRepo },
+        },
+      );
+      expect(full.status, full.stdout + full.stderr).toBe(0);
+      const path = await recordPath(f);
+      const body = await Bun.file(join(f.repo, path)).text();
+      expect(body, full.stdout + full.stderr).toContain('test/mid.test.ts');
+      expect(body).not.toContain(f.repo);
+      initialRecords.set(seeded, { path, body });
+    }
     await run(f);
   });
 }
