@@ -6,7 +6,8 @@ import { existsSync } from 'node:fs';
 import { readFile, writeFile } from 'node:fs/promises';
 
 import { join, resolve } from 'node:path';
-import { versionAtLeast } from '../src/values.ts';
+import { runInNewContext } from 'node:vm';
+import { errorMessage, hasErrorCode, versionAtLeast } from '../src/values.ts';
 import { isRecord } from './support/json.ts';
 import {
   mutatorVersion,
@@ -141,8 +142,17 @@ test('版の比較は数値3組の順に従い、接尾辞を無視して不明�
     },
   );
   for (const invalid of [undefined, 'unknown', '1.4']) {
-    expect(versionAtLeast(invalid, '1.4.5')).toBe(false);
+    expect(versionAtLeast(invalid, '1.5.0')).toBe(false);
   }
+});
+
+test('別の実行環境で作られたエラーからメッセージとコードを取り出す', () => {
+  const error: unknown = runInNewContext("Object.assign(new Error('missing'), { code: 'ENOENT' })");
+  expect(errorMessage(error)).toBe('missing');
+  expect(hasErrorCode(error, 'ENOENT')).toBe(true);
+  expect(
+    hasErrorCode(Object.create(Error.prototype, { code: { value: 'ENOENT' } }), 'ENOENT'),
+  ).toBe(false);
 });
 
 test('Node.jsで起動すると、必要なバージョンと現在のバージョンを示してrepoを変更しない', async () => {
@@ -154,7 +164,7 @@ test('Node.jsで起動すると、必要なバージョンと現在のバージ�
     );
     expect(result.error).toBeUndefined();
     expect(result.status).toBe(1);
-    expect(result.stderr).toContain('Bun 1.4.5以上で起動してください（現在: Node.js');
+    expect(result.stderr).toContain('Bun 1.5.0以上で起動してください（現在: Node.js');
     expect(existsSync(join(f.repo, 'scripts/rein'))).toBe(false);
   });
 });

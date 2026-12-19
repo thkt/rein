@@ -113,11 +113,11 @@ export function shellQuote(argument: string) {
 }
 
 export function errorMessage(error: unknown) {
-  return error instanceof Error ? error.message : String(error);
+  return Error.isError?.(error) ? error.message : String(error);
 }
 
 export function hasErrorCode(error: unknown, code: string) {
-  return error instanceof Error && 'code' in error && error.code === code;
+  return Error.isError(error) && 'code' in error && error.code === code;
 }
 
 export function sha256(body: string | Uint8Array) {

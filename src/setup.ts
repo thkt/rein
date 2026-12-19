@@ -35,7 +35,7 @@ import {
   versionAtLeast,
 } from './values.ts';
 
-const minimumBun = '1.4.5';
+const minimumBun = '1.5.0';
 const mutatorVersion = pkg.devDependencies['@mizchi/mutator'];
 
 function publicationTime(value: unknown) {
@@ -364,8 +364,7 @@ function parseOptions(args: string[]) {
     const key = args[i];
     assert(key !== undefined && key !== '', '空の引数は指定できません');
     assert(repeatable.has(key) || !values.has(key), `${key}が重複しています`);
-    const supplied = values.get(key) ?? [];
-    values.set(key, supplied);
+    const supplied = values.getOrInsertComputed(key, () => []);
     if (key === '--update' || key === '--codex') {
       supplied.push('true');
     } else {

@@ -10,7 +10,7 @@ useDefaultTimeout();
 const strict = { strict: true, skipLibCheck: true, noEmit: true };
 
 const files = {
-  'package.json': JSON.stringify({ private: true, type: 'module', packageManager: 'bun@1.4.5' }),
+  'package.json': JSON.stringify({ private: true, type: 'module', packageManager: 'bun@1.5.0' }),
   '.rein.json': JSON.stringify({ runner: 'bun', testGlobs: ['tests/**/*.test.*'] }),
   'src/a.ts': 'export const a = 1;\n',
   'tests/unit/a.test.ts': 'export const unit: number = 1;\n',

@@ -966,15 +966,14 @@ function verificationSections(entries: Record<string, unknown>[], tests: Map<str
   for (const entry of entries) {
     const { module, key, details } = entry;
     const id = JSON.stringify([module, key]);
-    const item: Verification = attempts.get(id) ?? {
+    const item = attempts.getOrInsertComputed(id, () => ({
       id: `${text(module)} ${text(key)}`,
       history: [],
       evidence: [],
       existing: false,
       details: text(details),
-    };
+    }));
     item.history.push(verificationResult(entry, item, known));
-    attempts.set(id, item);
   }
   const filled: Record<string, string> = {};
   for (const { id, history, evidence, details } of attempts.values()) {

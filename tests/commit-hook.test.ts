@@ -740,7 +740,7 @@ test('commitHookがfalseのrepoでは、読めない書き方のcommitの後も�
 test('hookはBunがなければ検査できない理由を知らせ、nodeがなくても古くてもBunでcommit前後を検査する', async () => {
   const pkg = feedbackPackage('app');
   pkg['app/package.json'] = JSON.stringify({
-    packageManager: 'bun@1.4.5',
+    packageManager: 'bun@1.5.0',
     scripts: { 'check:feedback': 'bun check.mjs' },
   });
   await fixture(pkg, async (f) => {

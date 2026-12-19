@@ -20,14 +20,6 @@ const recordTopVariable = 'REIN_RECORD_TOP';
 const recordOwnerVariable = 'REIN_RECORD_TEST';
 
 const recordedPattern = /^(?!.*[\\/]node_modules[\\/]).*\.(?:[cm]?[jt]sx?)$/;
-function moduleLoader(path: string): Bun.Loader {
-  const extension = path.slice(path.lastIndexOf('.') + 1);
-  const loader = extension.replace(/^[cm](?=[jt]s$)/, '');
-  if (loader === 'ts' || loader === 'tsx' || loader === 'js' || loader === 'jsx') {
-    return loader;
-  }
-  throw new Error(`No loader for recorded module: ${path}`);
-}
 
 const listingReaders = ['readdir', 'opendir'];
 const pairedReaders = ['copyFile', 'open', ...listingReaders, 'stat', 'lstat', 'exists', 'access'];
@@ -127,16 +119,15 @@ export async function readRecords(
       if (path === temporary || path.startsWith(temporary + sep)) {
         continue;
       }
-      const inputs = records.get(owner) ?? {
+      const inputs = records.getOrInsertComputed(owner, () => ({
         modules: new Set<string>(),
         reads: new Set<string>(),
         lists: new Set<string>(),
         trees: new Set<string>(),
         checks: [],
-      };
+      }));
       inputs[inputSets[kind]].add(path);
       inputs.checks.push(() => state !== '' && fileState(path) === state);
-      records.set(owner, inputs);
     }
   }
   return records;
@@ -248,8 +239,6 @@ function temporaryInput(path: string, temporary: string): string {
 
 async function register(recordDir: string, top: string) {
   mkdirSync(recordDir, { recursive: true });
-  const requiresLoadResult = Bun.semver.order(Bun.version, '1.5.0') < 0;
-  const unmockedReadFileSync = readFileSync;
   const unmockedAppendFileSync = appendFileSync;
   const ownerSetByParentProcess = process.env[recordOwnerVariable];
   const recordFile = join(recordDir, `${process.pid}.jsonl`);
@@ -302,7 +291,7 @@ async function register(recordDir: string, top: string) {
     inTestRunner = true;
   } catch (error) {
     const outsideTestRunner =
-      error instanceof Error &&
+      Error.isError(error) &&
       error.message.startsWith('Cannot use afterAll() outside of the test runner.');
     if (!outsideTestRunner) {
       throw error;
@@ -323,11 +312,7 @@ async function register(recordDir: string, top: string) {
           process.env[recordOwnerVariable] = path;
         }
         record(path);
-        if (!requiresLoadResult) {
-          return undefined;
-        }
-        const loader = moduleLoader(path);
-        return { contents: unmockedReadFileSync(path, 'utf8'), loader };
+        return undefined;
       });
     },
   });
