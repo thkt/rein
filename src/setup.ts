@@ -6,6 +6,7 @@ import {
   mkdtempSync,
   rmSync,
   readFileSync,
+  readdirSync,
   realpathSync,
 } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -20,7 +21,7 @@ import { reportLegacyInstructions } from './agents.ts';
 import pkg from '../package.json' with { type: 'json' };
 import { gitRoot, inspect, inspectManaged } from './inspect.ts';
 import type { ManagedInspection } from './inspect.ts';
-import { callsOperation, verificationPath } from './installed.ts';
+import { callsOperation, executionRuntime, verificationPath } from './installed.ts';
 import type { PackageManager } from './installed.ts';
 import { readBunSuites } from './bun-report.ts';
 import { commandRunner, FailureAlreadyReported } from './command.ts';
@@ -175,7 +176,8 @@ function reconcileCommands(
 }
 
 function feedbackExample(manager: PackageManager) {
-  return `自動修正しない静的検査の後にcheck:affectedを実行します。静的検査がない場合の例: --feedback-command '${manager} run check:affected'`;
+  return `対象にある自動修正なしの静的検査の後にcheck:affectedを実行します。静的検査がない場合の例: --feedback-command '${manager} run check:affected'
+            対象のlintとtypecheckを使う例: --feedback-command '${manager} run lint && ${manager} run typecheck && ${manager} run check:affected'`;
 }
 
 async function apply(root: string, inspected: ManagedInspection, feedback: string) {
@@ -270,11 +272,13 @@ async function compareTests(root: string, argv: string[]) {
 
 async function verifyProject(repo: string) {
   const { packageManager } = inspectManaged(repo);
+  const runtime = executionRuntime();
   const run = commandRunner('rein setup verifyを同じ引数で再実行');
   async function check(script: 'check:classification' | 'check:affected' | 'check:feedback') {
     const operation = script === 'check:classification' ? 'classification' : 'affected';
     const directory = mkdtempSync(join(tmpdir(), 'rein-verify-'));
     try {
+      const runtimeDir = join(directory, 'runtime');
       const { code, stdout } = await run([packageManager, 'run', script], {
         cwd: repo,
         stdout: 'capture',
@@ -282,6 +286,7 @@ async function verifyProject(repo: string) {
         env: {
           ...process.env,
           REIN_VERIFY_DIR: directory,
+          REIN_VERIFY_RUNTIME_DIR: runtimeDir,
           ...(operation === 'affected' ? { [fullVariable]: '1' } : {}),
         },
       });
@@ -289,9 +294,23 @@ async function verifyProject(repo: string) {
       const expected =
         operation === 'classification' ? '分類' : 'check:affectedによる全qualityの実行';
       assert(
-        existsSync(verificationPath(directory, repo, operation)),
+        !existsSync(verificationPath(directory, repo, operation)),
+        `${script}で実行先を照合できません。旧版のReinまたは環境変数の引き継ぎ漏れがないか、対象とworkspaceのnode_modules/.bin、PATH、scriptsを確認してください`,
+      );
+      const receipts = verificationPath(runtimeDir, repo, operation);
+      const files = existsSync(receipts) ? readdirSync(receipts) : [];
+      assert(
+        files.length > 0,
         `${script}は終了0でしたが、このpackageで${expected}を確認できません。package.jsonのscriptsと環境変数の引き継ぎを確認してください。reinの導入とPATHを確認してください`,
       );
+      for (const file of files) {
+        const actual = readObject(join(receipts, file));
+        assert.deepEqual(
+          actual,
+          runtime,
+          `${script}で起動したReinまたはBunがsetupと異なります。対象のnode_modules/.binとPATHを確認してください。実行先: ${JSON.stringify(actual)}、期待: ${JSON.stringify(runtime)}`,
+        );
+      }
     } finally {
       rmSync(directory, { recursive: true, force: true });
     }
@@ -299,7 +318,7 @@ async function verifyProject(repo: string) {
   await check('check:classification');
   await check('check:affected');
   await check('check:feedback');
-  return { unreadInputs: await unreadInputs(repo, run) };
+  return { reinRuntime: runtime, unreadInputs: await unreadInputs(repo, run) };
 }
 
 async function verify(repo: string, codex: boolean) {
@@ -324,8 +343,8 @@ async function verify(repo: string, codex: boolean) {
 const usage = `使い方: rein setup <操作> --repo <package.jsonがあるディレクトリの絶対パス> [引数]
 
 操作:
-  inspect   構成を調べてJSONで表示します。ファイルは変更しません
-  install   不足する固定バージョンの依存を導入します
+  inspect   対象の構成とRein・Bunの実行先をJSONで表示します。ファイルは変更しません
+  install   対象側で静的検査ツールの追加を選んだ場合だけ、指定した固定版を導入します
             --package <oxlint|oxfmt|fallow>@<バージョン>（複数指定可）
   apply     .rein.jsonを読み、package scriptsを設定します
             mutationを接続するとき、@mizchi/mutatorを固定バージョンで導入します
@@ -344,7 +363,7 @@ const usage = `使い方: rein setup <操作> --repo <package.jsonがあるデ�
   tools  registryの公開日時から採用できる安定版の候補を新しい版から表示します
          --published <版をキー、公開日時を値とするJSONファイル> --before <待機期間を引いた日時。UTCか時差付き、当該日時を含む>
 
-  verify  分類を実行し、check:affectedとcheck:feedbackの両方で全qualityの成功を確認して、未観測の入力をJSONで表示します。テストの依存記録を更新します
+  verify  分類と全qualityの成功を確認し、各scriptで使ったReinとBunをsetupと照合して、実行環境と未観測の入力をJSONで表示します。テストの依存記録を更新します
           --codex  commitHookがfalseでなければreinのcommit前後のhookの有効化と承認も確認します
 
   unread-inputs  Gitが持つファイルと未追跡のファイルのうち、どのテストも読まず、設定にも当たらないものをJSONで表示します。ファイルは変更しません
@@ -402,7 +421,7 @@ async function setup() {
   const operations: Record<string, ReturnType<typeof setupOperation>> = {
     inspect: setupOperation((repo) => {
       const { pkg: _pkg, manager: _manager, ...report } = inspect(repo);
-      console.log(JSON.stringify(report, null, 2));
+      console.log(JSON.stringify({ ...report, reinRuntime: executionRuntime() }, null, 2));
     }),
     install: setupOperation((repo) => install(repo, inspectManaged(repo), packages), '--package'),
     apply: setupOperation(

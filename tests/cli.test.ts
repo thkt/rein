@@ -16,8 +16,8 @@ import { expect, test } from 'bun:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { existsSync } from 'node:fs';
-import { cp, readFile, rename, rm, symlink, writeFile } from 'node:fs/promises';
-import { join } from 'node:path';
+import { cp, mkdir, readFile, rename, rm, symlink, writeFile } from 'node:fs/promises';
+import { join, resolve } from 'node:path';
 import { mutatorVersion } from './support/rein-skill.ts';
 import { isRecord } from './support/json.ts';
 import { verifiedPath } from '../src/records.ts';
@@ -715,6 +715,14 @@ test('verifyは全qualityとfeedbackが通ったときだけ未観測の入力�
     apply(f);
     const verify = () => run(f, [setup, 'verify', '--repo', f.repo]);
     const result = expectSuccess(verify());
+    const inspected = object(expectSuccess(run(f, [setup, 'inspect', '--repo', f.repo])).stdout);
+    expect(inspected.runtime).toBe('bun@1.4.4');
+    expect(inspected.reinRuntime).toEqual(object(result.stdout).reinRuntime);
+    expect(inspected.reinRuntime).toEqual({
+      rein: resolve(import.meta.dir, '../bin/rein'),
+      bun: process.execPath,
+      bunVersion: Bun.version,
+    });
     expect(object(result.stdout).unreadInputs).toContain('note.txt');
     expect(result.stderr).not.toContain('ASSURANCE_RAN');
     commitFixture(f.repo, '導入');
@@ -725,6 +733,83 @@ test('verifyは全qualityとfeedbackが通ったときだけ未観測の入力�
     await writeFile(join(f.repo, 'src/input.ts'), 'export const value = 99;');
     expect(expectFailure(verify()).stdout).toBe('');
   });
+});
+
+test('共有版のverifyは対象のローカル版が代わりに起動したら実行先を示して止まる', async () => {
+  await fixture(files, async (f) => {
+    apply(f);
+    const local = join(f.repo, 'node_modules/rein');
+    for (const name of ['bin', 'src']) {
+      await cp(resolve(import.meta.dir, '..', name), join(local, name), { recursive: true });
+    }
+    const bin = join(f.repo, 'node_modules/.bin');
+    await mkdir(bin);
+    await symlink('../rein/bin/rein', join(bin, 'rein'));
+    const result = expectFailure(run(f, [setup, 'verify', '--repo', f.repo]));
+    expect(result.stderr).toContain('check:classification');
+    expect(result.stderr).toContain(join(local, 'bin/rein'));
+    expect(result.stdout).toBe('');
+  });
+});
+
+test('verifyはfeedbackで旧版と共有版のaffectedが混在しても旧版を検出する', async () => {
+  await fixture(files, async (f) => {
+    await writeFile(
+      join(f.repo, 'legacy.ts'),
+      `import { mkdirSync } from 'node:fs';
+import { createHash } from 'node:crypto';
+const key = createHash('sha256').update(process.cwd()).digest('hex');
+mkdirSync(process.env.REIN_VERIFY_DIR + '/' + key + '/affected', { recursive: true });`,
+    );
+    expectSuccess(applyFeedback(f, 'bun legacy.ts && bun run check:affected'));
+    const result = expectFailure(run(f, [setup, 'verify', '--repo', f.repo]));
+    expect(result.stderr).toContain('check:feedback');
+    expect(result.stderr).toContain('旧版');
+  });
+});
+
+test('共有CLIは対象のlintと型検査を順に実行し、失敗したら関連テストを始めない', async () => {
+  const pkg = {
+    packageManager: 'bun@1.5.0',
+    scripts: {
+      lint: 'bun scripts/lint.ts',
+      typecheck: 'bun scripts/types.ts',
+    },
+  };
+  await fixture(
+    {
+      ...files,
+      'package.json': JSON.stringify(pkg),
+      '.rein.json': JSON.stringify({ ...config, mutation: false }),
+      'scripts/lint.ts': "console.log('PROJECT_LINT'); if(process.env.BAD_LINT) process.exit(1);",
+      'scripts/types.ts':
+        "console.log('PROJECT_TYPES'); if(process.env.BAD_TYPES) process.exit(1);",
+    },
+    async (f) => {
+      expectSuccess(
+        applyFeedback(f, 'bun run lint && bun run typecheck && bun run check:affected'),
+      );
+      const installed = object(await readFile(join(f.repo, 'package.json'), 'utf8'));
+      expect(installed).toEqual({
+        ...pkg,
+        scripts: {
+          ...pkg.scripts,
+          'check:classification': 'rein classification',
+          'check:affected': 'rein affected',
+          'check:feedback': 'bun run lint && bun run typecheck && bun run check:affected',
+        },
+      });
+      const feedback = (env: NodeJS.ProcessEnv) =>
+        run(f, ['run', 'check:feedback'], { ...env, REIN_FULL: '1' });
+      const lint = expectFailure(feedback({ BAD_LINT: '1' }));
+      expect(lint.output).toContain('PROJECT_LINT');
+      expect(lint.output).not.toContain('PROJECT_TYPES');
+      const types = expectFailure(feedback({ BAD_TYPES: '1' }));
+      expect(types.output).toContain('PROJECT_TYPES');
+      expect(types.output).not.toContain('QUALITY_A');
+      expect(expectSuccess(feedback({})).output).toContain('QUALITY_A');
+    },
+  );
 });
 
 test('verifyは必要な検査を省いた終了0を、分類・関連実行・feedbackの各段で拒否する', async () => {

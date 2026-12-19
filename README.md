@@ -14,21 +14,39 @@ rein の CLI と commit 前後の hook は Bun で動きます。エージェン
 
 ### CLI を用意する
 
-単独のプロジェクトでは、使う版を GitHub のコミットに固定します。次の例では `<commit>` をこの構成に対応したコミットの SHA に替えます。CI は通常どおり lockfile から開発依存もインストールしてください。
+Rein の CLI と Bun は、対象リポジトリの外に用意して共有できます。手元・エージェント・CI で同じ Rein のコミットと Bun の版を使います。対象の Node.js、パッケージマネージャー、テストや静的検査の依存はそのプロジェクトで管理します。
+
+たとえば、共有用ディレクトリに `rein` を checkout し、`bun/bin` に固定版の Bun を用意します。次の例は共有用ディレクトリで実行します。`<commit>` は合意したコミットの完全な SHA に替えてください。
+
+```sh
+git -C rein checkout --detach '<commit>'
+git -C rein rev-parse HEAD
+export PATH="$PWD/rein/bin:$PWD/bun/bin:$PATH"
+cd repos/project-a
+rein setup inspect --repo "$PWD"
+```
+
+共有版の `node_modules/.bin` は PATH に加えません。CI でも同じ PATH を検査ステップに渡し、エージェントはこの環境で起動します。`inspect` の `runtime` は対象の指定、`reinRuntime` は実際に使う Rein と Bun のパスと Bun の版です。
+
+個別導入も使えます。対象の開発依存に固定する場合は次のようにし、CI でも lockfile から開発依存をインストールします。
 
 ```sh
 npm install --save-dev 'github:thkt/rein#<commit>'
 export PATH="$PWD/node_modules/.bin:$PATH"
 ```
 
-Home Repo で共有する場合は、`home/rein` に checkout し、`home` で次を実行します。CI で共有する場合も同じ位置に checkout します。
+### 対象の静的検査を使う
+
+同梱の commit hook は対象 package で `check:feedback` を起動します。lint のルール、除外設定、型検査、生成処理は対象側で管理します。例えば pnpm の対象で `lint` と `typecheck` が自動修正を行わないことを確認し、`.rein.json` を用意したら、次のように接続します。
 
 ```sh
-export PATH="$PWD/rein/bin:$PATH"
-cd repos/project-a
+rein setup apply --repo "$PWD" --feedback-command 'pnpm run lint && pnpm run typecheck && pnpm run check:affected'
+rein setup verify --repo "$PWD"
 ```
 
-どちらも対象の package で `rein setup inspect --repo "$PWD"` を実行できます。package scripts ではローカルの依存が PATH 上の共有版より優先されます。下記のプラグインはスキルと hook を使う場合に導入します。
+`apply` が追加する `check:classification` と `check:affected` は PATH 上の `rein` を呼びます。既存の `check:feedback` は上書きしません。静的検査がなければ、対象の管理ツールで `check:affected` だけを呼べます。その場合、静的検査は未実施です。検査対象は `rein setup test-targets` で別途確認し、`outside` に挙がったパスと、`unchecked` で対象を確認できなかった検査を区別します。
+
+package scripts ではローカルの `node_modules/.bin` が共有版より優先される場合があります。`verify` は分類用 script の `classification` と、関連テスト・feedback 用 script の全件実行の `affected` について、Rein と Bun が setup と一致するか照合します。実行先を記録しない旧版が混在した場合も失敗します。commit hook は実行先を照合しないため、PATH や依存を変更したら `verify` を再実行してください。共有版への移行時は共有 checkout の `bin/rein` を直接指定して検証し、異なる場合は対象と workspace の依存、PATH、既存の scripts を確認してください。元に戻すには移行前の PATH と依存を復元し、同じ手順で検証します。
 
 ### Claude Code へ導入する
 
