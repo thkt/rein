@@ -185,21 +185,26 @@ export function selectBunQuality(
     async reach(changes) {
       const directlyMapped = new Set(changes.flatMap(({ targets }) => targets));
       const reached = new Map(changes.map(({ path }) => [path, new Array<string>()]));
-      const unrecorded: string[] = [];
-      for (const file of ctx.quality) {
-        const inputs = previous.get(file);
-        if (!inputs) {
-          if (!directlyMapped.has(file)) {
-            unrecorded.push(file);
+      function addMatches(file: string, inputs: Set<string>) {
+        if (inputs.size <= reached.size) {
+          for (const path of inputs) {
+            reached.get(path)?.push(file);
           }
-        } else if (inputs.size <= reached.size) {
-          inputs.forEach((path) => reached.get(path)?.push(file));
         } else {
-          reached.forEach((files, path) => {
+          for (const [path, files] of reached) {
             if (inputs.has(path)) {
               files.push(file);
             }
-          });
+          }
+        }
+      }
+      const unrecorded: string[] = [];
+      for (const file of ctx.quality) {
+        const inputs = previous.get(file);
+        if (inputs) {
+          addMatches(file, inputs);
+        } else if (!directlyMapped.has(file)) {
+          unrecorded.push(file);
         }
       }
       reasons?.inputs(changes, reached, unrecorded);
