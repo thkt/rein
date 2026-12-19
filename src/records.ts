@@ -396,19 +396,29 @@ export async function openRecords(root: string, current: AffectedChanges, testFi
   const fallback = previous.size === 0 ? missingReason : undefined;
   const fullRunReason = loaded.kind === 'rejected' ? loaded.reason : fallback;
   const checks = new Map<string, RecordedInputs['checks']>();
+  const resolveModule = (path: string) => inputKey(root, path);
   return {
     previous,
     failing,
     stale,
     fullRunReason,
-    inputsOf(file: string, { modules, reads, lists, trees, checks: observed }: RecordedInputs) {
-      checks.set(file, observed);
-      return new Set([
-        ...Array.from(modules, (module) => inputKey(root, module)),
-        ...readInputs(workspace, reads),
-        ...readInputs(workspace, lists, 'list'),
-        ...readInputs(workspace, trees, 'tree'),
-      ]);
+    inputsOf(batch: Map<string, RecordedInputs>) {
+      const recorded = new Map<string, Set<string>>();
+      const moduleKeys = new Map<string, string>();
+      for (const [owner, { modules, reads, lists, trees, checks: observed }] of batch) {
+        const file = repoPath(root, owner);
+        checks.set(file, observed);
+        recorded.set(
+          file,
+          new Set([
+            ...Array.from(modules, (path) => moduleKeys.getOrInsertComputed(path, resolveModule)),
+            ...readInputs(workspace, reads),
+            ...readInputs(workspace, lists, 'list'),
+            ...readInputs(workspace, trees, 'tree'),
+          ]),
+        );
+      }
+      return recorded;
     },
     async save(updates: ReadonlyMap<string, FileUpdate>, settled: boolean) {
       const changed = await changedAfterRun(root, current);

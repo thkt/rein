@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { stripVTControlCharacters } from 'node:util';
-import { matchingGlobs, repoPath } from './config.ts';
+import { matchingGlobs } from './config.ts';
 import { withTemporaryDirectory } from './mutation-copy.ts';
 import {
   type Change,
@@ -292,11 +292,7 @@ export async function runBunTests(
       if (signal !== null) {
         assert.fail(`検査失敗または取消: ${signal}`);
       }
-      const recorded = new Map<string, Set<string>>();
-      for (const [owner, inputs] of await recorder.readRecords(recordDir, temporary)) {
-        const file = repoPath(root, owner);
-        recorded.set(file, records.inputsOf(file, inputs));
-      }
+      const recorded = records.inputsOf(await recorder.readRecords(recordDir, temporary));
       const results = await apply(report, files, partial, recorded, outcome);
       const usable = results !== undefined;
       if (batch !== 'audit') {
