@@ -5,7 +5,7 @@ import { isDeepStrictEqual } from 'node:util';
 import { probeCases, probeCommand } from './bun-report.ts';
 import { commandRunner } from './command.ts';
 import { matchesAny, readConfig, repoPath } from './config.ts';
-import { bunTestCopies } from './mutation-copy.ts';
+import { bunTestCopies, CopyCancelled } from './mutation-copy.ts';
 import {
   assertObject,
   assertRepoRelativePath,
@@ -166,6 +166,9 @@ export async function checkFaults(
         const status = previous.some((row) => row.failed.length) ? detected : 'previously-missed';
         return { status, before: previous, after };
       } catch (error) {
+        if (error instanceof CopyCancelled) {
+          throw error;
+        }
         return { status: 'incomparable', reason: errorMessage(error) };
       }
     });

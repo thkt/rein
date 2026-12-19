@@ -1,17 +1,20 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import {
+  chmodSync,
   constants,
   cpSync,
   lstatSync,
   mkdirSync,
   mkdtempSync,
+  readdirSync,
   readFileSync,
   realpathSync,
   renameSync,
   rmSync,
   writeFileSync,
 } from 'node:fs';
+import { cp } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { basename, dirname, join, relative } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
@@ -128,14 +131,41 @@ function exists(path: string) {
   return tryRead(() => lstatSync(path)) !== undefined;
 }
 
+const copyOptions = {
+  recursive: true,
+  verbatimSymlinks: true,
+  force: true,
+  mode: constants.COPYFILE_FICLONE,
+};
+
 function copyEntry(from: string, to: string) {
   mkdirSync(dirname(to), { recursive: true });
-  cpSync(from, to, {
-    recursive: true,
-    verbatimSymlinks: true,
-    force: true,
-    mode: constants.COPYFILE_FICLONE,
-  });
+  cpSync(from, to, copyOptions);
+}
+
+async function copyModules(from: string, to: string) {
+  const stat = lstatSync(from);
+  const concurrency = 8;
+  const entries =
+    process.platform === 'darwin' && process.versions.bun && stat.isDirectory()
+      ? readdirSync(from)
+      : [];
+  if (entries.length < concurrency || entries.includes('.bun') || entries.includes('.pnpm')) {
+    copyEntry(from, to);
+    return;
+  }
+  mkdirSync(to, { recursive: true });
+  const pending = entries.values();
+  async function worker() {
+    await Array.fromAsync(pending, (name) => cp(join(from, name), join(to, name), copyOptions));
+  }
+  const results = await Promise.allSettled(Array.from({ length: concurrency }, worker));
+  for (const result of results) {
+    if (result.status === 'rejected') {
+      throw result.reason;
+    }
+  }
+  chmodSync(to, stat.mode & 0o777);
 }
 
 function readHead(root: string, env: NodeJS.ProcessEnv): Head {
@@ -167,7 +197,7 @@ function listed(top: string, env: NodeJS.ProcessEnv, args: string[]) {
   ];
 }
 
-function makeCopy(head: Head, copyTop: string, env: NodeJS.ProcessEnv) {
+async function makeCopy(head: Head, copyTop: string, env: NodeJS.ProcessEnv) {
   const { top, commit, branch } = head;
   git(top, env, ['clone', '--shared', '--no-checkout', '--quiet', top, copyTop]);
   git(copyTop, env, ['remote', 'remove', 'origin']);
@@ -188,15 +218,15 @@ function makeCopy(head: Head, copyTop: string, env: NodeJS.ProcessEnv) {
     }
   }
   git(copyTop, env, ['reset', '--quiet']);
-  for (const manifest of listed(top, env, ['-c'])) {
+  await Array.fromAsync(listed(top, env, ['-c']), async (manifest) => {
     if (basename(manifest) !== 'package.json') {
-      continue;
+      return;
     }
     const modules = join(dirname(manifest), 'node_modules');
     if (exists(join(top, modules)) && !exists(join(copyTop, modules))) {
-      copyEntry(join(top, modules), join(copyTop, modules));
+      await copyModules(join(top, modules), join(copyTop, modules));
     }
-  }
+  });
 }
 
 function bunRunner(config: FeedbackConfig, tests: string[]): CopyRunner {
@@ -266,7 +296,7 @@ function projectCopies(
     try {
       const copyTop = join(temp, 'repo');
       try {
-        makeCopy(head, copyTop, env);
+        await makeCopy(head, copyTop, env);
       } catch (error) {
         assertNotCancelled?.();
         throw new Unobserved(`写しを作れません（${errorMessage(error)}）`);
@@ -287,8 +317,48 @@ function projectCopies(
   return { withCopy, commit: head.commit };
 }
 
+export class CopyCancelled extends Error {}
+
+function watchCancellation() {
+  let cancelled: NodeJS.Signals | undefined;
+  const onSignal = (signal: NodeJS.Signals) => {
+    cancelled ??= signal;
+  };
+  const assertNotCancelled = () => {
+    if (cancelled !== undefined) {
+      throw new CopyCancelled(`検査失敗または取消: ${cancelled}`);
+    }
+  };
+  for (const signal of cancellationSignals) {
+    process.on(signal, onSignal);
+  }
+  return {
+    assertNotCancelled,
+    cancelled: () => cancelled !== undefined,
+    stop() {
+      for (const signal of cancellationSignals) {
+        process.off(signal, onSignal);
+      }
+    },
+  };
+}
+
 export function bunTestCopies(root: string) {
-  return projectCopies(root, process.env, 'report.xml').withCopy;
+  const { withCopy } = projectCopies(root, process.env, 'report.xml');
+  return async <T>(body: (copy: Copy) => Promise<T>) => {
+    const cancellation = watchCancellation();
+    try {
+      return await withCopy(async (copy) => {
+        await signalsArrivedDuringSyncWorkDelivered();
+        cancellation.assertNotCancelled();
+        return body(copy);
+      });
+    } finally {
+      await signalsArrivedDuringSyncWorkDelivered();
+      cancellation.stop();
+      cancellation.assertNotCancelled();
+    }
+  };
 }
 
 export async function judgeInCopy(request: CopyRequest): Promise<CopyJudgment> {
@@ -302,18 +372,8 @@ export async function judgeInCopy(request: CopyRequest): Promise<CopyJudgment> {
       : vitestRunner(config, request.tests);
   const failedFiles = (copy: Copy) =>
     tryRead(() => runner.failedFiles(readFileSync(copy.report, 'utf8'), copy.root));
-  let cancelled: NodeJS.Signals | undefined;
-  const onSignal = (signal: NodeJS.Signals) => {
-    cancelled ??= signal;
-  };
-  const assertNotCancelled = () => {
-    if (cancelled !== undefined) {
-      throw new Error(`検査失敗または取消: ${cancelled}`);
-    }
-  };
-  for (const signal of cancellationSignals) {
-    process.on(signal, onSignal);
-  }
+  const cancellation = watchCancellation();
+  const { assertNotCancelled } = cancellation;
   try {
     const { withCopy, commit } = projectCopies(root, env, runner.report.file, assertNotCancelled);
 
@@ -418,14 +478,12 @@ export async function judgeInCopy(request: CopyRequest): Promise<CopyJudgment> {
   } catch (error) {
     if (error instanceof Unobserved) {
       await signalsArrivedDuringSyncWorkDelivered();
-      if (cancelled === undefined) {
+      if (!cancellation.cancelled()) {
         return { unobserved: error.message };
       }
     }
     throw error;
   } finally {
-    for (const signal of cancellationSignals) {
-      process.off(signal, onSignal);
-    }
+    cancellation.stop();
   }
 }
