@@ -78,7 +78,8 @@ const input = fc.record({
   }),
 });
 
-type Input = typeof input extends fc.Arbitrary<infer Value> ? Value : never;
+type Generated<T> = T extends fc.Arbitrary<infer Value> ? Value : never;
+type Input = Generated<typeof input>;
 
 function reachability({
   reached,
@@ -267,7 +268,7 @@ test('全件確認の記録は削除と復元を含め、最後に保存した�
       inputs: fc.tuple(content, content),
       save: fc.boolean(),
     });
-    const deleted: typeof step extends fc.Arbitrary<infer Value> ? Value : never = {
+    const deleted: Generated<typeof step> = {
       base: true,
       config: true,
       inputs: [null, 'one'],

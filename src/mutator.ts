@@ -40,14 +40,36 @@ export type MutationRequest = {
   withAssurance: boolean;
 } & ({ key: string | undefined; compare?: never } | { compare: string; key?: never });
 
-type Judged = ReturnType<typeof readJudged>[number];
-type Item = Judged['item'];
-
-export type MutationReport = Record<'survived' | 'uncovered' | 'timedOut', Item[]> & {
-  comparison?: ReturnType<typeof compareDetections>;
+type Item = {
+  key: string;
+  path: string;
+  line: number;
+  rule: string;
+  original: string;
+  replacement: string;
+  childProcess?: true;
+};
+type Verdict = 'killed' | 'survived' | 'timedOut' | 'uncovered';
+type Judged = {
+  item: Item;
+  range: { start: number; end: number };
+  source: string;
+  status: string;
+  outcome: Verdict | 'ignored' | 'uncompilable' | { reason: string };
+};
+type Uncertain = Item & { status: string };
+type Comparison = { retained: number; lost: Item[]; uncertain: Uncertain[] };
+export type MutationReport = {
+  survived: Item[];
+  uncovered: Item[];
+  timedOut: Item[];
+  comparison?: Comparison;
   errors: (Item & { reason: string })[];
 };
-export type KeyReport = ReturnType<typeof singleVerdict> & { unobserved?: string };
+export type KeyReport = Item & { unobserved?: string } & (
+    | { verdict: 'error'; reason: string }
+    | { verdict: Verdict }
+  );
 
 const childProcessReason = 'possibly reached in a child process';
 const timeoutFactor = 3;
@@ -144,10 +166,12 @@ function bunTestEnvironment(root: string, config: FeedbackConfig) {
   return env;
 }
 
-type MteMutant = Pick<
+interface MteMutant extends Pick<
   MteReport['files'][string]['mutants'][number],
   'id' | 'mutatorName' | 'replacement' | 'location' | 'status'
-> & { statusReason?: unknown };
+> {
+  statusReason?: unknown;
+}
 
 function offset(lineStarts: number[], { line, column }: { line: number; column: number }) {
   const start = lineStarts[line - 1];
@@ -155,7 +179,7 @@ function offset(lineStarts: number[], { line, column }: { line: number; column: 
   return start + column - 1;
 }
 
-function readJudged(file: string, path: string) {
+function readJudged(file: string, path: string): Judged[] {
   assert(
     existsSync(file),
     'mutatorが報告を書かずに終わりました。標準エラーのmutatorの診断を確かめてください（壊す前のテストの失敗など）',
@@ -226,7 +250,7 @@ function previousDetections(root: string, path: string, file: string | undefined
   return before;
 }
 
-function compareDetections(before: Judged[], after: Judged[]) {
+function compareDetections(before: Judged[], after: Judged[]): Comparison {
   assert(
     before[0]?.source === after[0]?.source,
     `比較元と実装が異なります: ${before[0]?.item.path}`,
@@ -234,7 +258,7 @@ function compareDetections(before: Judged[], after: Judged[]) {
   const current = new Map(after.map((entry) => [entry.item.key, entry]));
   assert(current.size === after.length, '比較先の壊し方の鍵が重複しています');
   const lost: Item[] = [];
-  const uncertain: (Item & { status: string })[] = [];
+  const uncertain: Uncertain[] = [];
   let retained = 0;
   for (const { item, range } of before) {
     const next = current.get(item.key);
@@ -346,7 +370,11 @@ async function typeErrors(root: string, mutatorEntry: string, candidates: Judged
   }
 }
 
-export async function mutation(root: string, run: Run, request: MutationRequest) {
+export async function mutation(
+  root: string,
+  run: Run,
+  request: MutationRequest,
+): Promise<KeyReport | MutationReport> {
   const config = readConfig(root);
   const path = repoPath(root, request.module);
   assertRepoRelativePath(path);
@@ -533,13 +561,13 @@ async function mutationReport(
   return report;
 }
 
-function singleVerdict({ item, outcome }: Judged, typeError: string | undefined) {
+function singleVerdict({ item, outcome }: Judged, typeError: string | undefined): KeyReport {
   assert(outcome !== 'ignored', `この鍵の壊し方は、mutatorが実行の対象から外しました: ${item.key}`);
   if (typeof outcome !== 'string') {
-    return { ...item, verdict: 'error' as const, ...outcome };
+    return { ...item, verdict: 'error', ...outcome };
   }
   if (outcome === 'uncompilable' || typeError !== undefined) {
-    return { ...item, verdict: 'error' as const, reason: typeError ?? '型検査に通りません' };
+    return { ...item, verdict: 'error', reason: typeError ?? '型検査に通りません' };
   }
   return { ...item, verdict: outcome };
 }

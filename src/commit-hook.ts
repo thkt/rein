@@ -369,7 +369,10 @@ function checkAfterCommit(
   }
 }
 
-type AfterFindings = Findings & { top: string; commits: Entry[] };
+interface AfterFindings extends Findings {
+  top: string;
+  commits: Entry[];
+}
 
 function blockReason({ top, commits, failures, notices }: AfterFindings) {
   const shas = [...new Set(commits.map((commit) => commit.sha.slice(0, 7)))].join(',');
@@ -383,11 +386,21 @@ function blockReason({ top, commits, failures, notices }: AfterFindings) {
 
 type Location = { command: unknown; session: string | undefined; cwd: string | undefined };
 
-type HookInput =
-  | ({ host: 'claude'; layer: 'front' } & Location)
-  | ({ host: 'claude'; layer: 'back' } & Location)
-  | ({ host: 'agy'; layer: 'front' } & Location)
-  | ({ host: 'agy'; layer: 'back'; result: string | undefined } & Location);
+interface FrontInput extends Location {
+  host: 'claude' | 'agy';
+  layer: 'front';
+}
+interface ClaudeBackInput extends Location {
+  host: 'claude';
+  layer: 'back';
+}
+interface AgyBackInput extends Location {
+  host: 'agy';
+  layer: 'back';
+  result: string | undefined;
+}
+type BackInput = ClaudeBackInput | AgyBackInput;
+type HookInput = FrontInput | BackInput;
 
 function readInput(input: Record<string, unknown>): HookInput {
   const cwd = typeof input.cwd === 'string' ? input.cwd : undefined;
@@ -430,7 +443,7 @@ function frontOutput(host: HookInput['host'], found: Findings | undefined) {
   };
 }
 
-function backOutput(hook: Extract<HookInput, { layer: 'back' }>, found: AfterFindings | undefined) {
+function backOutput(hook: BackInput, found: AfterFindings | undefined) {
   const reason = found && found.failures.length ? blockReason(found) : undefined;
   const notice = found && found.notices.length ? found.notices.join('\n') : undefined;
   if (hook.host === 'claude') {

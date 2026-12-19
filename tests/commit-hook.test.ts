@@ -991,11 +991,12 @@ test('cursorを置けなくても、前の層はgit commitで始まるコマン�
 const conversation = 'conversation-a';
 const agyResult = 'Command exited with code 0.\nOutput:\n';
 
-function agyInput(
-  f: Fixture,
-  command: unknown,
-  options: { event?: string | null; conversation?: string | null; result?: unknown } = {},
-) {
+type AgyInputOptions = { event?: string | null; conversation?: string | null; result?: unknown };
+interface AgyRunOptions extends AgyInputOptions {
+  exit?: number;
+  tmp?: string;
+}
+function agyInput(f: Fixture, command: unknown, options: AgyInputOptions = {}) {
   const event = options.event === undefined ? 'PreToolUse' : options.event;
   const id = options.conversation === undefined ? conversation : options.conversation;
   return {
@@ -1008,18 +1009,11 @@ function agyInput(
   };
 }
 
-function runAgy(
-  f: Fixture,
-  command: unknown,
-  options: Parameters<typeof agyInput>[2] & { exit?: number; tmp?: string } = {},
-) {
+function runAgy(f: Fixture, command: unknown, options: AgyRunOptions = {}) {
   return spawnHook(f, agyInput(f, command, options), options);
 }
 
-function agyAfter(
-  f: Fixture,
-  options: Parameters<typeof agyInput>[2] & { exit?: number; tmp?: string } = {},
-) {
+function agyAfter(f: Fixture, options: AgyRunOptions = {}) {
   return runAgy(f, unreadCommit, { event: 'PostToolUse', result: agyResult, ...options });
 }
 

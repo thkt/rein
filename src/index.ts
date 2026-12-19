@@ -6,7 +6,13 @@ import { withoutGitLocation } from './mutation-copy.ts';
 import { mutation, type KeyReport, type MutationReport } from './mutator.ts';
 import { dependencyRange, errorMessage } from './values.ts';
 
-type Target = { root: string; module: string };
+type Target = { root: string; module: string; key?: string };
+interface KeyTarget extends Target {
+  key: string;
+}
+interface ModuleTarget extends Target {
+  key?: undefined;
+}
 type Result = KeyReport | MutationReport | { error: string };
 
 function apiEnvironment(root: string) {
@@ -32,9 +38,13 @@ function apiEnvironment(root: string) {
   return env;
 }
 
-export function verifyMutation(target: Target & { key: string }): Promise<KeyReport>;
-export function verifyMutation(target: Target & { key?: undefined }): Promise<MutationReport>;
-export async function verifyMutation({ root, module, key }: Target & { key?: string }) {
+export function verifyMutation(target: KeyTarget): Promise<KeyReport>;
+export function verifyMutation(target: ModuleTarget): Promise<MutationReport>;
+export async function verifyMutation({
+  root,
+  module,
+  key,
+}: Target): Promise<KeyReport | MutationReport> {
   assert(key !== '', '再検査する鍵が空です');
   const child = fork(import.meta.path, key === undefined ? [module] : [module, key], {
     cwd: root,

@@ -10,7 +10,26 @@ import {
   hasErrorCode,
 } from './values.ts';
 
-export type FeedbackConfig = ReturnType<typeof readConfig>;
+export type FeedbackConfig = {
+  runner: 'bun' | 'vitest';
+  base: string | undefined;
+  collect: string[] | undefined;
+  testGlobs: string[];
+  assurance: string[];
+  prepare: string[];
+  bunArgs: string[];
+  bunWorkers: number;
+  testArgs: string[];
+  allowSkipped: boolean;
+  mutation: boolean;
+  commitHook: boolean;
+  globalChanges: string[];
+  ignoredChanges: string[];
+  dependencies: {
+    inputs: string[];
+    tests: string[];
+  }[];
+};
 
 export function legacyConfigDiagnostic(root: string) {
   if (existsSync(join(root, '.rein.json')) || !existsSync(join(root, '.feedback-loop.json'))) {
@@ -22,7 +41,7 @@ export function legacyConfigDiagnostic(root: string) {
 export const configExample = `Bunで **/*.test.ts を実行し、mutationを使わない場合の設定例です。runner（bun または vitest）とtestGlobsは通常のテストに合わせてください。
 {"runner":"bun","testGlobs":["**/*.test.ts"],"mutation":false}`;
 
-export function readConfig(root: string) {
+export function readConfig(root: string): FeedbackConfig {
   const legacy = legacyConfigDiagnostic(root);
   if (legacy !== undefined) {
     assert.fail(legacy);
@@ -120,7 +139,7 @@ export function readConfig(root: string) {
     globalChanges,
     ignoredChanges,
     dependencies,
-  } satisfies Record<string, unknown> & { runner: 'bun' | 'vitest' };
+  };
 }
 
 const globTokens: Record<string, string> = {

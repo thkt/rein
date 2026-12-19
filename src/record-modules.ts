@@ -34,9 +34,9 @@ const originalKey = Symbol.for('rein.record-modules.original');
 
 const inputSets = { module: 'modules', read: 'reads', list: 'lists', tree: 'trees' } as const;
 type InputKind = keyof typeof inputSets;
-export type RecordedInputs = Record<(typeof inputSets)[InputKind], Set<string>> & {
+export interface RecordedInputs extends Record<(typeof inputSets)[InputKind], Set<string>> {
   checks: (() => boolean)[];
-};
+}
 type Reader = (this: unknown, ...args: unknown[]) => unknown;
 type ReadListener = (
   name: string,

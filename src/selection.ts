@@ -15,7 +15,9 @@ export type SelectionInput = {
   fullRunRequested: boolean;
 };
 
-export type QualityRunInput = SelectionInput & { run: Run };
+export interface QualityRunInput extends SelectionInput {
+  run: Run;
+}
 
 export type Change = {
   path: string;
@@ -35,7 +37,38 @@ type Source = {
   reach: (changes: Change[], fullRunKnown: boolean) => Promise<Reachability | undefined>;
 };
 
-type Selection = Awaited<ReturnType<typeof selectQuality>>;
+type Reasons = {
+  inputs: string[];
+  deleted: string[];
+  unreached: string[];
+  untracked: string[];
+  record?: string;
+  reachConfirmed: boolean;
+};
+type SelectedFiles = {
+  files: string[];
+  assuranceReach: string[];
+  verified: string[];
+  ignoredButUsed: string[];
+};
+interface AllFiles extends SelectedFiles {
+  kind: 'all';
+  reasons: Reasons;
+}
+interface SomeFiles extends SelectedFiles {
+  kind: 'some';
+}
+type Skipped =
+  | { kind: 'none' }
+  | {
+      kind: 'exempt';
+      ignored: string[];
+      mutantsRecord: string[];
+      assurance: string[];
+      assuranceReach: string[];
+      verified: string[];
+    };
+export type Selection = AllFiles | SomeFiles | Skipped;
 
 async function classifyInputs(ctx: SelectionInput, source: Source) {
   const { root, quality, changes, config, verified, fullRunRequested } = ctx;
@@ -82,7 +115,7 @@ async function classifyInputs(ctx: SelectionInput, source: Source) {
   return { requests, reasons, fullRun, reach };
 }
 
-export async function selectQuality(ctx: SelectionInput, source: Source) {
+export async function selectQuality(ctx: SelectionInput, source: Source): Promise<Selection> {
   const { config, quality, changes: affected, verified } = ctx;
   const { requests, reasons, fullRun, reach } = await classifyInputs(ctx, source);
   const exemptWhenUnreached = {
@@ -136,15 +169,15 @@ export async function selectQuality(ctx: SelectionInput, source: Source) {
     reasons.unreached.length + reasons.untracked.length > 0 ||
     reasons.record !== undefined
   ) {
-    return { kind: 'all' as const, reasons, files: quality, ...details };
+    return { kind: 'all', reasons, files: quality, ...details };
   }
   const files = quality.filter((file) => selected.has(file));
   if (files.length > 0) {
-    return { kind: 'some' as const, files, ...details };
+    return { kind: 'some', files, ...details };
   }
   return Object.values(exemptWhenUnreached).some((paths) => paths.length > 0)
-    ? { kind: 'exempt' as const, ...exemptWhenUnreached }
-    : { kind: 'none' as const };
+    ? { kind: 'exempt', ...exemptWhenUnreached }
+    : { kind: 'none' };
 }
 
 const fullRunGlobs = ['package.json', ...lockfileNames, 'tsconfig.json', '.rein.json'];
@@ -161,8 +194,8 @@ function notice(paths: string[], message: string) {
 
 export async function runSelection(
   selected: Selection,
-  execute: (ready: Extract<Selection, { files: string[] }>) => Promise<void>,
-) {
+  execute: (ready: AllFiles | SomeFiles) => Promise<void>,
+): Promise<Skipped | { kind: 'ran'; full: boolean }> {
   if (selected.kind === 'none') {
     return selected;
   }
@@ -198,5 +231,5 @@ export async function runSelection(
     }
   }
   await execute(selected);
-  return { kind: 'ran' as const, full: selected.kind === 'all' };
+  return { kind: 'ran', full: selected.kind === 'all' };
 }

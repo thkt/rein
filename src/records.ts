@@ -215,16 +215,25 @@ function diffHashes(workspace: Workspace, paths: string[]): Map<string, string> 
   );
 }
 
-function changedDuringRun(before: Map<string, string>, after: Map<string, string>) {
+function changedDuringRun(
+  before: Map<string, string>,
+  after: Map<string, string>,
+): (key: string) => boolean {
   const changed = new Set<string>();
+  before.forEach((hash, path) => {
+    if (after.get(path) !== hash) {
+      changed.add(path);
+    }
+  });
+  after.forEach((_, path) => {
+    if (!before.has(path)) {
+      changed.add(path);
+    }
+  });
   const listings = { list: new Set<string>(), tree: new Set<string>() };
-  for (const path of new Set([...before.keys(), ...after.keys()])) {
+  for (const path of changed) {
     const was = before.get(path);
     const now = after.get(path);
-    if (was === now) {
-      continue;
-    }
-    changed.add(path);
     const contentEditOnly =
       was !== undefined && now !== undefined && was !== 'missing' && now !== 'missing';
     if (contentEditOnly) {
@@ -278,7 +287,7 @@ export function openVerified(
   root: string,
   runner: FeedbackConfig['runner'],
   changes: AffectedChanges,
-) {
+): { unchanged: Set<string>; save: () => void } {
   const state = tryRead(() => {
     const paths = changes.changedInRootAndAncestorLockfiles;
     const { contents, basis } = snapshot(root, changes, paths);
@@ -342,7 +351,20 @@ async function changedAfterRun(root: string, { mergeBaseCommit, gitRootPath }: A
   }
 }
 
-export async function openRecords(root: string, current: AffectedChanges, testFiles: string[]) {
+type Records = {
+  previous: Map<string, Set<string>>;
+  failing: Set<string>;
+  stale: Set<string>;
+  fullRunReason: string | undefined;
+  inputsOf(batch: Map<string, RecordedInputs>): Map<string, Set<string>>;
+  save(updates: ReadonlyMap<string, FileUpdate>, settled: boolean): Promise<void>;
+};
+
+export async function openRecords(
+  root: string,
+  current: AffectedChanges,
+  testFiles: string[],
+): Promise<Records> {
   const untracked = await untrackedOutsideRoot(root, current.gitRootPath);
   const loaded = readDependencyRecords(root);
   const { workspace, contents, hash, basis } = snapshot(root, current, [

@@ -13,6 +13,7 @@ import {
   runSelection,
   selectQuality,
   type QualityRunInput,
+  type Selection,
   type SelectionInput,
 } from './selection.ts';
 import { openRecords, type FileUpdate } from './records.ts';
@@ -178,7 +179,7 @@ export function selectBunQuality(
   previous: Map<string, Set<string>>,
   { fullRunReason, failing = new Set() }: { fullRunReason?: string; failing?: Set<string> } = {},
   reasons?: ReturnType<typeof selectionReasons>,
-) {
+): Promise<Selection> {
   return selectQuality(ctx, {
     fullRunReason,
     failing,
