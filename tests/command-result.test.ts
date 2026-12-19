@@ -54,6 +54,24 @@ test('BUN_OPTIONSで指定したpreloadは、実行するコマンドでだけ�
   }
 });
 
+test('監視経由でも標準エラーは末尾まで転送し、返り値には先頭4096文字を残す', async () => {
+  const written = spyOn(process.stderr, 'write').mockReturnValue(true);
+  try {
+    const prefix = 'あ'.repeat(4096);
+    const result = await run(
+      [process.execPath, '-e', 'process.stderr.write(process.env.MESSAGE)'],
+      {
+        env: { ...envWithoutOuterRecorder(), MESSAGE: prefix + '末尾' },
+        stdout: 'ignore',
+      },
+    );
+    expect(result.stderr).toBe(prefix);
+    expect(written.mock.calls.map(([chunk]) => String(chunk)).join('')).toEndWith(prefix + '末尾');
+  } finally {
+    written.mockRestore();
+  }
+});
+
 async function runKilledBy(signal: NodeJS.Signals, allowFailure: boolean) {
   const written = spyOn(process.stderr, 'write');
   try {

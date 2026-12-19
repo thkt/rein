@@ -17,12 +17,8 @@ import { classification } from './classification.ts';
 import { isAssurance, isFile, readConfig } from './config.ts';
 import { callsOperation, verificationPath } from './installed.ts';
 import type { PackageManager } from './installed.ts';
-import { localFailedQuality, openVerified } from './records.ts';
-import { runBunTests } from './bun.ts';
 import { runVitestTests } from './vitest.ts';
 import { commandRunner, FailureAlreadyReported } from './command.ts';
-import { improve } from './improve.ts';
-import { mutation } from './mutator.ts';
 import type { KeyReport, MutationReport, MutationRequest } from './mutator.ts';
 import { errorMessage, optionValues, readObject, shellQuote, tryRead } from './values.ts';
 
@@ -253,6 +249,9 @@ async function runAffected(root: string, args: string[]) {
   const full = runtimeFull();
   const flags = { audit: args.includes('--audit'), explain: args.includes('--explain') };
   const { run, config, base } = comparisonRun(root, 'affected', option, full, flags);
+  const { localFailedQuality, openVerified } = await import('./records.ts');
+  const runTests =
+    config.runner === 'bun' ? (await import('./bun.ts')).runBunTests : runVitestTests;
   const [collected, compared] = await Promise.allSettled([
     classification(root, config, run),
     affectedChanges(root, base, targetManager()),
@@ -289,10 +288,7 @@ async function runAffected(root: string, args: string[]) {
     verified: verified.unchanged,
     fullRunRequested: full,
   };
-  const outcome =
-    config.runner === 'bun'
-      ? await runBunTests(ctx, { retry, ...flags })
-      : await runVitestTests(ctx);
+  const outcome = await runTests(ctx, { retry, ...flags });
   assert(outcome.kind !== 'none', '変更なし: テストを実行しません');
   if (flags.audit) {
     return;
@@ -439,10 +435,12 @@ const operations: Record<Operation | 'improve', (root: string, args: string[]) =
   changed: runOnChanged,
   async mutation(root, args) {
     const request = mutationRequest(args);
+    const { mutation } = await import('./mutator.ts');
     const run = runnerFor(root, 'mutation', []);
     reportMutation(await mutation(root, run, request));
   },
   async improve(root, args) {
+    const { improve } = await import('./improve.ts');
     const result = await improve(root, args, targetManager);
     if (result !== undefined) {
       console.log(typeof result === 'string' ? result : JSON.stringify(result, null, 2));

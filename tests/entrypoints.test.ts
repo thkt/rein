@@ -11,6 +11,7 @@ import { mutatorVersion } from './support/rein-skill.ts';
 import {
   applyFeedback,
   applyWithProbe as apply,
+  cliClassification,
   cliConfig as config,
   cliFiles as files,
   runSetup as run,
@@ -18,8 +19,8 @@ import {
 } from './support/rein-batch.ts';
 import { expect, test } from 'bun:test';
 import { spawnSync } from 'node:child_process';
-import { readFile, rename, rm, symlink, unlink, writeFile } from 'node:fs/promises';
-import { join } from 'node:path';
+import { cp, readFile, rename, rm, symlink, unlink, writeFile } from 'node:fs/promises';
+import { basename, join } from 'node:path';
 import { baseEnv, commitFixture, fixture, git, header } from './support/runner-affected.ts';
 import { recordsDirectoryName, verifiedPath } from '../src/records.ts';
 import { expectFailure, expectSuccess } from './support/command-exit.ts';
@@ -444,6 +445,33 @@ test('bunArgsの--no-env-fileを共有CLIでも保ち、外側のBunによる先
     },
   );
 }, 60000);
+
+test('分類・変更ファイルの取得・affectedのヘルプは、改善・変異検査・Bun実行・依存記録の実装がなくても使える', async () => {
+  await fixture(files, async (f) => {
+    const omitted = new Set(['improve.ts', 'mutator.ts', 'bun.ts', 'records.ts']);
+    const src = join(f.signalsOutsideRepo, 'src');
+    await cp(join(import.meta.dir, '../src'), src, {
+      recursive: true,
+      filter: (path) => !omitted.has(basename(path)),
+    });
+    const cli = (...args: string[]) =>
+      expectSuccess(run(f, ['--no-env-file', join(src, 'runtime.ts'), ...args])).stdout;
+    expect(JSON.parse(cli('classification', '--json'))).toEqual(cliClassification);
+    expect(cli('affected', '--help')).toContain('bun run check:affected');
+    await writeFile(join(f.repo, 'src/input.ts'), 'export const value = 2;');
+    expect(
+      cli(
+        'changed',
+        '--ext',
+        '.ts',
+        '--',
+        process.execPath,
+        '-e',
+        'console.log(process.argv.at(-1))',
+      ),
+    ).toEndWith('\nsrc/input.ts\n');
+  });
+});
 
 test('共有のruntime.tsは起動先のpackageManagerと親のlockfileから再実行方法を選ぶ', async () => {
   const runtime = join(import.meta.dir, '../src/runtime.ts');
