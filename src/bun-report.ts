@@ -86,7 +86,19 @@ function slowestLine(cases: Bun.XML.Node[]) {
     );
 }
 
-function suiteResult(root: string, owner: string, suite: Bun.XML.Node) {
+export type BunFileResult = {
+  time: string | undefined;
+  suite: Bun.XML.Node;
+  slowestLine: () => LineTiming | undefined;
+  tests: number;
+  passed: number;
+  skipped: number;
+  unhandled: boolean;
+  failedCases: number;
+  failed: boolean;
+};
+
+function suiteResult(root: string, owner: string, suite: Bun.XML.Node): BunFileResult {
   const file = suite.attributes.file;
   const suiteTests = junitCount(suite, 'tests');
   const suiteSkipped = junitCount(suite, 'skipped');
@@ -126,14 +138,12 @@ function suiteResult(root: string, owner: string, suite: Bun.XML.Node) {
   };
 }
 
-export type BunFileResult = ReturnType<typeof suiteResult>;
-
 export function readBunReport(
   text: string,
   root: string,
   candidates: Set<string>,
   allowSkipped?: boolean,
-) {
+): Map<string, BunFileResult> {
   const { report, suites } = readBunSuites(text, root);
   if (allowSkipped !== undefined) {
     const tests = junitCount(report, 'tests');

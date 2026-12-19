@@ -15,10 +15,14 @@ type CommandOptions = {
 };
 
 type MonitorFlags = { allowFailure: boolean; relayStdout: boolean };
+interface MonitorMessage extends MonitorFlags {
+  argv: string[];
+  env: NodeJS.ProcessEnv;
+}
 type Supervision =
   | MonitorFlags
   | {
-      message: MonitorFlags & { argv: string[]; env: NodeJS.ProcessEnv };
+      message: MonitorMessage;
       timeoutMs: number | undefined;
     };
 type Child = ReturnType<typeof spawn>;
@@ -52,7 +56,12 @@ function sendToParent(message: ExitStatus) {
 type Result = { error: Error } | ExitStatus;
 type Failure = { error: unknown } | undefined;
 
-export type Run = ReturnType<typeof commandRunner>;
+interface CommandResult extends ExitStatus {
+  stdout: string;
+  stderr: string;
+  timedOut: boolean;
+}
+export type Run = (argv: string[], options?: Partial<CommandOptions>) => Promise<CommandResult>;
 
 export class FailureAlreadyReported extends Error {}
 
@@ -68,8 +77,8 @@ const sigkillAfterCancelMs = 1000;
 
 export const pipeCloseWaitMs = 1000;
 
-export function commandRunner(retryCommand: string) {
-  return async (argv: string[], options: Partial<CommandOptions> = {}) => {
+export function commandRunner(retryCommand: string): Run {
+  return async (argv, options = {}) => {
     assert(argv[0] !== undefined && argv[0] !== '', '実行コマンドがありません');
     const {
       cwd = process.cwd(),
@@ -160,7 +169,7 @@ function commandResult(
   childReports: boolean,
   reported: ExitStatus | undefined,
   timedOut = false,
-) {
+): CommandResult {
   if ('error' in result) {
     throw result.error;
   }
@@ -296,7 +305,7 @@ async function superviseCommand(
   args: string[],
   options: SpawnOptions,
   command: Supervision,
-) {
+): Promise<CommandResult> {
   const monitorsParent = !('message' in command);
   assert(!monitorsParent || process.connected, '検査の開始前に親との接続が切れました');
   let firstFailure: Failure;
