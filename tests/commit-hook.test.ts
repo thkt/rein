@@ -178,6 +178,47 @@ async function change(f: Fixture, path = 'change.txt') {
   await writeFile(join(f.repo, path), 'changed\n');
 }
 
+test('ファイルとディレクトリの入れ替えをすべてステージした場合は検査を実行する', async () => {
+  await fixture({ ...feedbackPackage(''), 'a/b': 'old', c: 'old' }, async (f) => {
+    git(f.repo, 'rm', '-r', 'a', 'c');
+    await writeFile(join(f.repo, 'a'), 'new');
+    mkdirSync(join(f.repo, 'c'));
+    await writeFile(join(f.repo, 'c/d'), 'new');
+    git(f.repo, 'add', '-A');
+    expect(runHook(f, 'git commit -m x')).toEqual({ ...noChecks, ran: [f.repo] });
+  });
+});
+
+test('ステージした変更を作業ツリーだけで戻すとcommitを拒否し、両方の内容を保つ', async () => {
+  const path = 'a b.txt';
+  await fixture({ ...feedbackPackage(''), [path]: 'ok' }, async (f) => {
+    await writeFile(join(f.repo, path), 'broken');
+    git(f.repo, 'add', path);
+    await writeFile(join(f.repo, path), 'ok');
+    expect(denyOutput(runHook(f, 'git commit -m x').stdout)).toContain(path);
+    expect(git(f.repo, 'show', ':' + path)).toBe('broken');
+    expect(readFileSync(join(f.repo, path), 'utf8')).toBe('ok');
+    git(f.repo, 'add', path);
+    await change(f, '別の変更');
+    expect(runHook(f, 'git commit -m x').stdout).toBe('');
+  });
+});
+
+test('削除をステージ後に同名のファイルを作り直した場合もcommitを拒否する', async () => {
+  await fixture({ ...feedbackPackage(''), 'a.txt': 'ok' }, async (f) => {
+    git(f.repo, 'rm', '--cached', 'a.txt');
+    expect(denyOutput(runHook(f, 'git commit -m x').stdout)).toContain('a.txt');
+  });
+});
+
+test('削除をステージ後にリンク切れの同名ファイルを作った場合もcommitを拒否する', async () => {
+  await fixture({ ...feedbackPackage(''), 'a.txt': 'ok' }, async (f) => {
+    git(f.repo, 'rm', 'a.txt');
+    symlinkSync('missing', join(f.repo, 'a.txt'));
+    expect(denyOutput(runHook(f, 'git commit -m x').stdout)).toContain('a.txt');
+  });
+});
+
 test('git commitで始まるコマンドを含まないコマンドでは、check:feedbackを実行せず、何も出さずに通す', async () => {
   await fixture(feedbackPackage(''), async (f) => {
     await change(f);
