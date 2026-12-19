@@ -70,15 +70,14 @@ export default defineConfig({ test: { exclude: ['other/**', '**/node_modules/**'
 `;
 
 const vitestFiles = {
-  ...files,
+  'package.json': files['package.json'],
+  'scripts/collect.ts': files['scripts/collect.ts'],
   '.gitignore': 'node_modules\n',
   '.rein.json': JSON.stringify(repoConfig),
   'vitest.config.ts': excludingConfig,
   'scripts/prepare.ts':
     "import { appendFileSync } from 'node:fs';\nappendFileSync(process.env.PREPARE_LOG ?? '/dev/null', 'prepared\\n');\n",
   'src/rules.ts': rulesSource,
-  'test/a.test.ts': `${vitestHeader}test('a', () => expect(1).toBe(1));\n`,
-  'test/b.test.ts': `${vitestHeader}test('b', () => expect(1).toBe(1));\n`,
   'test/rules.test.ts': `${vitestHeader}import { isAdult, label } from '../src/rules.ts';
 test('upper', () => expect(label('ab')).toBe('AB'));
 test('adult', () => expect(isAdult(30)).toBe(true));
@@ -376,7 +375,7 @@ test('Vitestの導入先でqualityが0件なら、mutatorを起こさずに、�
       ...vitestFiles,
       '.rein.json': JSON.stringify({
         ...repoConfig,
-        assurance: ['a', 'b', 'rules', 'assurance'].map((name) => `test/${name}.test.ts`),
+        assurance: ['rules', 'assurance'].map((name) => `test/${name}.test.ts`),
       }),
     },
     async (f) => {
@@ -438,19 +437,21 @@ console.log(JSON.stringify([isAdult(age), isChild(age)]));
   'test/cli.test.ts': cliTest,
 };
 
-function ageKeys(f: Fixture) {
+const caught = 'aku6jm2sbq';
+const missed = '21c8k2ufcsy';
+
+function checkAgeKeys(f: Fixture) {
   const list = expectSuccess(mutation(f, ['src/age.ts']));
   const items = [...listed(list.report, 'survived'), ...listed(list.report, 'uncovered')];
-  const caught = keyOf(items, 'age >= 18', 'age > 18');
-  const missed = keyOf(items, 'age < 13', 'age <= 13');
+  expect(keyOf(items, 'age >= 18', 'age > 18')).toBe(caught);
+  expect(keyOf(items, 'age < 13', 'age <= 13')).toBe(missed);
   expect(items.find((item) => item.key === caught)).toMatchObject({ childProcess: true });
   expect(items.find((item) => item.key === missed)).toMatchObject({ childProcess: true });
-  return { caught, missed };
 }
 
 test('Vitestの導入先で、子プロセスが拾う壊し方の--keyは、assuranceと設定のexcludeで外したテストを走らせずにrepoの写しで判定してkilledにし、拾わない壊し方と子プロセスの印の無い壊し方はそのままにし、導入先のGitの状態とファイルを変えない', async () => {
   await installedFixtureWithModules(ageFiles, async (f) => {
-    const { caught, missed } = ageKeys(f);
+    checkAgeKeys(f);
 
     const plain = expectFailure(keyReport(f, 'src/rules.ts', knownNarrowingKey));
     expect(plain.report).toEqual(survivedNarrowing);
@@ -486,8 +487,8 @@ test('text', () => {
 `,
     },
     async (f) => {
-      const { missed } = ageKeys(f);
       const result = expectFailure(keyReport(f, 'src/age.ts', missed));
+      expect(result.report.childProcess).toBe(true);
       expect(String(result.report.verdict)).toMatch(/^(survived|uncovered)$/);
       expect(String(result.report.unobserved)).toContain('test/text.test.ts');
       expect(readFileSync(join(f.repo, 'src/age.ts'), 'utf8')).toBe(ageSource);
@@ -504,8 +505,8 @@ test('Vitestの導入先で、Gitが無視するファイルを読むテスト�
       'test/local.test.ts': `${vitestHeader}import { readFileSync } from 'node:fs';\ntest('local', () => expect(readFileSync('local.txt', 'utf8')).toBe('local\\n'));\n`,
     },
     async (f) => {
-      const { caught } = ageKeys(f);
       const result = expectFailure(keyReport(f, 'src/age.ts', caught));
+      expect(result.report.childProcess).toBe(true);
       expect(String(result.report.verdict)).toMatch(/^(survived|uncovered)$/);
       expect(String(result.report.unobserved)).toContain('test/local.test.ts');
       expect(existsSync(baselineFile(f))).toBe(false);
@@ -527,7 +528,6 @@ test('loaded', () => expect(runCli('30')[0]).toBe(true));
 `,
     },
     async (f) => {
-      const { caught } = ageKeys(f);
       const killed = expectSuccess(keyReport(f, 'src/age.ts', caught));
       expect(killed.report).toMatchObject({ key: caught, verdict: 'killed', childProcess: true });
     },
@@ -538,8 +538,8 @@ test('Vitestの導入先で、--with-assuranceを付けると、assuranceのテ�
   await installedFixtureWithModules(
     { ...ageFiles, 'test/assurance.test.ts': childOnlyTest },
     async (f) => {
-      const { missed } = ageKeys(f);
       const qualityOnly = expectFailure(keyReport(f, 'src/age.ts', missed));
+      expect(qualityOnly.report.childProcess).toBe(true);
       expect(String(qualityOnly.report.verdict)).toMatch(/^(survived|uncovered)$/);
       expect(qualityOnly.report).not.toHaveProperty('unobserved');
 
@@ -554,9 +554,9 @@ test('Vitestの導入先で、--with-assuranceを付けると、assuranceのテ�
 test('Vitestの導入先で、同じHEADで--keyを2回実行すると、assuranceを外す写しのパスが毎回変わっても、基準の実行は1回だけ走る', async () => {
   const countProbe = `${vitestHeader}import { appendFileSync, readFileSync } from 'node:fs';
 test('count', () => {
-  if (process.cwd().includes('rein-mutation-')) {
+  if (process.env.COUNT_LOG && process.cwd() !== process.env.ORIGINAL_REPO) {
     const unchanged = readFileSync('src/age.ts', 'utf8') === ${JSON.stringify(ageSource)};
-    appendFileSync(process.env.COUNT_LOG ?? '/dev/null', unchanged ? 'baseline\\n' : 'other\\n');
+    appendFileSync(process.env.COUNT_LOG, unchanged ? 'baseline\\n' : 'other\\n');
   }
 });
 `;
@@ -564,20 +564,20 @@ test('count', () => {
     { ...ageFiles, 'test/count.test.ts': countProbe },
     async (f) => {
       const log = join(f.signalsOutsideRepo, 'count.log');
+      const env = { COUNT_LOG: log, ORIGINAL_REPO: f.repo };
       const baselines = () =>
         existsSync(log)
           ? readFileSync(log, 'utf8')
               .split('\n')
               .filter((line) => line === 'baseline').length
           : 0;
-      const { missed } = ageKeys(f);
       for (let round = 0; round < 2; round++) {
-        expectFailure(keyReport(f, 'src/age.ts', missed, { COUNT_LOG: log }));
+        expectFailure(keyReport(f, 'src/age.ts', missed, env));
       }
       expect(baselines()).toBe(1);
       await writeFile(join(f.repo, 'src/extra.txt'), 'extra\n');
       commitFixture(f.repo, 'extra');
-      expectFailure(keyReport(f, 'src/age.ts', missed, { COUNT_LOG: log }));
+      expectFailure(keyReport(f, 'src/age.ts', missed, env));
       expect(baselines()).toBe(2);
     },
   );
