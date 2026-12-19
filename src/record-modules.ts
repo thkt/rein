@@ -248,6 +248,7 @@ function temporaryInput(path: string, temporary: string): string {
 
 async function register(recordDir: string, top: string) {
   mkdirSync(recordDir, { recursive: true });
+  const requiresLoadResult = Bun.semver.order(Bun.version, '1.5.0') < 0;
   const unmockedReadFileSync = readFileSync;
   const unmockedAppendFileSync = appendFileSync;
   const ownerSetByParentProcess = process.env[recordOwnerVariable];
@@ -322,6 +323,9 @@ async function register(recordDir: string, top: string) {
           process.env[recordOwnerVariable] = path;
         }
         record(path);
+        if (!requiresLoadResult) {
+          return undefined;
+        }
         const loader = moduleLoader(path);
         return { contents: unmockedReadFileSync(path, 'utf8'), loader };
       });

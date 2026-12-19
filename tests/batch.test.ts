@@ -115,6 +115,39 @@ for (const { workers, limit } of [
   });
 }
 
+test('Bunの選択と依存記録と明示依存が重なっても、動的importを含む各テストを一度だけ実行する', async () => {
+  const dynamic = `${header}import { appendFileSync } from 'node:fs';
+test('dynamic', async () => {
+  const path = ['..', 'src', 'input.ts'].join('/');
+  expect((await import(path)).value).toBeGreaterThan(0);
+  appendFileSync(process.env.FEEDBACK_TRACE, 'dynamic\\n');
+});\n`;
+  await installedFixture(
+    {
+      ...files,
+      ...tests,
+      'test/state.ts': 'export const state = { used: false };\n',
+      'test/dynamic.test.ts': dynamic,
+      '.rein.json': JSON.stringify({
+        ...config,
+        dependencies: [{ inputs: ['src/input.ts'], tests: ['test/a.test.ts', 'test/c.test.ts'] }],
+      }),
+    },
+    async (f) => {
+      const affected = () =>
+        expectSuccess(run(f, ['run', 'check:affected'], { FEEDBACK_TRACE: feedbackTraceFile(f) }));
+      await writeFile(join(f.repo, 'src/input.ts'), 'export const value = 2;\n');
+      affected();
+      expect(await drainExecutedNames(f)).toEqual([...names, 'dynamic'].toSorted());
+      for (const value of [3, 4]) {
+        await writeFile(join(f.repo, 'src/input.ts'), `export const value = ${value};\n`);
+        const result = affected();
+        expect(await drainExecutedNames(f), result.output).toEqual(['a', 'b', 'c', 'dynamic']);
+      }
+    },
+  );
+});
+
 test('明示依存だけで全qualityが対象なら、該当なしの表示を挟まず全件を実行する', async () => {
   await installedFixture(
     {
