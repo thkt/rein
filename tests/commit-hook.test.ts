@@ -1390,3 +1390,59 @@ for (const kind of ['通常ファイル', 'symlink']) {
     });
   });
 }
+
+test('追跡を外してignoreしたファイルは再作成として拒否しない', async () => {
+  await fixture({ ...feedbackPackage(''), local: 'private' }, async (f) => {
+    git(f.repo, 'rm', '--cached', 'local');
+    await writeFile(join(f.repo, '.gitignore'), 'local\n');
+    git(f.repo, 'add', '.gitignore');
+    expect(runHook(f, 'git commit')).toEqual({ ...noChecks, ran: [f.repo] });
+  });
+});
+
+test('大文字小文字だけの変更をステージしたファイルは再作成として拒否しない', async () => {
+  await fixture({ ...feedbackPackage(''), lower: 'value' }, async (f) => {
+    git(f.repo, 'mv', 'lower', 'LOWER');
+    expect(runHook(f, 'git commit')).toEqual({ ...noChecks, ran: [f.repo] });
+  });
+});
+
+test('ディレクトリをリンクに置き換えたときリンク先のファイルを再作成として拒否しない', async () => {
+  await fixture({ ...feedbackPackage(''), 'a/b': 'old', 'other/b': 'new' }, async (f) => {
+    git(f.repo, 'rm', '-r', 'a');
+    symlinkSync('other', join(f.repo, 'a'));
+    git(f.repo, 'add', 'a');
+    expect(runHook(f, 'git commit')).toEqual({ ...noChecks, ran: [f.repo] });
+  });
+});
+
+test('ディレクトリごと追跡を外しても再作成を子ファイルのパスで拒否する', async () => {
+  await fixture({ ...feedbackPackage(''), 'a/b': 'value' }, async (f) => {
+    git(f.repo, 'rm', '-r', '--cached', 'a');
+    expect(denyOutput(runHook(f, 'git commit').stdout)).toContain('a/b');
+  });
+});
+
+test('無効なパッケージの部分ステージは他のパッケージの事前検査を止めない', async () => {
+  await fixture(
+    { ...feedbackPackage('app'), ...feedbackPackage('off', { commitHook: false }) },
+    async (f) => {
+      await change(f, 'app/change');
+      await writeFile(join(f.repo, 'off/file'), 'one');
+      git(f.repo, 'add', 'off/file');
+      await writeFile(join(f.repo, 'off/file'), 'two');
+      expect(runHook(f, 'git commit')).toEqual({ ...noChecks, ran: [join(f.repo, 'app')] });
+    },
+  );
+});
+
+test('別のパッケージに部分ステージが残っていても事後検査を省かない', async () => {
+  await fixture({ ...feedbackPackage('a'), ...feedbackPackage('b') }, async (f) => {
+    beforeBash(f);
+    commitChange(f, 'a/change');
+    await writeFile(join(f.repo, 'b/file'), 'one');
+    git(f.repo, 'add', 'b/file');
+    await writeFile(join(f.repo, 'b/file'), 'two');
+    expect(afterBash(f).ran).toEqual([join(f.repo, 'a'), join(f.repo, 'b')]);
+  });
+});

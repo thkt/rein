@@ -306,21 +306,6 @@ function touches(paths: Set<string>, directory: string) {
     );
 }
 
-function partiallyStaged(top: string, entry: string) {
-  if (!entry.startsWith('D ')) {
-    return /^[A-Z]{2}/.test(entry);
-  }
-  try {
-    const file = lstatSync(join(top, entry.slice(3)), { throwIfNoEntry: false });
-    return file !== undefined && !file.isDirectory();
-  } catch (error) {
-    if (isRecord(error) && error.code === 'ENOTDIR') {
-      return false;
-    }
-    throw error;
-  }
-}
-
 function checkingDirectories(
   top: string,
   directories: string[],
@@ -331,11 +316,18 @@ function checkingDirectories(
   if (touched === undefined || enabled.every((directory) => touches(touched, directory))) {
     return enabled;
   }
-  const status = gitOutput(top, ['status', '--porcelain=v1', '-z', '--no-renames']);
+  const status = gitOutput(top, [
+    'status',
+    '--porcelain=v1',
+    '-z',
+    '--no-renames',
+    ...(beforeFailures ? ['--untracked-files=all'] : []),
+  ]);
   if (status === undefined) {
     return enabled;
   }
-  for (const entry of status.split('\0')) {
+  const entries = new Set(status.split('\0'));
+  for (const entry of entries) {
     if (entry === '') {
       continue;
     }
@@ -343,7 +335,7 @@ function checkingDirectories(
     touched.add(path);
     if (
       beforeFailures &&
-      partiallyStaged(top, entry) &&
+      (/^[A-Z]{2}/.test(entry) || (entry.startsWith('D ') && entries.has(`?? ${path}`))) &&
       enabled.some((directory) => directory === '.' || path.startsWith(`${directory}/`))
     ) {
       beforeFailures.push(
