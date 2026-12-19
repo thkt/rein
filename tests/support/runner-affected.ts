@@ -75,10 +75,31 @@ export function bunFailedLine(name: string) {
   return `(fail) ${name}`;
 }
 
-export async function fixture(
+type RemoveFixture = (root: string) => Promise<void>;
+
+export function fixture(
   files: Record<string, string>,
   run: (fixture: Fixture) => Promise<void>,
-  remove: (root: string) => Promise<void> = (root) => rm(root, { recursive: true, force: true }),
+  remove?: RemoveFixture,
+) {
+  return withFixtureDirectory(async (f) => {
+    const { repo } = f;
+    for (const [name, body] of Object.entries(files)) {
+      await mkdir(dirname(join(repo, name)), { recursive: true });
+      await writeFile(join(repo, name), body);
+    }
+    git(repo, 'init', '-b', 'main');
+    git(repo, 'config', 'maintenance.auto', 'false');
+    git(repo, 'config', 'gc.auto', '0');
+    git(repo, 'add', '-A');
+    git(repo, 'commit', '-m', 'base');
+    await run(f);
+  }, remove);
+}
+
+export async function withFixtureDirectory(
+  run: (fixture: Fixture) => Promise<void>,
+  remove: RemoveFixture = (root) => rm(root, { recursive: true, force: true }),
 ) {
   const root = await realpath(await mkdtemp(join(tmpdir(), 'runner-affected-')));
   const repo = join(root, 'repo');
@@ -89,15 +110,6 @@ export async function fixture(
     await mkdir(repo);
     await mkdir(runnerTmpdirOutsideRepo);
     await mkdir(signalsOutsideRepo);
-    for (const [name, body] of Object.entries(files)) {
-      await mkdir(dirname(join(repo, name)), { recursive: true });
-      await writeFile(join(repo, name), body);
-    }
-    git(repo, 'init', '-b', 'main');
-    git(repo, 'config', 'maintenance.auto', 'false');
-    git(repo, 'config', 'gc.auto', '0');
-    git(repo, 'add', '-A');
-    git(repo, 'commit', '-m', 'base');
     await run({ repo, runnerTmpdirOutsideRepo, signalsOutsideRepo });
   } catch (error) {
     failure = { error };
