@@ -1,7 +1,6 @@
 import { changesSince } from './git.ts';
 import { detectPackageManager, gitRoot as findGitRoot, packageScripts } from './inspect.ts';
 import assert from 'node:assert/strict';
-import { mkdirSync } from 'node:fs';
 import { basename, join } from 'node:path';
 import { parseArgs } from 'node:util';
 import {
@@ -15,7 +14,7 @@ import {
 import type { ComparisonBase, RuntimeBase } from './changes.ts';
 import { classification } from './classification.ts';
 import { isAssurance, isFile, readConfig } from './config.ts';
-import { callsOperation, verificationPath } from './installed.ts';
+import { callsOperation, executionRuntime, verificationPath, writePlaced } from './installed.ts';
 import type { PackageManager } from './installed.ts';
 import { runVitestTests } from './vitest.ts';
 import { commandRunner, FailureAlreadyReported } from './command.ts';
@@ -46,7 +45,8 @@ delete process.env.REIN_VERIFY_DIR;
 
 function confirmVerification(root: string, operation: 'classification' | 'affected') {
   if (verificationDir !== undefined && verificationDir !== '') {
-    mkdirSync(verificationPath(verificationDir, root, operation), { recursive: true });
+    const directory = verificationPath(verificationDir, root, operation);
+    writePlaced(join(directory, String(process.pid)), JSON.stringify(executionRuntime()));
   }
 }
 

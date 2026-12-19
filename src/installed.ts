@@ -5,6 +5,14 @@ import { sha256 } from './values.ts';
 export const packageManagers = ['bun', 'npm', 'pnpm'] as const;
 export type PackageManager = (typeof packageManagers)[number];
 
+export function executionRuntime() {
+  return {
+    rein: join(import.meta.dir, '../bin/rein'),
+    bun: process.execPath,
+    bunVersion: Bun.version,
+  };
+}
+
 export function verificationPath(
   directory: string,
   root: string,
