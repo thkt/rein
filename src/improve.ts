@@ -534,9 +534,7 @@ function countFindings(source: Record<string, unknown>, items: unknown) {
     assert(nonblank(issue), '指摘の名前が必要です');
     const number = prNumber(pr);
     assert(known.has(number), `収集結果にないPRです: ${number}`);
-    const prs = groups.get(issue) ?? new Set<number>();
-    prs.add(number);
-    groups.set(issue, prs);
+    groups.getOrInsertComputed(issue, () => new Set<number>()).add(number);
   }
   const counted = Array.from(groups, ([issue, prs]) => ({
     issue,

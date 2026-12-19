@@ -10,11 +10,11 @@ const defaults = readConfig(root);
 const paths = ['a', 'b'];
 const quality: [string, string] = ['first.test.ts', 'second.test.ts'];
 const everySubsetOfPaths = [[], ['a'], ['b'], ['a', 'b']];
-const missingRecordOrEverySubset = [undefined, ...everySubsetOfPaths];
+const recordOptions = [undefined, ...everySubsetOfPaths, ['a', 'c', 'd']];
 
 test('記録と明示対応の和集合、記録のない候補、全件へ広げる理由が一致する', async () => {
-  const cases = missingRecordOrEverySubset.flatMap((first) =>
-    missingRecordOrEverySubset.flatMap((second) =>
+  const cases = recordOptions.flatMap((first) =>
+    recordOptions.flatMap((second) =>
       everySubsetOfPaths.flatMap((left) =>
         everySubsetOfPaths.map((right) => [
           { test: quality[0], recorded: first, mapped: left },
@@ -23,7 +23,7 @@ test('記録と明示対応の和集合、記録のない候補、全件へ広�
       ),
     ),
   );
-  expect(cases).toHaveLength(400);
+  expect(cases).toHaveLength(576);
   await Promise.all(
     cases.map(async (rows) => {
       const config = {

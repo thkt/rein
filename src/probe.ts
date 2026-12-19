@@ -147,10 +147,9 @@ function probeTargets(trace: string, fault: ProbeFault | undefined) {
     const event: unknown = JSON.parse(row);
     assertObject(event);
     assert(nonblank(event.site), '起動した行を特定できません');
-    const data = sites.get(event.site) ?? { calls: 0, copy: false };
+    const data = sites.getOrInsertComputed(event.site, () => ({ calls: 0, copy: false }));
     data.calls++;
     data.copy ||= event.copied === true;
-    sites.set(event.site, data);
   }
   const targets: { site: string; fault: ProbeFault }[] = [];
   for (const [site, { calls, copy }] of sites) {

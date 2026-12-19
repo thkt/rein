@@ -134,11 +134,7 @@ type CompiledGlob = { glob: string; regex: RegExp };
 const compiledGlobs = new WeakMap<string[], CompiledGlob[]>();
 
 function globPredicate(path: string, globs: string[]) {
-  let cached = compiledGlobs.get(globs);
-  if (!cached) {
-    cached = [];
-    compiledGlobs.set(globs, cached);
-  }
+  const cached = compiledGlobs.getOrInsertComputed(globs, () => []);
   if (cached.length > globs.length) {
     cached.length = globs.length;
   }
