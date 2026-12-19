@@ -37,6 +37,7 @@ async function reachByImportGraphAndRecords(
   outside: string[],
   inside: string[],
 ) {
+  const qualitySet = new Set(quality);
   const reached = new Map<string, string[]>();
   const assuranceOnly = new Map<string, 'reachedByRecords' | string[]>();
   const resolvedExperimental = context.config.experimental;
@@ -49,7 +50,7 @@ async function reachByImportGraphAndRecords(
     const specs = await context.getRelevantTestSpecifications();
     const files = specs.map((spec) => repoPath(root, spec.moduleId));
     const neitherQualityNorAssurance = files.filter(
-      (file) => !quality.includes(file) && !isAssurance(file, config),
+      (file) => !qualitySet.has(file) && !isAssurance(file, config),
     );
     assert(
       neitherQualityNorAssurance.length === 0,
