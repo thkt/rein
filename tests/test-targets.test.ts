@@ -1,14 +1,11 @@
 import { expect, test } from 'bun:test';
 import { chmod, mkdir, symlink, writeFile } from 'node:fs/promises';
-import { delimiter, dirname, join, resolve } from 'node:path';
+import { delimiter, dirname, join } from 'node:path';
 import { fixture, run, setup, snapshot } from './support/rein-batch.ts';
 import type { Fixture } from './support/rein-batch.ts';
 import { useDefaultTimeout } from './support/default-timeout.ts';
 
 useDefaultTimeout();
-
-const repoModules = resolve(import.meta.dir, '../node_modules');
-const realTools = { tsc: 'typescript/bin/tsc', oxlint: 'oxlint/bin/oxlint' };
 
 const strict = { strict: true, skipLibCheck: true, noEmit: true };
 
@@ -43,10 +40,20 @@ async function binDirectory(f: Fixture) {
   return bin;
 }
 
-async function linkTools(f: Fixture, ...names: (keyof typeof realTools)[]) {
+const bunTools = {
+  tsc: `if [ "$1" = "--showConfig" ] && [ "$2" = "-p" ]; then
+  exec cat "$3"
+fi
+exec bun check --no-script "$@"`,
+  oxlint: 'exec bun lint --no-script "$@"',
+};
+
+async function installBunTools(f: Fixture, ...names: (keyof typeof bunTools)[]) {
   const bin = await binDirectory(f);
   for (const name of names) {
-    await symlink(join(repoModules, realTools[name]), join(bin, name));
+    const path = join(f.runnerTmpdirOutsideRepo, name);
+    await writeFile(path, `#!/bin/sh\n${bunTools[name]}\n`, { mode: 0o755 });
+    await symlink(path, join(bin, name));
   }
 }
 
@@ -115,7 +122,7 @@ const bunFirst = { PATH: [dirname(process.execPath), process.env.PATH].join(deli
 
 test('tsconfigとlintの未指定を示し、tsconfigのexcludeとreferencesから型検査の対象を判定する', async () => {
   await fixture(files, async (f) => {
-    await linkTools(f, 'tsc', 'oxlint');
+    await installBunTools(f, 'tsc');
     expect(report(f, [])).toEqual({
       typecheck: { unchecked: '型検査のtsconfigが指定されていません' },
       lint: { unchecked: 'lintのコマンドが指定されていません' },
@@ -151,7 +158,7 @@ const directoryProject = {
 
 test('ディレクトリを渡したtsconfigは、その下のtsconfig.jsonとして調べ、referencesをそのディレクトリから解決する', async () => {
   await fixture({ ...files, ...directoryProject }, async (f) => {
-    await linkTools(f, 'tsc');
+    await installBunTools(f, 'tsc');
     expect(report(f, ['--tsconfig', 'cfg', '--tsconfig', 'cfg/tsconfig.json'])).toMatchObject({
       typecheck: {
         checker: 'tsc',
@@ -215,11 +222,11 @@ test('tscがなくrunnerがbunでないrepoは、型検査の対象を確かめ�
   );
 });
 
-test('oxlintのignorePatternsに当たるテストのファイルだけを、lintの対象の外として示す', async () => {
+test('bun lintでignorePatternsに当たるテストのファイルだけを、lintの対象の外として示す', async () => {
   await fixture(
     { ...files, '.oxlintrc.json': JSON.stringify({ ignorePatterns: ['tests/e2e/**'] }) },
     async (f) => {
-      await linkTools(f, 'oxlint');
+      await installBunTools(f, 'oxlint');
       expect(
         report(f, ['--linter', 'oxlint', '--lint-path', 'src', '--lint-path', 'tests']),
       ).toMatchObject({ lint: { linter: 'oxlint', outside: ['tests/e2e/b.test.ts'] } });
@@ -339,7 +346,7 @@ test('repoがGitのルートの下にあり、tscとlintの実行ファイルが
     '.oxlintrc.json': JSON.stringify({ ignorePatterns: ['tests/e2e/**'] }),
   };
   await fixture(nested('workspace', inner), async (f) => {
-    await linkTools(f, 'tsc', 'oxlint');
+    await installBunTools(f, 'tsc', 'oxlint');
     expect(
       report(inDirectory(f, 'workspace'), [
         '--tsconfig',
@@ -386,7 +393,7 @@ test('tscとbun checkとlintで調べても、repoのファイルを変えない
       const tsconfigs = ['--tsconfig', 'tsconfig.json', '--tsconfig', 'tsconfig.solution.json'];
       const before = await snapshot(f.repo);
       report(f, [...tsconfigs, ...lintArgs], bunFirst);
-      await linkTools(f, 'tsc', 'oxlint');
+      await installBunTools(f, 'tsc', 'oxlint');
       const withTools = await snapshot(f.repo);
       report(f, [...tsconfigs, ...lintArgs]);
       expect(await snapshot(f.repo)).toEqual(withTools);

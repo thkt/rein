@@ -40,8 +40,6 @@ jobs:
           bun-version: latest
       - run: bun --revision
       - run: bun install --frozen-lockfile --ignore-scripts
-      - run: bun --check
-        if: matrix.name == 'checks'
       - run: bun run check
         if: matrix.name == 'checks'
       - run: bun run typecheck && bun run check:classification && bun run test

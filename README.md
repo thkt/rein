@@ -445,7 +445,11 @@ bun run check
 
 このリポジトリの commit hook を使う場合は、上のシェルからエージェントを起動してください。Bun 1.5 をフルパスで起動しても、hook や子プロセスは `PATH` から Bun を探します。1.4.5 が先に見つかると `bun lint` が失敗し、`bun run mutation` の内蔵型検査も ES2026 を正しく扱えません。
 
-`bun lint --type-aware --max-warnings=0 scripts src tests` で、`.oxlintrc.json` のルールを使って検査します。`bun run typecheck` は TypeScript 7.1.2 で実行します。どちらも `tsconfig.json` の ES2026 を使います。固定版の Bun は Oxlint の `typescript/no-unsafe-class-instance-assignment` に未対応です。Oxlint 本体は導入先の lint 対象を調べる機能のテストで使います。
+`bun run lint` と `bun run typecheck` は Bun 組み込みの型情報付き lint と型検査を使います。どちらも `tsconfig.json` の ES2026 を使います。固定版の Bun は Oxlint の `typescript/no-unsafe-class-instance-assignment` に未対応です。
+
+導入先の検査対象を調べるテストでは、Oxlint と tsc の代わりに `bun lint` と `bun check` を使います。`tsc --showConfig` の出力はテスト用の tsconfig の内容で代用するため、実際の tsc による設定の展開は検証しません。
+
+`bun run test` は `test-timings.json` を読み、時間のかかるテストファイルから4並列で実行します。実行時間を更新するときは `bun test --parallel=4 --timings=./test-timings.json --update-timings ./tests` を実行します。
 
 組み込みの `bun lint` には Bun 1.5 が必要です。CI では固定版で全検査を実行し、最新安定版でも型検査、テストの分類と実行を確認します。導入先の最低バージョンは Bun 1.4.5 です。
 

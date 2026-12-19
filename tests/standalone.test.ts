@@ -1,4 +1,4 @@
-import fc from 'fast-check';
+import * as fc from 'fast-check';
 import { expect, test } from 'bun:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
@@ -119,9 +119,9 @@ test('変更履歴の最新リリースとプラグインとCLIの版が一致�
   expect(latest).toBe(`## ${pluginManifest().version}`);
 });
 
-test('版の比較は数値3組の順に従い、接尾辞を無視して不明な版を拒否する', () => {
+test('版の比較は数値3組の順に従い、接尾辞を無視して不明な版を拒否する', async () => {
   const part = fc.integer({ min: 0, max: 999 });
-  fc.assert(
+  await fc.assert(
     fc.property(part, part, part, part, part, part, (a, b, c, x, y, z) => {
       const minimum = [x, y, z].join('.');
       expect(versionAtLeast([a, b, c].join('.'), minimum)).toBe(
