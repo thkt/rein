@@ -4,7 +4,13 @@ import { spawnSync } from 'node:child_process';
 import { appendFile, mkdir, readdir, rename, rm, symlink, writeFile } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import { mutatorVersion, skillSetup as setup } from './support/rein-skill.ts';
-import { baseEnv, commitFixture, fixture, git } from './support/runner-affected.ts';
+import {
+  baseEnv,
+  commitFixture,
+  fixture,
+  git,
+  reusableFixture,
+} from './support/runner-affected.ts';
 import type { Fixture } from './support/runner-affected.ts';
 import { expectFailure, expectSuccess } from './support/command-exit.ts';
 import assert from 'node:assert/strict';
@@ -108,8 +114,10 @@ const configuredFixture: typeof fixture = (initialFiles, body) =>
     return body(f);
   });
 
+const vitestFixture = reusableFixture(configuredFixture, files);
+
 test('Vitestは--baseで指定した比較元からの変更で、届くqualityを選ぶ', async () => {
-  await configuredFixture(files, async (f) => {
+  await vitestFixture(async (f) => {
     await writeFile(join(f.repo, 'src/shared.ts'), 'export const value = 2;\n');
     commitFixture(f.repo, 'sharedを変える');
     const comparedToMainAtCurrentCommit = expectFailure(await runAffected(f, baseEnv(f), []));
@@ -136,7 +144,7 @@ test('Vitestは--baseで指定した比較元からの変更で、届くquality�
 }, 120000);
 
 test('Vitestは、設定や外側のscriptから引き継いだnpm_config_baseだけでは止めず、引数のない実行と同じqualityを選ぶ', async () => {
-  await configuredFixture(files, async (f) => {
+  await vitestFixture(async (f) => {
     await writeFile(join(f.repo, 'src/shared.ts'), 'export const value = 3;\n');
     const inherited = expectSuccess(
       await runAffected(f, { ...baseEnv(f), npm_config_base: 'true' }, []),
@@ -257,7 +265,7 @@ test('repoとassuranceのパスにglobの記号があっても、--excludeのglo
 }, 120000);
 
 test('Vitestの到達先が0件なら対応付けのある入力は指定先だけ、ない入力は全qualityを選ぶ', async () => {
-  await configuredFixture(files, async (f) => {
+  await vitestFixture(async (f) => {
     await writeFile(join(f.repo, 'data/mapped.json'), '{"value":2}\n');
     const { output, ran } = await affected(f);
     expect(ran, output).toEqual(['data']);
@@ -387,7 +395,7 @@ test('VitestはignoredChangesに当たる変更がimportでqualityに届くな�
 }, 120000);
 
 test('Vitestは壊し方の記録ファイルだけの変更なら、ignoredChangesに書かなくても、テストを実行せず終了0で終える', async () => {
-  await configuredFixture(files, async (f) => {
+  await vitestFixture(async (f) => {
     await writeFile(
       join(f.repo, 'mutator.accepted.json'),
       JSON.stringify({ k1x2y3: { reason: '理由' } }),
@@ -469,7 +477,7 @@ test('Vitestは明示依存で届くpnpm-lock.yamlの変更でも全qualityへ�
 }, 120000);
 
 test('Vitestは明示依存で届く入力でも、削除されていれば全qualityへ広げる', async () => {
-  await configuredFixture(files, async (f) => {
+  await vitestFixture(async (f) => {
     await rm(join(f.repo, 'data/mapped.json'));
     const { output, ran } = await affected(f);
     expect(ran, output).toEqual(['data', 'explicit', 'imported', 'unrelated']);
@@ -484,7 +492,7 @@ const assuranceNotice =
   'assuranceのテストファイルは、このコマンドの実行対象に選びません。全体checkとCIで実行します: test/assurance.test.ts';
 
 test('Vitestはassuranceのテストファイルの変更を全qualityへ広げず、届かない他の変更だけを全件の理由にする', async () => {
-  await configuredFixture(files, async (f) => {
+  await vitestFixture(async (f) => {
     await writeFile(join(f.repo, 'test/assurance.test.ts'), `${files['test/assurance.test.ts']}\n`);
     const only = await affected(f);
     expect(only.ran, only.output).toEqual([]);
@@ -510,7 +518,7 @@ test('Vitestはassuranceのテストファイルの変更を全qualityへ広げ�
 }, 120000);
 
 test('Vitestはどのテストにも届かない未追跡のファイルを未追跡の理由として表示し、扱い方を案内する', async () => {
-  await configuredFixture(files, async (f) => {
+  await vitestFixture(async (f) => {
     await writeFile(join(f.repo, 'debug.har'), '{}\n');
     const { output, ran } = await affected(f);
     expect(ran, output).toEqual(['data', 'explicit', 'imported', 'unrelated']);
@@ -878,7 +886,7 @@ const changeOrphan = (f: Fixture) => () =>
   writeFile(join(f.repo, 'src/orphan.ts'), 'export const orphan = 2;\n');
 
 test('Vitestを動かすNode.jsの版が変われば、同じ内容でも全件の成功記録を再利用しない', async () => {
-  await configuredFixture(files, async (f) => {
+  await vitestFixture(async (f) => {
     await commitOnBranch(f, changeOrphan(f));
     const bin = join(f.runnerTmpdirOutsideRepo, 'bin');
     await mkdir(bin);
@@ -937,7 +945,7 @@ test('switchable', () => {
 `;
 
 test('Vitestは全件の実行の後に比較元との分岐点が変わったら、同じ中身の届かない変更を全件の理由にする', async () => {
-  await configuredFixture(files, async (f) => {
+  await vitestFixture(async (f) => {
     await commitOnBranch(f, changeOrphan(f));
     expect((await affected(f)).ran).toEqual(allQuality);
 
@@ -956,7 +964,7 @@ const verifiedFile = (f: Fixture) => join(f.repo, '.rein-records/verified.json')
 const passedSelection = '選択したqualityが成功しました。全体checkの成功ではありません';
 
 test('Vitestは全件の実行が成功した後に確かめた中身を記録できなくても、警告の行と成功の行を出して終了0で終える', async () => {
-  await configuredFixture(files, async (f) => {
+  await vitestFixture(async (f) => {
     await commitOnBranch(f, changeOrphan(f));
     await mkdir(verifiedFile(f), { recursive: true });
     const result = await affected(f);
@@ -1106,7 +1114,7 @@ test('env', () => {
 }, 120000);
 
 test('Vitestは変更なしでもassuranceだけの変更でも、REIN_FULL=1ならqualityだけを全件実行する', async () => {
-  await configuredFixture(files, async (f) => {
+  await vitestFixture(async (f) => {
     const checkFull = async () => {
       const result = expectSuccess(await runAffected(f, fullEnv(f)));
       expect(fullReasonLine(result.output)).toBe(fullReason);

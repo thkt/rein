@@ -21,7 +21,7 @@ import {
   run,
 } from './support/rein-batch.ts';
 
-import { commitFixture, git, bunPassedLine } from './support/runner-affected.ts';
+import { commitFixture, git, bunPassedLine, reusableFixture } from './support/runner-affected.ts';
 import { expectFailure, expectSuccess } from './support/command-exit.ts';
 import { useDefaultTimeout } from './support/default-timeout.ts';
 
@@ -46,13 +46,15 @@ test('imported', () => { console.log('IMPORT_RAN'); expect(value).toBeGreaterTha
 test('file', () => { console.log('FILE_RAN'); expect(readFileSync(['data', 'value.json'].join('/'), 'utf8')).toContain('value'); });\n`,
 };
 
+const selectionFixture = reusableFixture(installedFixture, selection);
+
 function expectNoUnrelated(output: string) {
   expect(output).not.toContain('UNRELATED_RAN');
   expect(output).not.toContain('quality全件の理由:');
 }
 
 test('CLAUDECODE=1でも、importでつながるqualityだけを実行する', async () => {
-  await installedFixture(selection, async (f) => {
+  await selectionFixture(async (f) => {
     await recordEveryQuality(f, 'quality全件の理由: 未追跡: seed.txt', environment);
     await writeFile(join(f.repo, 'src/imported.ts'), 'export const value = 2;\n');
     const result = expectSuccess(run(f, ['run', 'check:affected'], environment));
@@ -68,7 +70,7 @@ for (const [name, env] of [
   ['CLAUDECODE=1', environment],
 ] as const) {
   test(`${name}で、importでつながるqualityがなくても、明示依存のqualityだけを実行して成功する`, async () => {
-    await installedFixture(selection, async (f) => {
+    await selectionFixture(async (f) => {
       await recordEveryQuality(f, 'quality全件の理由: 未追跡: seed.txt', env);
       await writeFile(join(f.repo, 'data/value.json'), '{"value":2}\n');
       const result = expectSuccess(run(f, ['run', 'check:affected'], env));
@@ -257,7 +259,7 @@ test('導入したブランチでも、--baseとREIN_BASEで関連qualityだけ�
 }, 60000);
 
 test('空の比較元、存在しない参照、除外やオプションの指定は収集前に拒否する', async () => {
-  await installedFixture(selection, async (f) => {
+  await selectionFixture(async (f) => {
     await writeFile(join(f.repo, 'src/imported.ts'), 'export const value = 2;\n');
     for (const [args, env, message] of [
       [[], { REIN_BASE: '' }, 'REIN_BASEには参照を指定してください'],
@@ -339,7 +341,7 @@ test('check:affectedはヘルプと未対応のオプションで収集、prepar
 });
 
 test('check:affectedは位置引数を無視し、最後の--baseを使う', async () => {
-  await installedFixture(selection, async (f) => {
+  await selectionFixture(async (f) => {
     await recordEveryQuality(f, 'quality全件の理由: 未追跡: seed.txt', {});
     await writeFile(join(f.repo, 'src/imported.ts'), 'export const value = 2;\n');
     const rejected = expectFailure(
@@ -376,7 +378,7 @@ test('check:affectedは位置引数を無視し、最後の--baseを使う', asy
 }, 60000);
 
 test('--baseは、commitの文で指す参照（:/<文>）もcommitとして読む', async () => {
-  await installedFixture(selection, async (f) => {
+  await selectionFixture(async (f) => {
     await writeFile(join(f.repo, 'src/imported.ts'), 'export const value = 2;\n');
     const result = expectSuccess(run(f, ['run', 'check:affected', '--base', ':/configured']));
     expect(result.output).toContain('比較元: :/configured（実行時の指定）');
@@ -384,7 +386,7 @@ test('--baseは、commitの文で指す参照（:/<文>）もcommitとして読�
 }, 60000);
 
 test('--baseの参照とHEADに分岐点がなければ、参照を示して止まる', async () => {
-  await installedFixture(selection, async (f) => {
+  await selectionFixture(async (f) => {
     const branchSharingNoHistoryAsInShallowClone = 'unrelated';
     git(f.repo, 'checkout', '-q', '--orphan', branchSharingNoHistoryAsInShallowClone);
     commitFixture(f.repo, 'unrelated');
@@ -507,7 +509,7 @@ test('変更なしでもassuranceだけの変更でも、REIN_FULL=1ならqualit
 }, 60000);
 
 test('REIN_FULLの不正値は収集前に拒否し、空白だけなら部分選択する', async () => {
-  await installedFixture(selection, async (f) => {
+  await selectionFixture(async (f) => {
     await recordEveryQuality(f, 'quality全件の理由: 未追跡: seed.txt');
     await writeFile(join(f.repo, 'src/imported.ts'), 'export const value = 2;\n');
     for (const value of ['true', '0', 'yes']) {

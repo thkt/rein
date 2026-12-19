@@ -1,10 +1,16 @@
 import { expect, test } from 'bun:test';
 import { spawnSync } from 'node:child_process';
 import { existsSync, mkdtempSync, readdirSync, rmSync } from 'node:fs';
+import { readlink, symlink } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { readConfig } from '../src/config.ts';
-import { envWithoutOuterRecorder, fixture } from './support/runner-affected.ts';
+import {
+  envWithoutOuterRecorder,
+  fixture,
+  git,
+  reusableFixture,
+} from './support/runner-affected.ts';
 import { useDefaultTimeout } from './support/default-timeout.ts';
 
 useDefaultTimeout();
@@ -160,4 +166,30 @@ test('fixtureの後片付けが一時ディレクトリを消すと、本体が�
   } finally {
     rmSync(root, { recursive: true, force: true });
   }
+});
+
+const linkedFixture = reusableFixture(
+  (files, body) =>
+    fixture(files, async (f) => {
+      await symlink('a.txt', join(f.repo, 'link'));
+      await body(f);
+    }),
+  { 'a.txt': 'initial' },
+);
+
+const copyTest = '複製したリポジトリはGitの自動保守を無効にし、相対リンクの参照先を保つ';
+
+test(copyTest, async () => {
+  await linkedFixture(async ({ repo }) => {
+    expect(git(repo, 'config', '--local', 'maintenance.auto')).toBe('false');
+    expect(git(repo, 'config', '--local', 'gc.auto')).toBe('0');
+    expect(await readlink(join(repo, 'link'))).toBe('a.txt');
+  });
+});
+
+test('複製元と複製先の一時ディレクトリをテスト終了後に残さない', () => {
+  const { result, left } = runInOwnTmpdir(['-t', exactName(copyTest), import.meta.path]);
+  expect(result.status, result.stdout + result.stderr).toBe(0);
+  expect(result.stdout + result.stderr).toMatch(/^ 1 pass$/m);
+  expect(startingWith(left, 'runner-affected-', 'rein-template-')).toEqual([]);
 });
