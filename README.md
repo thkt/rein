@@ -332,7 +332,9 @@ rein improve faults faults.json --review --compare "$dir/before.json" 2> "$dir/a
 
 プラグインは、`Bash`の前に動く`PreToolUse` hook と、`Bash`の後に動く`PostToolUse`と`PostToolUseFailure`の hook を同梱しています。3 つとも同じスクリプトです。プラグインを有効にし、repo に`.rein.json`があれば、hook は既定で動きます。
 
-次の表で Git を直接呼び出す例では、commit の直前に対象の Git worktree を特定し、変更のあるディレクトリで `check:feedback` を実行します。失敗すると commit を止め、診断をエージェントへ返します。部分的にステージした場合、検査した作業ツリーと commit の内容は異なることがあります。
+次の表で Git を直接呼び出す例では、commit の直前に対象の Git worktree を特定し、変更のあるディレクトリで `check:feedback` を実行します。失敗すると commit を止め、診断をエージェントへ返します。
+
+事前 hook は、検査対象の同じファイルにステージ済みと未ステージの変更がある場合や、削除をステージしたパスに Git が未追跡として表示するファイルが残っている場合、パスを示して commit を止めます。コマンド実行前に判定するため、`git commit -a` や `git add … && git commit` でも止まります。`git diff` と `git diff --cached` で差分を確認し、ステージと作業ツリーの内容を揃えてから commit を単独で実行してください。submodule の参照をステージした場合は、その中の未追跡ファイルなども Git が同じパスの変更として報告するため、submodule 内の差分も確認してください。別ファイルの未ステージ変更は検査に含まれるため、検査した内容と commit の内容が異なる場合があります。
 
 | Home Repo で実行するコマンド | 検査する worktree |
 | --- | --- |

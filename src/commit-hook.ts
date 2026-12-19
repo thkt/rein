@@ -239,7 +239,7 @@ function checkBeforeCommit(
   failures: string[],
   notices: string[],
 ) {
-  const checking = checkingDirectories(top, directories, new Set());
+  const checking = checkingDirectories(top, directories, new Set(), failures);
   const print =
     session !== undefined && checking.length > 0
       ? guarded(notices, () => fingerprint(top))
@@ -306,18 +306,42 @@ function touches(paths: Set<string>, directory: string) {
     );
 }
 
-function checkingDirectories(top: string, directories: string[], touched: Set<string> | undefined) {
+function checkingDirectories(
+  top: string,
+  directories: string[],
+  touched: Set<string> | undefined,
+  beforeFailures?: string[],
+) {
   const enabled = directories.filter((directory) => hookEnabled(top, directory));
   if (touched === undefined || enabled.every((directory) => touches(touched, directory))) {
     return enabled;
   }
-  const status = gitOutput(top, ['status', '--porcelain=v1', '-z', '--no-renames']);
+  const status = gitOutput(top, [
+    'status',
+    '--porcelain=v1',
+    '-z',
+    '--no-renames',
+    ...(beforeFailures ? ['--untracked-files=all'] : []),
+  ]);
   if (status === undefined) {
     return enabled;
   }
-  for (const entry of status.split('\0')) {
-    if (entry !== '') {
-      touched.add(entry.slice(3));
+  const entries = new Set(status.split('\0'));
+  for (const entry of entries) {
+    if (entry === '') {
+      continue;
+    }
+    const path = entry.slice(3);
+    touched.add(path);
+    if (
+      beforeFailures &&
+      (/^[A-Z]{2}/.test(entry) || (entry.startsWith('D ') && entries.has(`?? ${path}`))) &&
+      enabled.some((directory) => directory === '.' || path.startsWith(`${directory}/`))
+    ) {
+      beforeFailures.push(
+        `ステージと作業ツリーの内容が異なります: ${JSON.stringify(path)}。差分を確認し、両者を揃えてからcommitを単独で実行してください`,
+      );
+      return [];
     }
   }
   return enabled.filter((directory) => touches(touched, directory));
