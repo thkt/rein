@@ -1,10 +1,22 @@
 import { expect, test } from 'bun:test';
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { spawnSync } from 'node:child_process';
+import {
+  chmodSync,
+  readdirSync,
+  existsSync,
+  symlinkSync,
+  mkdirSync,
+  mkdtempSync,
+  realpathSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs';
 import { readFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import type { Run } from '../src/command.ts';
 import { readConfig } from '../src/config.ts';
+import { checkFaults } from '../src/faults.ts';
 import { bunTestCopies, judgeInCopy } from '../src/mutation-copy.ts';
 import { commitFixture, fixture, git } from './support/runner-affected.ts';
 import { useDefaultTimeout } from './support/default-timeout.ts';
@@ -94,3 +106,170 @@ async function cancelledAfter(results: (typeof passed)[]) {
     rmSync(repo, { recursive: true, force: true });
   }
 }
+
+test('通常版と故障版のprepareとテストが書き換えた依存を次の写しに残さない', async () => {
+  const files = {
+    '.gitignore': 'node_modules/\n',
+    'package.json': '{"workspaces":["packages/*"]}',
+    'packages/lib/package.json': '{}',
+    'src.ts': 'export const value = 1;',
+    '.rein.json': JSON.stringify({
+      runner: 'bun',
+      testGlobs: ['*.test.ts'],
+      prepare: [process.execPath, 'prepare.ts'],
+    }),
+    'prepare.ts': `import {readFileSync,writeFileSync,statSync} from 'node:fs';
+if ((statSync('node_modules').mode & 0o777) !== 0o711) throw Error('mode');
+for (const path of ['node_modules/pkg/value', 'node_modules/lib/node_modules/dep']) {
+  if (readFileSync(path, 'utf8') !== 'original') throw Error(path);
+  writeFileSync(path, 'prepared');
+}`,
+    'value.test.ts': `import {test,expect} from 'bun:test';
+import {readFileSync,writeFileSync} from 'node:fs';
+import {value} from './src';
+test('value', () => {
+  for (const path of ['node_modules/pkg/value', 'node_modules/lib/node_modules/dep']) {
+    expect(readFileSync(path, 'utf8')).toBe('prepared');
+    writeFileSync(path, 'tested');
+  }
+  expect(readFileSync('untracked', 'utf8')).toBe('new');
+  expect(value).toBe(2);
+});`,
+    'plan.json': JSON.stringify({
+      test: ['value.test.ts'],
+      module: 'src.ts',
+      faults: [
+        { from: '2', to: '3' },
+        { from: '2', to: '4' },
+      ],
+    }),
+  };
+  await fixture(files, async ({ repo }) => {
+    const modules = join(repo, 'node_modules');
+    mkdirSync(join(modules, 'pkg'), { recursive: true });
+    chmodSync(modules, 0o711);
+    mkdirSync(join(repo, 'packages/lib/node_modules'));
+    symlinkSync('../packages/lib', join(modules, 'lib'));
+    for (let i = 0; i < 12; i++) {
+      writeFileSync(join(modules, String(i)), 'file');
+    }
+    const paths = [join(modules, 'pkg/value'), join(modules, 'lib/node_modules/dep')];
+    for (const path of paths) {
+      writeFileSync(path, 'original');
+    }
+    writeFileSync(join(repo, 'src.ts'), 'export const value = 2;');
+    writeFileSync(join(repo, 'untracked'), 'new');
+    const { results } = await checkFaults(repo, 'plan.json', undefined, 'review');
+    expect(results).toMatchObject([
+      { after: [{ failed: ['value'] }] },
+      { after: [{ failed: ['value'] }] },
+    ]);
+    for (const path of paths) {
+      expect(await readFile(path, 'utf8')).toBe('original');
+    }
+  });
+});
+
+test('写しで失敗または取消が起きたら一時ディレクトリを片付ける', async () => {
+  await fixture({ 'package.json': '{}' }, async ({ repo }) => {
+    const withCopy = bunTestCopies(repo);
+    for (const cancel of [false, true]) {
+      let temporary = '';
+      const result = withCopy(async (copy) => {
+        temporary = dirname(copy.root);
+        if (cancel) {
+          process.kill(process.pid, 'SIGTERM');
+          return;
+        }
+        throw new Error('failed');
+      });
+      await expect(result).rejects.toThrow(cancel ? 'SIGTERM' : 'failed');
+      expect(temporary).not.toBe('');
+      expect(existsSync(temporary)).toBe(false);
+    }
+  });
+});
+
+test('reviewのテスト中に取り消すと次の故障へ進まず写しを片付ける', async () => {
+  await fixture(
+    {
+      '.rein.json': '{"runner":"bun","testGlobs":["*.test.ts"]}',
+      'src.ts': 'export const value = 1;',
+      'plan.json': JSON.stringify({
+        test: ['cancel.test.ts'],
+        module: 'src.ts',
+        faults: [
+          { from: '1', to: '2' },
+          { from: '1', to: '3' },
+        ],
+      }),
+      'cancel.test.ts': `import {test} from 'bun:test';
+import {appendFileSync} from 'node:fs';
+test('cancel', () => {
+  appendFileSync(process.env.RUN_LOG, 'x');
+  process.kill(Number(process.env.REVIEW_PID), 'SIGTERM');
+});`,
+    },
+    async (f) => {
+      const log = join(f.signalsOutsideRepo, 'runs');
+      const result = spawnSync(
+        process.execPath,
+        [
+          '-e',
+          `
+      import {checkFaults} from './src/faults.ts';
+      process.env.REVIEW_PID = String(process.pid);
+      await checkFaults(process.argv[1], 'plan.json', undefined, 'review');
+    `,
+          f.repo,
+        ],
+        {
+          cwd: join(import.meta.dir, '..'),
+          env: { ...process.env, TMPDIR: f.runnerTmpdirOutsideRepo, RUN_LOG: log },
+          encoding: 'utf8',
+        },
+      );
+      expect(result.status, result.stderr).toBe(1);
+      expect(result.stderr).toContain('検査失敗または取消: SIGTERM');
+      expect(await readFile(log, 'utf8')).toBe('x');
+      expect(readdirSync(f.runnerTmpdirOutsideRepo)).toEqual([]);
+    },
+  );
+});
+
+test.skipIf(process.platform !== 'darwin' || process.getuid?.() === 0)(
+  '並行コピーの一部が失敗したら他の依存のコピーも終えてから写しを消す',
+  async () => {
+    await fixture({ 'package.json': '{}', '.gitignore': 'node_modules/' }, async (f) => {
+      const modules = join(f.repo, 'node_modules');
+      mkdirSync(modules);
+      writeFileSync(join(modules, '000'), 'denied', { mode: 0 });
+      for (let i = 0; i < 100; i++) {
+        mkdirSync(join(modules, 'pkg' + i));
+        writeFileSync(join(modules, 'pkg' + i, 'index.js'), 'ok');
+      }
+      const result = spawnSync(
+        process.execPath,
+        [
+          '-e',
+          `
+      import {bunTestCopies} from './src/mutation-copy.ts';
+      await bunTestCopies(process.argv[1])(async () => {}).catch(error => {
+        console.error(error.message);
+        process.exitCode = 1;
+      });
+    `,
+          f.repo,
+        ],
+        {
+          cwd: join(import.meta.dir, '..'),
+          env: { ...process.env, TMPDIR: f.runnerTmpdirOutsideRepo },
+          encoding: 'utf8',
+        },
+      );
+      expect(result.status, result.stderr).toBe(1);
+      expect(result.stderr).toContain('EACCES');
+      expect(readdirSync(f.runnerTmpdirOutsideRepo)).toEqual([]);
+    });
+  },
+);
