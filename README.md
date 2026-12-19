@@ -449,8 +449,6 @@ bun run check
 
 導入先の検査対象を調べるテストでは、Oxlint と tsc の代わりに `bun lint` と `bun check` を使います。`tsc --showConfig` の出力はテスト用の tsconfig の内容で代用するため、実際の tsc による設定の展開は検証しません。
 
-`bun run test` は `test-timings.json` を読み、時間のかかるテストファイルから4並列で実行します。実行時間を更新するときは `bun test --parallel=4 --timings=./test-timings.json --update-timings ./tests` を実行します。
-
 組み込みの `bun lint` には Bun 1.5 が必要です。CI では固定版で全検査を実行し、最新安定版でも型検査、テストの分類と実行を確認します。導入先の最低バージョンは Bun 1.4.5 です。
 
 CI は Lean でモデル上の定理を検査します。Quint は依存記録の実行例を最大 12 ステップ、計 20,000 回調べます。TypeScript との対応は手作業で確認します。[モデルごとの仮定・保証と実装テスト](docs/proofs.md)を参照してください。

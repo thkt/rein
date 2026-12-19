@@ -6,7 +6,7 @@
   "exports": "./src/index.ts",
   "packageManager": "bun@1.5.0",
   "scripts": {
-    "test": "bun test --parallel=4 --timings=./test-timings.json ./tests",
+    "test": "bun test --parallel=4 ./tests",
     "lint": "bun lint --no-script --type-aware --max-warnings=0 scripts src tests",
     "typecheck": "bun check --no-script",
     "format": "bun fmt scripts src tests",
