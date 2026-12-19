@@ -447,7 +447,7 @@ bun run check
 
 このリポジトリの commit hook を使う場合は、上のシェルからエージェントを起動してください。Bun 1.5 をフルパスで起動しても、hook や子プロセスは `PATH` から Bun を探します。1.4.5 が先に見つかると `bun lint` が失敗します。
 
-`bun run lint` と `bun run typecheck` は Bun 組み込みの型情報付き lint と型検査を使います。`tsconfig.json` の `target` と `lib` は ESNext です。固定版の Bun は Oxlint の `typescript/no-unsafe-class-instance-assignment` に未対応です。
+`bun run lint` と `bun run typecheck` は Bun 組み込みの型情報付き lint と型検査を使います。Bun 1.5 の型検査は前回の結果を再利用します。全ファイルを検査し直すには `bun run typecheck --force` を実行します。`tsconfig.json` の `target` と `lib` は ESNext です。固定版の Bun は Oxlint の `typescript/no-unsafe-class-instance-assignment` に未対応です。
 
 導入先の検査対象を調べるテストでは、Oxlint と tsc の代わりに `bun lint` と `bun check` を使います。`tsc --showConfig` の出力はテスト用の tsconfig の内容で代用するため、実際の tsc による設定の展開は検証しません。
 
