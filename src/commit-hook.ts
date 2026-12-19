@@ -239,7 +239,7 @@ function checkBeforeCommit(
   failures: string[],
   notices: string[],
 ) {
-  const checking = checkingDirectories(top, directories, new Set());
+  const checking = checkingDirectories(top, directories, new Set(), failures);
   const print =
     session !== undefined && checking.length > 0
       ? guarded(notices, () => fingerprint(top))
@@ -306,7 +306,27 @@ function touches(paths: Set<string>, directory: string) {
     );
 }
 
-function checkingDirectories(top: string, directories: string[], touched: Set<string> | undefined) {
+function partiallyStaged(top: string, entry: string) {
+  if (!entry.startsWith('D ')) {
+    return /^[A-Z]{2}/.test(entry);
+  }
+  try {
+    const file = lstatSync(join(top, entry.slice(3)), { throwIfNoEntry: false });
+    return file !== undefined && !file.isDirectory();
+  } catch (error) {
+    if (isRecord(error) && error.code === 'ENOTDIR') {
+      return false;
+    }
+    throw error;
+  }
+}
+
+function checkingDirectories(
+  top: string,
+  directories: string[],
+  touched: Set<string> | undefined,
+  beforeFailures?: string[],
+) {
   const enabled = directories.filter((directory) => hookEnabled(top, directory));
   if (touched === undefined || enabled.every((directory) => touches(touched, directory))) {
     return enabled;
@@ -316,8 +336,20 @@ function checkingDirectories(top: string, directories: string[], touched: Set<st
     return enabled;
   }
   for (const entry of status.split('\0')) {
-    if (entry !== '') {
-      touched.add(entry.slice(3));
+    if (entry === '') {
+      continue;
+    }
+    const path = entry.slice(3);
+    touched.add(path);
+    if (
+      beforeFailures &&
+      partiallyStaged(top, entry) &&
+      enabled.some((directory) => directory === '.' || path.startsWith(`${directory}/`))
+    ) {
+      beforeFailures.push(
+        `ステージと作業ツリーの内容が異なります: ${JSON.stringify(path)}。差分を確認し、両者を揃えてからcommitを単独で実行してください`,
+      );
+      return [];
     }
   }
   return enabled.filter((directory) => touches(touched, directory));
