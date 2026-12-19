@@ -273,3 +273,53 @@ test.skipIf(process.platform !== 'darwin' || process.getuid?.() === 0)(
     });
   },
 );
+
+for (const sync of [true, false]) {
+  test.skipIf(!sync && process.platform !== 'darwin')(
+    `${sync ? '同期' : '並行'}コピー中の取消では本体を開始せず写しを消して非ゼロで終わる`,
+    async () => {
+      await fixture({ 'package.json': '{}', '.gitignore': 'node_modules/' }, async (f) => {
+        const modules = join(f.repo, 'node_modules');
+        mkdirSync(modules);
+        if (sync) {
+          mkdirSync(join(modules, '.bun'));
+        }
+        for (let i = 0; i < 512; i++) {
+          writeFileSync(join(modules, String(i)), 'file');
+        }
+        const child = Bun.spawn(
+          [
+            process.execPath,
+            '-e',
+            `
+          import { bunTestCopies } from './src/mutation-copy.ts';
+          await bunTestCopies(process.argv[1])(async () => console.log('started'));
+        `,
+            f.repo,
+          ],
+          {
+            cwd: join(import.meta.dir, '..'),
+            env: { ...process.env, TMPDIR: f.runnerTmpdirOutsideRepo },
+            stdout: 'pipe',
+            stderr: 'pipe',
+            timeout: 15000,
+          },
+        );
+        const copied = new Bun.Glob('rein-mutation-*/repo/node_modules/*');
+        while (child.exitCode === null && child.signalCode === null) {
+          if (copied.scanSync(f.runnerTmpdirOutsideRepo).next().done !== true) {
+            child.kill('SIGTERM');
+            break;
+          }
+          await Bun.sleep(1);
+        }
+        const code = await child.exited;
+        const stderr = await new Response(child.stderr).text();
+        expect(code, stderr).toBe(1);
+        expect(stderr).toContain('検査失敗または取消: SIGTERM');
+        expect(await new Response(child.stdout).text()).toBe('');
+        expect(readdirSync(f.runnerTmpdirOutsideRepo)).toEqual([]);
+      });
+    },
+  );
+}

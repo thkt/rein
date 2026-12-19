@@ -349,6 +349,7 @@ export function bunTestCopies(root: string) {
     const cancellation = watchCancellation();
     try {
       return await withCopy(async (copy) => {
+        await signalsArrivedDuringSyncWorkDelivered();
         cancellation.assertNotCancelled();
         return body(copy);
       });
