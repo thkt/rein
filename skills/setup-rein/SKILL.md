@@ -3,7 +3,7 @@ name: setup-rein
 description: JS／TSのpackageにreinの静的検査と関連テストを導入・更新する。
 ---
 
-エージェントとCIでBun 1.4.5以上がPATHにあることを確認する。commit hookはbunがなければ警告して検査を省く。Vitestとそのmutatorにはプロジェクトのnodeを使う。
+エージェントとCIでBun 1.5.0以上がPATHにあることを確認する。commit hookはbunがなければ警告して検査を省く。Vitestとそのmutatorにはプロジェクトのnodeを使う。
 
 対象ごとに指示・差分・通常check・CIを確認する。単独利用なら合意したコミットの github:thkt/rein#<SHA> を開発依存に固定して対象の node_modules/.bin を PATH の先頭に置く。Home Repo なら共有 checkout の bin を PATH に追加する。CI でも同じ版を用意する。対象の package で `rein setup inspect --repo "$PWD"` を実行する。各操作は `rein setup --help` を参照。
 

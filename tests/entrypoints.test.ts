@@ -502,7 +502,7 @@ test('共有のruntime.tsは起動先のpackageManagerと親のlockfileから再
 test('共有のruntime.tsは対象に実行部を置かずBunテストの依存記録を対象に保存する', async () => {
   await fixture(
     {
-      'package.json': JSON.stringify({ packageManager: 'bun@1.4.5' }),
+      'package.json': JSON.stringify({ packageManager: 'bun@1.5.0' }),
       '.rein.json': JSON.stringify({
         runner: 'bun',
         base: 'main',

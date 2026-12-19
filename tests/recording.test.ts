@@ -347,25 +347,22 @@ test('空白を含むパスのrepoでも共有の記録器で依存を保存す�
   );
 });
 
-test.if(Bun.semver.order(Bun.version, '1.5.0') >= 0)(
-  '記録器はBunのtext指定を保ち、ソースを文字列で読んだテストを選ぶ',
-  async () => {
-    await installedFixture(
-      {
-        ...files,
-        'test/a.test.ts': `${header}import source from '../src/input.ts' with { type: 'text' };
+test('記録器はBunのtext指定を保ち、ソースを文字列で読んだテストを選ぶ', async () => {
+  await installedFixture(
+    {
+      ...files,
+      'test/a.test.ts': `${header}import source from '../src/input.ts' with { type: 'text' };
 test('source', () => {
   console.log('RAN_SOURCE');
   expect(source).toContain('export const value');
 });\n`,
-        'test/b.test.ts': `${header}test('other', () => { console.log('RAN_OTHER'); });\n`,
-      },
-      async (f) => {
-        await recordEveryQuality(f);
-        await writeFile(join(f.repo, 'src/input.ts'), 'export const value = 2;\n');
-        const result = expectSuccess(run(f, ['run', 'check:affected']));
-        expectPartialQuality(result, 1, ['RAN_SOURCE'], ['RAN_OTHER']);
-      },
-    );
-  },
-);
+      'test/b.test.ts': `${header}test('other', () => { console.log('RAN_OTHER'); });\n`,
+    },
+    async (f) => {
+      await recordEveryQuality(f);
+      await writeFile(join(f.repo, 'src/input.ts'), 'export const value = 2;\n');
+      const result = expectSuccess(run(f, ['run', 'check:affected']));
+      expectPartialQuality(result, 1, ['RAN_SOURCE'], ['RAN_OTHER']);
+    },
+  );
+});

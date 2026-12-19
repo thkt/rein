@@ -8,7 +8,7 @@ rein は JavaScript / TypeScript プロジェクト向けの CLI と、Claude Co
 
 ## 導入する
 
-導入には Git 2.36 以上と Bun 1.4.5 以上が必要です。対象は npm・pnpm・Bun のいずれかと、Vitest または Bun テストを使うプロジェクトです。パッケージマネージャーは `package.json` の `packageManager` かロックファイルで指定します。
+導入には Git 2.36 以上と Bun 1.5.0 以上が必要です。対象は npm・pnpm・Bun のいずれかと、Vitest または Bun テストを使うプロジェクトです。パッケージマネージャーは `package.json` の `packageManager` かロックファイルで指定します。
 
 rein の CLI と commit 前後の hook は Bun で動きます。エージェントと CI の PATH にも `bun` を通してください。hook が `bun` を見つけられないときは、標準エラーに理由を出し、検査を行わずに処理を続けます。Vitest の設定の読み込み、テストの実行、Vitest 用の mutator には、プロジェクトの PATH にある `node` を使います。
 
@@ -445,13 +445,13 @@ bun install --frozen-lockfile --ignore-scripts
 bun run check
 ```
 
-このリポジトリの commit hook を使う場合は、上のシェルからエージェントを起動してください。Bun 1.5 をフルパスで起動しても、hook や子プロセスは `PATH` から Bun を探します。1.4.5 が先に見つかると `bun lint` が失敗します。
+このリポジトリの commit hook を使う場合は、上のシェルからエージェントを起動してください。Bun 1.5 をフルパスで起動しても、hook や子プロセスは `PATH` から Bun を探します。1.5.0 未満の Bun が先に見つかると `bun lint` が失敗します。
 
 `bun run lint` と `bun run typecheck` は Bun 組み込みの型情報付き lint と型検査を使います。Bun 1.5 の型検査は前回の結果を再利用します。全ファイルを検査し直すには `bun run typecheck --force` を実行します。`tsconfig.json` の `target` と `lib` は ESNext です。固定版の Bun は Oxlint の `typescript/no-unsafe-class-instance-assignment` に未対応です。
 
 導入先の検査対象を調べるテストでは、Oxlint と tsc の代わりに `bun lint` と `bun check` を使います。`tsc --showConfig` の出力はテスト用の tsconfig の内容で代用するため、実際の tsc による設定の展開は検証しません。
 
-組み込みの `bun lint` には Bun 1.5 が必要です。CI では固定版で全検査を実行し、最新安定版でも型検査、テストの分類と実行を確認します。導入先の最低対応版である Bun 1.4.5 では、型検査と設定・テスト選択・実行結果・依存記録のテストを実行します。
+組み込みの `bun lint` には Bun 1.5 が必要です。CI では固定版で全検査を実行し、最新安定版でも型検査、テストの分類と実行を確認します。
 
 CI は Lean でモデル上の定理を検査します。Quint は依存記録の実行例を最大 12 ステップ、計 20,000 回調べます。TypeScript との対応は手作業で確認します。[モデルごとの仮定・保証と実装テスト](docs/proofs.md)を参照してください。
 
