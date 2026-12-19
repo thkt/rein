@@ -4,18 +4,10 @@ import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { mkdir, readFile, rm, symlink, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
-import {
-  baseEnv,
-  files,
-  fixture,
-  installed,
-  installedFixture,
-  run,
-  type Fixture,
-} from './support/rein-batch.ts';
+import { baseEnv, files, installedFixture, run, type Fixture } from './support/rein-batch.ts';
 import { mutatorVersion } from './support/rein-skill.ts';
 import { isStringArray } from './support/json.ts';
-import { commitFixture, git } from './support/runner-affected.ts';
+import { commitFixture, git, reusableFixture } from './support/runner-affected.ts';
 import { expectFailure, expectSuccess } from './support/command-exit.ts';
 import { useDefaultTimeout } from './support/default-timeout.ts';
 
@@ -44,6 +36,8 @@ const changedFiles = {
   'src/Case.ts': 'export const cased = 1;\n',
   'docs/guide.md': '# guide\n',
 };
+
+const changedFixture = reusableFixture(installedFixture, changedFiles);
 
 async function write(f: Fixture, path: string, body: string) {
   await mkdir(dirname(join(f.repo, path)), { recursive: true });
@@ -83,8 +77,7 @@ function changed(f: Fixture, args: string[], env: NodeJS.ProcessEnv = {}) {
   );
 }
 
-async function installOnMainThenChangeWorkBranchInEveryWay(f: Fixture) {
-  installed(f);
+async function changeWorkBranchInEveryWay(f: Fixture) {
   git(f.repo, 'checkout', '-b', 'work');
   await write(f, 'src/committed.ts', 'export const committed = 1;\n');
   commitFixture(f.repo, 'committed');
@@ -106,8 +99,8 @@ async function installOnMainThenChangeWorkBranchInEveryWay(f: Fixture) {
 }
 
 test('分岐点以降に変更した実在ファイルを渡し、--extの複数指定とpackage scriptでも拡張子で絞る', async () => {
-  await fixture(changedFiles, async (f) => {
-    await installOnMainThenChangeWorkBranchInEveryWay(f);
+  await changedFixture(async (f) => {
+    await changeWorkBranchInEveryWay(f);
     const launchedWithoutPackageScript = expectSuccess(changed(f, []));
     expect(
       executedArgs(launchedWithoutPackageScript.output),
@@ -152,8 +145,8 @@ test('分岐点以降に変更した実在ファイルを渡し、--extの複数
 }, 60000);
 
 test('PATHのreinからchangedを起動しても、変更したファイルをコマンドへ渡す', async () => {
-  await fixture(changedFiles, async (f) => {
-    await installOnMainThenChangeWorkBranchInEveryWay(f);
+  await changedFixture(async (f) => {
+    await changeWorkBranchInEveryWay(f);
     const changedByCLI = (options: string[]) => {
       const spawned = spawnSync(
         'rein',
@@ -174,7 +167,7 @@ test('PATHのreinからchangedを起動しても、変更したファイルを�
 }, 60000);
 
 test('変更したファイルが21件以上なら、実行の表示には先頭の20件と残りの件数を並べる', async () => {
-  await installedFixture(changedFiles, async (f) => {
+  await changedFixture(async (f) => {
     const names = Array.from(
       { length: 25 },
       (_, index) => `many/${String(index).padStart(2, '0')}.ts`,
@@ -188,7 +181,7 @@ test('変更したファイルが21件以上なら、実行の表示には先頭
 }, 60000);
 
 test('パスの長さの合計が1回に渡せる上限を超えれば、分けて実行し、すべてのファイルを順に1回ずつ渡す', async () => {
-  await installedFixture(changedFiles, async (f) => {
+  await changedFixture(async (f) => {
     const names = Array.from(
       { length: 3000 },
       (_, index) => `generated/${String(index).padStart(4, '0')}-${'x'.repeat(40)}.ts`,
@@ -210,7 +203,7 @@ test('パスの長さの合計が1回に渡せる上限を超えれば、分け�
 }, 60000);
 
 test('対象のファイルが0件なら、コマンドを実行せず終了0にする', async () => {
-  await installedFixture(changedFiles, async (f) => {
+  await changedFixture(async (f) => {
     const clean = expectSuccess(changed(f, []));
     expect(executedArgs(clean.output), clean.output).toBeUndefined();
     expect(clean.output).toContain('変更したファイルがありません。コマンドを実行しません');
@@ -248,8 +241,8 @@ test('対象のファイルが0件なら、コマンドを実行せず終了0に
 }, 60000);
 
 test('--baseで比較元を指定すれば、その実行だけ、指定した参照からの変更を渡す', async () => {
-  await fixture(changedFiles, async (f) => {
-    await installOnMainThenChangeWorkBranchInEveryWay(f);
+  await changedFixture(async (f) => {
+    await changeWorkBranchInEveryWay(f);
     const uncommitted = [
       './-notes.ts',
       'docs/guide.md',
@@ -321,7 +314,7 @@ test('--baseで比較元を指定すれば、その実行だけ、指定した�
 }, 60000);
 
 test('.rein.jsonのbaseより、--baseに指定した参照を比較元にする', async () => {
-  await installedFixture(changedFiles, async (f) => {
+  await changedFixture(async (f) => {
     const path = join(f.repo, '.rein.json');
     const config: unknown = JSON.parse(await readFile(path, 'utf8'));
     assert(typeof config === 'object' && config !== null);
@@ -337,8 +330,8 @@ test('.rein.jsonのbaseより、--baseに指定した参照を比較元にする
 }, 60000);
 
 test('REIN_BASEで比較元を指定すれば、changedはその参照からの変更を渡す', async () => {
-  await fixture(changedFiles, async (f) => {
-    await installOnMainThenChangeWorkBranchInEveryWay(f);
+  await changedFixture(async (f) => {
+    await changeWorkBranchInEveryWay(f);
     const specified = expectSuccess(changed(f, ['--ext', '.ts'], { REIN_BASE: 'HEAD' }));
     expect(executedArgs(specified.output), specified.output).toEqual(uncommittedTypeScriptPaths);
     expect(specified.output).toContain('比較元: HEAD（REIN_BASEの指定）');
@@ -393,7 +386,7 @@ for (const { value, diagnostic } of [
   },
 ]) {
   test(`REIN_BASEが「${value}」なら、changedはコマンドを実行せず、診断を表示して非ゼロ終了する`, async () => {
-    await installedFixture(changedFiles, async (f) => {
+    await changedFixture(async (f) => {
       await write(f, 'src/input.ts', 'export const value = 2;\n');
       const result = expectFailure(changed(f, [], { REIN_BASE: value }));
       expect(executedArgs(result.output), result.output).toBeUndefined();
@@ -403,7 +396,7 @@ for (const { value, diagnostic } of [
 }
 
 test('REIN_BASEを付けて起動したscriptの中のcheck:affectedとchangedは、同じ参照を比較元にする', async () => {
-  await installedFixture(changedFiles, async (f) => {
+  await changedFixture(async (f) => {
     git(f.repo, 'checkout', '-b', 'work');
     await write(f, 'src/committed.ts', 'export const committed = 1;\n');
     commitFixture(f.repo, 'committed');
@@ -422,7 +415,7 @@ test('REIN_BASEを付けて起動したscriptの中のcheck:affectedとchanged�
 }, 60000);
 
 test('--baseで差分がないときと参照が読めないときはコマンドを起動せず、終了値と比較元の表示で区別する', async () => {
-  await installedFixture(changedFiles, async (f) => {
+  await changedFixture(async (f) => {
     git(f.repo, 'checkout', '-b', 'work');
     await write(f, 'src/committed.ts', 'export const committed = 1;\n');
     commitFixture(f.repo, 'committed');
@@ -441,7 +434,7 @@ test('--baseで差分がないときと参照が読めないときはコマン�
 }, 60000);
 
 test('--baseに指定した参照とHEADに分岐点がなければ、コマンドを実行せず、参照を示して非ゼロ終了する', async () => {
-  await installedFixture(changedFiles, async (f) => {
+  await changedFixture(async (f) => {
     const branchSharingNoHistoryAsInShallowClone = 'unrelated';
     git(f.repo, 'checkout', '-q', '--orphan', branchSharingNoHistoryAsInShallowClone);
     commitFixture(f.repo, 'unrelated');
@@ -505,7 +498,7 @@ test('lintとformatのscriptがあっても、起動したscriptの名前を再�
 }, 60000);
 
 test('コマンドが非ゼロ終了したら、その終了コードを表示して非ゼロ終了する', async () => {
-  await installedFixture(changedFiles, async (f) => {
+  await changedFixture(async (f) => {
     await write(f, 'src/input.ts', 'export const value = 2;\n');
     const result = expectFailure(changed(f, [], { RECORD_EXIT: '3' }));
     expect(executedArgs(result.output), result.output).toEqual(['src/input.ts']);
@@ -515,7 +508,7 @@ test('コマンドが非ゼロ終了したら、その終了コードを表示�
 }, 60000);
 
 test('changedは--extの値の欠落を--baseのエラーと区別し、不正な拡張子を対象0件として通さない', async () => {
-  await installedFixture(changedFiles, async (f) => {
+  await changedFixture(async (f) => {
     await write(f, 'src/input.ts', 'export const value = 2;\n');
     const usage =
       'changedは「changed [--ext <拡張子>] [--base <参照>] [--git-root] -- <コマンド>」の形で呼びます';

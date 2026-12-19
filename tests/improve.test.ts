@@ -1,9 +1,8 @@
-import { afterAll, beforeAll, expect, test } from 'bun:test';
+import { expect, test } from 'bun:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { existsSync } from 'node:fs';
-import { cp, mkdir, mkdtemp, readFile, rm, unlink, writeFile } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
+import { mkdir, readFile, unlink, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 
 import {
@@ -35,32 +34,12 @@ import {
 } from './support/rein-batch.ts';
 import type { Fixture } from './support/rein-batch.ts';
 
-import { commitFixture, git, withFixtureDirectory } from './support/runner-affected.ts';
+import { commitFixture, git, reusableFixture } from './support/runner-affected.ts';
 import { useDefaultTimeout } from './support/default-timeout.ts';
 
 useDefaultTimeout();
 
-let fixtureTemplate: string;
-
-beforeAll(async () => {
-  await installedFixture(files, async (f) => {
-    fixtureTemplate = await mkdtemp(join(tmpdir(), 'rein-improve-'));
-    await cp(f.repo, fixtureTemplate, { recursive: true });
-  });
-});
-
-afterAll(async () => {
-  if (fixtureTemplate) {
-    await rm(fixtureTemplate, { recursive: true, force: true });
-  }
-});
-
-function configuredFixture(body: (f: Fixture) => Promise<void>) {
-  return withFixtureDirectory(async (f) => {
-    await cp(fixtureTemplate, f.repo, { recursive: true });
-    await body(f);
-  });
-}
+const configuredFixture = reusableFixture(installedFixture, files);
 
 test('設定済みのコピー間で作業ツリー、Gitの履歴、外部ファイルを共有しない', async () => {
   await configuredFixture(async (first) => {
