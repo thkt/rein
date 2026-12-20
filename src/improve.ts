@@ -16,6 +16,7 @@ import { isDeepStrictEqual, parseArgs, promisify } from 'node:util';
 import { commandRunner } from './command.ts';
 import { matchesAny, readConfig, repoPath } from './config.ts';
 import { gitDirectory, gitText } from './git.ts';
+import { localLint } from './local-lint.ts';
 import { localTests, mutationItem } from './local-tests.ts';
 import { diagnose } from './improve-diagnose.ts';
 import { acceptMutation, withEdits } from './improve-files.ts';
@@ -646,8 +647,10 @@ const additionalFaultSteps = [
   '追加故障に鍵や受容記録は作らない。位置・期待と根拠・置換・確認範囲・判定・改善前後の両版の結果を報告。body testsでは改善を「埋めた壊し方」、見送りを「埋めていない壊し方」に追記。',
 ];
 
+const interpretLint =
+  '原典で各PRの採用された指摘と修正、前後の版と対応箇所を確認する。修正前後は別の版を指定し、移動先も確認。修正前後を流用せず似ているが正しい許容例を1件以上用意。';
 const diagnosisSteps = [
-  '原典で各PRの採用された指摘と修正、前後の版と対応箇所を確認する。修正前後は別の版を指定し、移動先も確認。修正前後を流用せず似ているが正しい許容例を1件以上用意。',
+  interpretLint,
   '診断前に対象の構文全体を囲む範囲を指定し、診断に合わせて狭めない。全例と既存コードに同じ規則・設定を適用し、実測した既存件数を渡す。',
   '--itemsは{issue,rule,existing,prs:[{pr,before,after}],valid:[許容例]}。issueは指摘名、ruleは規則ID、existingは既存の診断件数。prsは根拠PR番号ごとに1組。',
   '各例は{source,revision,path,start,end,rule,command,status:"ok",diagnostics:[{rule,path,line,column}]}。sourceは出典、revisionは完全なコミットSHA（40桁。自作の許容例はsourceを「自作」、revisionを入力コードのSHA-256）。',
@@ -672,11 +675,11 @@ function localPlan(root: string, kind: Kind) {
         '提供されたcountの出力と原典を使う。収集結果と採用済みの修正依頼が提供された場合は[{issue,pr}]を作り ' +
           forms.count +
           ' --local。資料不足なら補作せず不足を報告して保留。rulesだけを対象にする。',
-        '既存のlintを使い、規則案はcheckout外で試す。候補ごとに最新のcountの出力全体を加工せずに渡す。',
-        ...diagnosisSteps,
-        '誤検出・見逃し・未確認は保留。提案があり利用者が適用を希望するときだけ、検証した設定を次で適用。検査には規則の検査コマンドを指定。失敗した案は採用しない。',
-        forms.apply,
-        'diagnoseのreportと適用・検査の成否を報告。' + diagnosisGuide,
+        interpretLint,
+        '導入済みのast-grepで、sgconfig.ymlのast-grep/rules直下の単一yml規則（language: TypeScript、files/ignoresなし、severity: errorから開始）の差分を作る。他の検査は未対応のため保留。',
+        'local lint --count <count出力> --items <例> --edits <差分>。例は{issue,rule,prs:[{pr,before,after}],valid:[許容例]}。ruleは規則ID。各例は{source,revision,path,start,end}。sourceは出典、revisionはローカルの完全なコミットSHA、自作の許容例はsourceを「自作」としrevisionの代わりにcodeに全文を書く。判断できない例はreasonを付けて保留。',
+        '診断前に構文全体を囲む範囲を指定。pathはpackage相対の.ts、startとendは1始まりの{line,column}（UTF-16、終了を含まない）。',
+        'reportとevidenceを報告。既存件数に応じてseverityの変更を求められたら差分を直して再検証。終了0でapprovalがあり、利用者が採用を希望するときだけ同じコマンドに --approve <approval> を追加。再検証とfeedbackの成否を報告する。',
       ],
     };
   }
@@ -980,9 +983,28 @@ async function runAgent(
   }
 }
 
-function applyLint(root: string, manager: PackageManager, items: string, command: string[]) {
-  return withEdits(root, 'lint', fileOutsideCheckout(root, items, '--items'), async () => {
-    const run = commandRunner('差分と検査を確認してimprove apply lintを再実行');
+function applyLint(
+  root: string,
+  manager: PackageManager,
+  items: string,
+  command: string[],
+  change?: unknown,
+) {
+  return withEdits(root, 'lint', fileOutsideCheckout(root, items, '--items'), async (edits) => {
+    if (change !== undefined) {
+      assert(
+        isDeepStrictEqual(
+          change,
+          edits.map(({ path, before, after }) => ({ path, before, after })),
+        ),
+        '検証済みの差分と不一致',
+      );
+    }
+    const run = commandRunner(
+      change === undefined
+        ? '差分と検査を確認してimprove apply lintを再実行'
+        : '差分と検査を確認してimprove local lintを再実行',
+    );
     async function check(argv: string[], message: string) {
       const { code, stdout } = await run(argv, {
         cwd: root,
@@ -1088,6 +1110,9 @@ export function improve(root: string, args: string[], targetManager: () => Packa
       reason: { type: 'string' },
       key: { type: 'string' },
       'timeout-ms': { type: 'string' },
+      count: { type: 'string' },
+      edits: { type: 'string' },
+      approve: { type: 'string' },
       items: { type: 'string' },
       title: { type: 'string' },
       'body-file': { type: 'string' },
@@ -1255,6 +1280,43 @@ export function improve(root: string, args: string[], targetManager: () => Packa
       return bodyTemplate(kind, reportSections(root, kind, session));
     },
     local() {
+      if (kind === 'lint' && !only()) {
+        const { count, items, edits, approve } = options;
+        assert(
+          only('count', 'items', 'edits', 'approve') &&
+            nonblank(count) &&
+            nonblank(items) &&
+            nonblank(edits),
+          'local lint --count <集計> --items <例> --edits <差分> [--approve <approval>]',
+        );
+        const file = fileOutsideCheckout(root, edits, '--edits');
+        const result = localLint(
+          root,
+          fileOutsideCheckout(root, count, '--count'),
+          fileOutsideCheckout(root, items, '--items'),
+          file,
+        );
+        if (result.approval === undefined) {
+          process.exitCode = 1;
+          return result;
+        }
+        if (approve === undefined) {
+          return result;
+        }
+        assert(approve === result.approval, '検証結果が変わりました。適用を保留します');
+        return applyLint(
+          root,
+          manager,
+          file,
+          [
+            join(root, 'node_modules', '.bin', 'ast-grep'),
+            'scan',
+            '--filter',
+            '^' + result.evidence.rule + '$',
+          ],
+          result.change,
+        ).then(() => ({ ...result, applied: true }));
+      }
       assert(isKind(kind) && only(), help);
       return localPlan(root, kind);
     },

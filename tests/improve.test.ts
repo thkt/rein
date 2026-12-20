@@ -4387,3 +4387,135 @@ test('local tests は HEAD 全体を未検査の旧 session の根拠を引き�
     expect(await readFile(path, 'utf8')).toBe(files[bTest] + '// gain new\n');
   });
 });
+const point = (column: number) => ({ line: 1, column });
+
+test('local lintはGitの各版と許容例を実行し、検証した規則だけをfeedback後に残す', async () => {
+  await installedFixture(
+    {
+      ...files,
+      'sgconfig.yml': 'ruleDirs: [ast-grep/rules]\n',
+      'a.ts': '/*😀*/ bad();',
+      'b.ts': 'bad();',
+    },
+    async (f) => {
+      const bin = join(f.repo, 'node_modules/.bin/ast-grep');
+      await mkdir(join(f.repo, 'node_modules/.bin'), { recursive: true });
+      await mkdir(join(f.repo, 'ast-grep/rules'), { recursive: true });
+      const head = () => git(f.repo, 'rev-parse', 'HEAD').trim();
+      const old = head();
+      await writeFile(join(f.repo, 'a.ts'), '/*😀*/ good();');
+      await writeFile(join(f.repo, 'b.ts'), 'good();');
+      commitFixture(f.repo, 'fixed');
+      const current = head();
+
+      const prs = ['a.ts', 'b.ts'].map((path, i) => {
+        const column = i === 0 ? 8 : 1;
+        const base = { path, source: '#' + (i + 1), start: point(column), end: point(column + 5) };
+        return {
+          pr: i + 1,
+          before: { ...base, revision: old },
+          after: { ...base, revision: current },
+        };
+      });
+      const valid = {
+        source: '自作',
+        path: 'ok.ts',
+        code: 'good();',
+        start: point(1),
+        end: point(7),
+      };
+      const issue = 'avoid bad';
+      const plan = { issue, rule: 'no-bad', prs, valid: [valid], existing: 15 };
+      const count = join(f.signalsOutsideRepo, 'count');
+      const items = join(f.signalsOutsideRepo, 'items');
+      const edits = join(f.signalsOutsideRepo, 'edits');
+      const path = 'ast-grep/rules/no-bad.yml';
+      const after = 'id: no-bad\nlanguage: TypeScript\nseverity: error\nrule:\n  pattern: bad()\n';
+      const change = async (text: string) =>
+        writeFile(edits, JSON.stringify([{ path, before: null, after: text }]));
+      await change(after);
+      await writeFile(count, JSON.stringify({ rules: [{ issue, prs: [1, 2] }] }));
+      await writeFile(items, JSON.stringify(plan));
+      const check = (...args: string[]) =>
+        improve(
+          f,
+          ['local', 'lint', '--count', count, '--items', items, '--edits', edits, ...args],
+          {},
+        );
+      expectFailure(check());
+      await symlink(join(import.meta.dir, '../node_modules/.bin/ast-grep'), bin);
+      const result = parsed(expectSuccess(check()).stdout);
+      expect(result.evidence).toMatchObject({
+        existing: 0,
+        prs: [
+          { before: { exit: 1, diagnostics: [{ column: 8 }] }, after: { exit: 0 } },
+          { before: { exit: 1 }, after: { exit: 0 } },
+        ],
+      });
+      assert(typeof result.approval === 'string');
+      const apply = () => check('--approve', String(result.approval));
+      const target = join(f.repo, path);
+      expect(existsSync(target)).toBe(false);
+      await change(after + 'message: changed\n');
+      expectFailure(apply());
+      await change(after);
+      await writeFile(
+        items,
+        JSON.stringify({
+          ...plan,
+          valid: [{ ...valid, code: 'bad();', diagnostics: [], status: 'ok' }],
+        }),
+      );
+      expect(expectFailure(check()).stdout).toContain('誤検知');
+      const first = prs[0];
+      assert(first);
+      await writeFile(
+        items,
+        JSON.stringify({
+          ...plan,
+          prs: [{ ...first, before: { ...first.before, start: point(9) } }, prs[1]],
+        }),
+      );
+      expect(expectFailure(check()).stdout).toContain('見逃し');
+      await writeFile(join(f.repo, 'extra.ts'), 'bad();');
+      await writeFile(items, JSON.stringify(plan));
+      expect(expectFailure(check()).stdout).toContain('既存 1件');
+      const projectFile = join(f.repo, 'sgconfig.yml');
+      const original = await readFile(projectFile, 'utf8');
+      for (const globs of ['{Tsx: ["*.ts"]}', '{}']) {
+        await writeFile(projectFile, original + 'languageGlobs: ' + globs + '\n');
+        for (const invoke of [check, apply]) {
+          const held = parsed(expectFailure(invoke()).stdout);
+          expect(held.report).toContain('languageGlobs');
+          expect(held).not.toHaveProperty('approval');
+          expect(existsSync(target)).toBe(false);
+        }
+      }
+      await writeFile(projectFile, original);
+      await change(after.replace('error', 'warning'));
+      expect(parsed(expectSuccess(check()).stdout).severity).toBe('warning');
+      await unlink(join(f.repo, 'extra.ts'));
+      await change(after);
+      for (const invalid of [
+        { valid: [] },
+        { prs: [{ ...first, before: { ...first.before, code: 'good();' } }, prs[1]] },
+        { valid: [{ ...valid, revision: 'a'.repeat(64) }] },
+        { valid: [{ ...valid, end: point(20) }] },
+      ]) {
+        await writeFile(items, JSON.stringify({ ...plan, ...invalid }));
+        expectFailure(check());
+      }
+      await writeFile(items, JSON.stringify(plan));
+      await change(after.replace('bad()', 'missing()'));
+      expect(expectFailure(check()).stdout).toContain('見逃し');
+      await change(after);
+      await setScript(f, 'check:feedback', 'echo retained > other.txt && exit 1');
+      expectFailure(apply());
+      expect(existsSync(target)).toBe(false);
+      expect(await readFile(join(f.repo, 'other.txt'), 'utf8')).toContain('retained');
+      await setScript(f, 'check:feedback', 'ast-grep scan');
+      expect(parsed(expectSuccess(apply()).stdout).applied).toBe(true);
+      expect(await readFile(target, 'utf8')).toBe(after);
+    },
+  );
+});
