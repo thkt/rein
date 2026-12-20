@@ -1,9 +1,10 @@
 import { expect, test } from 'bun:test';
 import { createHash } from 'node:crypto';
-import { sha256 } from '../src/values.ts';
+import { assertObject, readObject, sha256 } from '../src/values.ts';
 import { chmod, stat, utimes, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import { commitFixture, git, internalRecordFile } from './support/runner-affected.ts';
+import { openRecords, openVerified } from '../src/records.ts';
+import { commitFixture, fixture, git, internalRecordFile } from './support/runner-affected.ts';
 import { files, header, installedFixture, run, type Fixture } from './support/rein-batch.ts';
 import { expectSuccess } from './support/command-exit.ts';
 import { useDefaultTimeout } from './support/default-timeout.ts';
@@ -38,6 +39,42 @@ function expectBothRanAndBoundedFailed(result: ReturnType<typeof run>) {
   expect(result.output).toContain('B_RAN');
   expect(result.code, result.output).toBe(1);
 }
+
+test('Bunの全件確認と依存記録の開始処理の間に変化した入力は保存しない', async () => {
+  await fixture({ 'pkg/input.txt': 'base', '.gitignore': 'bunfig.toml\n' }, async (top) => {
+    const f = { ...top, repo: join(top.repo, 'pkg') };
+    const changes = {
+      gitRootPath: top.repo,
+      mergeBaseCommit: git(f.repo, 'rev-parse', 'HEAD'),
+      changedInRootAndAncestorLockfiles: ['input.txt', '../bun.lock'],
+      otherChangedOutsideRoot: [],
+      untracked: [],
+      changedAncestorLockfiles: ['../bun.lock'],
+      existingAncestorLockfiles: ['../bun.lock'],
+    };
+    await write(f, 'input.txt', 'before');
+    await write(top, 'bun.lock', 'before');
+    const verified = openVerified(f.repo, 'bun', changes);
+    await write(f, 'input.txt', 'after');
+    await write(top, 'bun.lock', 'after');
+    const records = await openRecords(f.repo, changes, [], verified.start);
+    await write(f, 'bunfig.toml', '# added');
+    await records.save(
+      new Map([
+        ['changed.test.ts', { inputs: new Set(['input.txt']), failed: false }],
+        ['lock.test.ts', { inputs: new Set([join(top.repo, 'bun.lock')]), failed: false }],
+        ['ignored.test.ts', { inputs: new Set(['bunfig.toml']), failed: false }],
+      ]),
+      true,
+    );
+    const { tests } = readObject(internalRecordFile(f.repo));
+    assertObject(tests);
+    expect(Object.keys(tests)).toEqual(['ignored.test.ts']);
+    expect(tests['ignored.test.ts']).toMatchObject({
+      inputs: { 'bunfig.toml': sha256('# added') },
+    });
+  });
+});
 
 test('同じ入力を再検査しても、内容が同じ記録とGitの除外設定は書き直さない', async () => {
   await installedFixture(files, async (f) => {

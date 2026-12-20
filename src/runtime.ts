@@ -289,7 +289,7 @@ async function runAffected(root: string, args: string[]) {
     verified: verified.unchanged,
     fullRunRequested: full,
   };
-  const outcome = await runTests(ctx, { retry, ...flags });
+  const outcome = await runTests(ctx, { retry, ...flags }, verified.start);
   assert(outcome.kind !== 'none', '変更なし: テストを実行しません');
   if (flags.audit) {
     return;
