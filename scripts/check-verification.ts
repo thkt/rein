@@ -65,4 +65,4 @@ for (const row of (await Bun.stdin.text()).trim().split('\n')) {
   );
   assert.deepEqual(target?.files, expected === '-' ? [] : [expected], row);
 }
-assert.equal(seen.size, 140);
+assert.equal(seen.size, 160);
