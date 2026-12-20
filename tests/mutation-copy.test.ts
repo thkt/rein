@@ -14,7 +14,7 @@ import {
 import { readFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
-import type { Run } from '../src/command.ts';
+import { commandRunner, type Run } from '../src/command.ts';
 import { readConfig } from '../src/config.ts';
 import { checkFaults } from '../src/faults.ts';
 import { bunTestCopies, judgeInCopy } from '../src/mutation-copy.ts';
@@ -118,7 +118,10 @@ test('通常版と故障版のprepareとテストが書き換えた依存を次�
       testGlobs: ['*.test.ts'],
       prepare: [process.execPath, 'prepare.ts'],
     }),
-    'prepare.ts': `import {readFileSync,writeFileSync,statSync} from 'node:fs';
+    'prepare.ts': `import {existsSync,readFileSync,writeFileSync,statSync} from 'node:fs';
+for (const modules of ['node_modules', 'node_modules/lib/node_modules']) {
+  if (existsSync(modules + '/.vitest-cache')) throw Error(modules);
+}
 if ((statSync('node_modules').mode & 0o777) !== 0o711) throw Error('mode');
 for (const path of ['node_modules/pkg/value', 'node_modules/lib/node_modules/dep']) {
   if (readFileSync(path, 'utf8') !== 'original') throw Error(path);
@@ -150,6 +153,14 @@ test('value', () => {
     chmodSync(modules, 0o711);
     mkdirSync(join(repo, 'packages/lib/node_modules'));
     symlinkSync('../packages/lib', join(modules, 'lib'));
+    const caches = [
+      join(modules, '.vitest-cache'),
+      join(modules, 'lib/node_modules/.vitest-cache'),
+    ];
+    for (const cache of caches) {
+      mkdirSync(cache);
+      writeFileSync(join(cache, 'entry'), 'cached');
+    }
     for (let i = 0; i < 12; i++) {
       writeFileSync(join(modules, String(i)), 'file');
     }
@@ -164,10 +175,84 @@ test('value', () => {
       { after: [{ failed: ['value'] }] },
       { after: [{ failed: ['value'] }] },
     ]);
+    for (const cache of caches) {
+      expect(await readFile(join(cache, 'entry'), 'utf8')).toBe('cached');
+    }
     for (const path of paths) {
       expect(await readFile(path, 'utf8')).toBe('original');
     }
   });
+});
+
+test('依存直下のVitestキャッシュだけを除き、同名のユーザーデータと相対リンクを保つ', async () => {
+  await fixture(
+    {
+      '.gitignore': 'node_modules/\n',
+      '.vitest-cache/data': 'tracked',
+      'package.json': '{}',
+      'file/package.json': '{}',
+      'link/package.json': '{}',
+    },
+    async ({ repo }) => {
+      for (const dir of [
+        'node_modules/.pnpm',
+        'node_modules/.vitest-cache',
+        'node_modules/pkg/.vitest-cache',
+        'file/node_modules',
+        'link/node_modules',
+      ]) {
+        mkdirSync(join(repo, dir), { recursive: true });
+      }
+      writeFileSync(join(repo, 'node_modules/pkg/.vitest-cache/data'), 'dependency');
+      writeFileSync(join(repo, 'file/node_modules/.vitest-cache'), 'file');
+      symlinkSync('../../.vitest-cache', join(repo, 'link/node_modules/.vitest-cache'));
+      await bunTestCopies(repo)(async ({ root }) => {
+        expect(existsSync(join(root, 'node_modules/.vitest-cache'))).toBe(false);
+        expect(await readFile(join(root, 'node_modules/pkg/.vitest-cache/data'), 'utf8')).toBe(
+          'dependency',
+        );
+        expect(await readFile(join(root, 'file/node_modules/.vitest-cache'), 'utf8')).toBe('file');
+        writeFileSync(join(root, 'link/node_modules/.vitest-cache/data'), 'copy');
+        expect(await readFile(join(root, '.vitest-cache/data'), 'utf8')).toBe('copy');
+      });
+      expect(await readFile(join(repo, '.vitest-cache/data'), 'utf8')).toBe('tracked');
+    },
+  );
+});
+
+test('mutationではキャッシュなしの依存を使って検出した故障と通過した変更を区別する', async () => {
+  const source = 'export const value = 1;';
+  await fixture(
+    {
+      '.gitignore': 'node_modules/\n.rein-records/\n',
+      'package.json': '{}',
+      '.rein.json': '{"runner":"bun","testGlobs":["*.test.ts"]}',
+      'src.ts': source,
+      'value.test.ts': `import {test,expect} from 'bun:test';
+import {existsSync,readFileSync} from 'node:fs';
+import {value} from './src';
+test('value', () => {
+  expect(existsSync('node_modules/.vitest-cache')).toBe(false);
+  expect(value).toBe(Number(readFileSync('node_modules/expected', 'utf8')));
+});`,
+    },
+    async ({ repo }) => {
+      mkdirSync(join(repo, 'node_modules/.vitest-cache'), { recursive: true });
+      writeFileSync(join(repo, 'node_modules/expected'), '1');
+      const request = {
+        root: repo,
+        config: readConfig(repo),
+        run: commandRunner('rein mutation'),
+        tests: ['value.test.ts'],
+        path: 'src.ts',
+        source,
+      };
+      expect(await judgeInCopy({ ...request, mutated: 'export const value = 2;' })).toBe('killed');
+      expect(await judgeInCopy({ ...request, mutated: 'export const value = 1 + 0;' })).toBe(
+        'unchanged',
+      );
+    },
+  );
 });
 
 test('写しで失敗または取消が起きたら一時ディレクトリを片付ける', async () => {
