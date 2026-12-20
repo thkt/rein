@@ -3969,8 +3969,17 @@ test('local tests は無害な事前コメントの取り消しと別ファイ�
   });
 });
 
-test.each(['rename', 'spec', 'tracked-peer', 'untracked-peer'])(
-  'local tests は実装とテストの同時変更後に境界を追加できる（%s）',
+const implementationScenarios = [
+  'rename',
+  'spec',
+  'tracked-peer',
+  'untracked-peer',
+  'double-rename',
+  'preexisting-count',
+  'ambiguous',
+];
+test.each(implementationScenarios)(
+  'local tests は実装とテストの同時変更後に境界追加の寄与を判定する（%s）',
   async (scenario) => {
     const mode = scenario === 'spec' ? 'spec' : 'rename';
     const peer = scenario === 'tracked-peer' ? 'test/a.test.ts' : 'test/c.test.ts';
@@ -3983,21 +3992,29 @@ test.each(['rename', 'spec', 'tracked-peer', 'untracked-peer'])(
       header +
       "import {adult} from '../src/adult.ts'; test('normal',()=>expect(adult(19)).toBe(true));\n";
     const source = 'export const adult=(age:number)=>age>=18;\n';
+    const originalSource = ['double-rename', 'ambiguous'].includes(scenario)
+      ? source.replaceAll('age', 'n')
+      : source;
+    const other = scenario === 'ambiguous' ? 'export const other=(k:number)=>k>=21;\n' : '';
     await installedFixtureWithModules(
       {
         ...files,
         ...(scenario === 'tracked-peer' ? { [peer]: oldPeer } : {}),
         '.gitignore': 'node_modules\n',
-        [module]: mode === 'rename' ? source : source.replace('18', '20'),
+        [module]: mode === 'spec' ? source.replace('18', '20') : originalSource + other,
         [bTest]: mode === 'rename' ? head : head.replace('true', 'false'),
       },
       async (f) => {
-        const before =
+        const adapted =
           mode === 'rename'
             ? head.replace('{adult}', '{isAdult}').replace('adult(19)', 'isAdult(19)')
             : head;
+        const before =
+          scenario === 'preexisting-count'
+            ? adapted + "test('extra',()=>expect(isAdult(30)).toBe(true));\n"
+            : adapted;
         const name = mode === 'rename' ? 'isAdult' : 'adult';
-        await writeFile(join(f.repo, module), source.replace('adult', name));
+        await writeFile(join(f.repo, module), source.replace('adult', name) + other);
         await writeFile(join(f.repo, bTest), before);
         if (scenario.endsWith('-peer')) {
           await writeFile(join(f.repo, peer), newPeer);
@@ -4013,16 +4030,13 @@ test.each(['rename', 'spec', 'tracked-peer', 'untracked-peer'])(
         );
         assert(typeof start.session === 'string');
         const items = join(f.signalsOutsideRepo, 'edit.json');
+        const args = ['local', 'tests', '--session', start.session, '--items', items];
         if (mode === 'spec') {
           await writeFile(
             items,
             JSON.stringify([{ path: bTest, before, after: before.replace('(19)', '(18)') }]),
           );
-          const failure = parsed(
-            expectFailure(
-              improve(f, ['local', 'tests', '--session', start.session, '--items', items], {}),
-            ).stdout,
-          );
+          const failure = parsed(expectFailure(improve(f, args, {})).stdout);
           expect(failure).toMatchObject({ complete: false, confirmed: true });
           expect(failure.reason).toContain(bTest);
           expect(failure.reason).toContain('新しいテストでの変異検出を確認できません');
@@ -4044,11 +4058,21 @@ test.each(['rename', 'spec', 'tracked-peer', 'untracked-peer'])(
             },
           ]),
         );
-        const result = parsed(
-          expectSuccess(
-            improve(f, ['local', 'tests', '--session', start.session, '--items', items], {}),
-          ).stdout,
-        );
+        const apply = () => improve(f, args, {});
+        if (scenario === 'preexisting-count' || scenario === 'ambiguous') {
+          const held = parsed(expectFailure(apply()).stdout);
+          expect(held).toMatchObject({ complete: false, confirmed: true });
+          expect(await readFile(join(f.repo, bTest), 'utf8')).toBe(before);
+          if (scenario === 'preexisting-count') {
+            expect(held.reason).toContain('session を替えても');
+            expect(held.reason).toContain('まとめて適用');
+            expect(held.reason).toContain('コミットして新規開始');
+          } else {
+            expect(held.reason).toContain('対応する変異を一意に特定できません');
+          }
+          return;
+        }
+        const result = parsed(expectSuccess(apply()).stdout);
         expect(result.complete).toBe(true);
         assert(isRecord(result.delta) && Array.isArray(result.delta.gained));
         expect(result.delta.gained).toHaveLength(2);
@@ -4294,24 +4318,31 @@ test('local tests は HEAD で再現できない追加故障を見逃しに数�
   });
 });
 
-test.each([false, true])(
-  'local tests は上限変更後の下限の再検出を除き、旧テストの登録変更は保留する（条件付き %s）',
-  async (conditional) => {
+test.each(['separate', 'conditional', 'combined', 'duplicate'])(
+  'local tests は上限変更後の下限の再検出を除き、旧テストの登録変更は保留する（%s）',
+  async (scenario) => {
+    const conditional = scenario === 'conditional';
     const module = 'src/adult.ts';
     const source = 'export const f=(n:number)=>n>=18&&n<65;\n';
     const lower = '()=>{expect(f(17)).toBe(false);expect(f(18)).toBe(true)}';
     const guard = conditional ? 'if(!f(17)) ' : '';
-    const head =
-      header +
-      "import {f} from '../src/adult.ts';\ntest('t67',()=>expect(f(67)).toBe(false));\n" +
-      guard +
-      "test('lower'," +
-      lower +
-      ');\n';
+    const head = ['combined', 'duplicate'].includes(scenario)
+      ? header +
+        "import {f} from '../src/adult.ts'; test('all',()=>{expect(f(17)).toBe(false);expect(f(18)).toBe(true);expect(f(67)).toBe(false)});\n"
+      : header +
+        "import {f} from '../src/adult.ts';\ntest('t67',()=>expect(f(67)).toBe(false));\n" +
+        guard +
+        "test('lower'," +
+        lower +
+        ');\n';
     await installedFixtureWithModules(
       { ...files, '.gitignore': 'node_modules\n', [module]: source, [bTest]: head },
       async (f) => {
         const before = head
+          .replace(
+            'expect(f(17)).toBe(false);expect(f(18)).toBe(true);expect(f(67))',
+            'expect(f(30)).toBe(true);expect(f(67))',
+          )
           .replace(guard, '')
           .replace('f(67)).toBe(false)', 'f(67)).toBe(true)')
           .replace("'lower'," + lower, "'filler',()=>expect(f(30)).toBe(true)");
@@ -4331,7 +4362,11 @@ test.each([false, true])(
         const items = join(f.signalsOutsideRepo, 'edit.json');
         const args = ['local', 'tests', '--session', start.session];
         const apply = async (suffix: string) => {
-          const after = before + "test('lower2'," + lower + ');\n' + suffix;
+          const added =
+            scenario === 'duplicate'
+              ? lower.replace('true)}', 'true);expect(f(67)).toBe(true)}')
+              : lower;
+          const after = before + "test('lower2'," + added + ');\n' + suffix;
           await writeFile(items, JSON.stringify([{ path: bTest, before, after }]));
           return improve(f, [...args, '--items', items], {});
         };
@@ -4415,3 +4450,88 @@ test('local tests は別関数の BlockStatement に妨げられず実装変更�
     },
   );
 });
+
+test.each(['first', 'last', 'peer', 'collision'])(
+  'local tests は引数改名後に同一ケースや別ファイルで隠れた検出を復活に数える（%s）',
+  async (scenario) => {
+    const module = 'src/adult.ts';
+    const other = scenario === 'collision' ? 'export const other=(age:number)=>age>=18;\n' : '';
+    const source = other + 'export const adult=(n:number)=>n>=18;\nexport const enabled=true;\n';
+    const imports = header + "import {adult,enabled} from '../src/adult.ts';\n";
+    const flag = 'expect(enabled).toBe(true);';
+    const boundary = 'expect(adult(18)).toBe(true);expect(adult(17)).toBe(false);';
+    const a = 'test/a.test.ts';
+    const peer = imports + "test('peer',()=>{" + boundary + '});\n';
+    const body = scenario === 'peer' ? 'expect(adult(19)).toBe(true);' : boundary;
+    const head =
+      imports + "test('all',()=>{" + (scenario === 'first' ? flag + body : body + flag) + '});\n';
+    const weaken = (text: string) =>
+      text.replace(boundary, 'expect(adult(24)).toBe(true);expect(adult(12)).toBe(false);');
+    await installedFixtureWithModules(
+      {
+        ...files,
+        '.gitignore': 'node_modules\n',
+        [module]: source,
+        [a]: scenario === 'peer' ? peer : files[a],
+        [bTest]: head,
+      },
+      async (f) => {
+        const before = weaken(head).replace('enabled).toBe(true)', 'enabled).toBe(false)');
+        const implementation = source
+          .replace(other, other.replaceAll('age', 'k'))
+          .replace('n:number', 'age:number')
+          .replace('n>=18', 'age>=18')
+          .replace('enabled=true', 'enabled=false');
+        await writeFile(join(f.repo, module), implementation);
+        await writeFile(join(f.repo, bTest), before);
+        if (scenario === 'peer') {
+          await writeFile(join(f.repo, a), weaken(peer));
+        }
+        const fault = join(f.signalsOutsideRepo, 'fault.json');
+        await writeFile(
+          fault,
+          JSON.stringify({ module, test: [a, bTest], faults: [{ from: '18', to: '19' }] }),
+        );
+        const start = parsed(
+          expectSuccess(
+            improve(
+              f,
+              [
+                'local',
+                'tests',
+                '--module',
+                module,
+                ...(scenario === 'collision' ? [] : ['--fault', fault]),
+              ],
+              {},
+            ),
+          ).stdout,
+        );
+        assert(typeof start.session === 'string');
+        const items = join(f.signalsOutsideRepo, 'edit.json');
+        await writeFile(
+          items,
+          JSON.stringify([
+            { path: bTest, before, after: before + "test('restored',()=>{" + boundary + '});\n' },
+          ]),
+        );
+        const result = parsed(
+          expectFailure(
+            improve(f, ['local', 'tests', '--session', start.session, '--items', items], {}),
+          ).stdout,
+        );
+        expect(result).toMatchObject({ complete: false, confirmed: true });
+        expect(result.reason).toContain(
+          scenario === 'collision'
+            ? '対応する変異を一意に特定できません'
+            : '最終差分に検出の根拠がありません',
+        );
+        expect(await readFile(join(f.repo, bTest), 'utf8')).toBe(before);
+        expect(await readFile(join(f.repo, a), 'utf8')).toBe(
+          scenario === 'peer' ? weaken(peer) : files[a],
+        );
+        expect(await readFile(join(f.repo, module), 'utf8')).toBe(implementation);
+      },
+    );
+  },
+);

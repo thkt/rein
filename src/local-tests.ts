@@ -612,8 +612,13 @@ async function implementationControl(
 ): Promise<ReturnType<typeof controls>> {
   const paths = edits.map((edit) => edit.path);
   try {
-    const verify = await changedImplementation(root, edits, modules, initial, (module, cwd, env) =>
-      inspectModule(module, (args) => mutation(args, cwd, env)),
+    const verify = await changedImplementation(
+      root,
+      edits,
+      modules,
+      initial,
+      [faults.request?.test].flat().filter(nonblank),
+      (module, cwd, env) => inspectModule(module, (args) => mutation(args, cwd, env)),
     );
     return async (id, candidates, oldSources = []) => {
       const [path] = candidates;

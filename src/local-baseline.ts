@@ -5,6 +5,7 @@ import { isDeepStrictEqual } from 'node:util';
 import { probeCases, probeCommand } from './bun-report.ts';
 import { commandRunner } from './command.ts';
 import { matchesAny, readConfig } from './config.ts';
+import { correspondingMutation } from './local-correspondence.ts';
 import { checkFaults } from './faults.ts';
 import { gitText } from './git.ts';
 import { bunTestCopies } from './mutation-copy.ts';
@@ -33,15 +34,16 @@ async function replay(root: string, module: string, test: string, change: Change
   return result.after;
 }
 
-async function headFault(root: string, module: string, test: string, change: Change) {
+async function headFault(root: string, module: string, tests: string[], change: Change) {
   return bunTestCopies(root)(async (copy) => {
-    restoreHead(copy.root, [test, module]);
+    restoreHeadSuite(copy.root, module);
     assert(
       readFileSync(join(copy.root, module), 'utf8').includes(change.from),
       'HEAD に追加故障の置換対象がありません',
     );
-    const rows = await replay(copy.root, module, test, change);
-    return rows.some((row) => row.failed.length > 0);
+    assert(tests.length, '追加故障のテストを特定できません');
+    const reports = await Array.fromAsync(tests, (test) => replay(copy.root, module, test, change));
+    return reports.flat().some((row) => row.failed.length > 0);
   });
 }
 
@@ -103,10 +105,21 @@ function headMutations(root: string, module: string, scan: Scan) {
     );
     const matches = same.filter((row) => equivalent(key.rule, row.replacement, key.replacement));
     if (same.length === 0 && nonblank(key.original) && !source.includes(key.original)) {
-      return 'new-site';
+      return correspondingMutation(root, key, keys);
     }
     assert(matches.length === 1 && matches[0], 'HEAD の同じ変異を一意に特定できません');
-    return matches[0].detected === true ? 'detected' : 'missed';
+    if (
+      matches[0].detected !== true &&
+      keys.some((row) => row.rule === key.rule && row !== matches[0])
+    ) {
+      return correspondingMutation(root, key, keys);
+    }
+    return {
+      detected: matches[0].detected === true,
+      numbersChanged: false,
+      retainsNumber: false,
+      original: key.original,
+    };
   };
 }
 
@@ -200,6 +213,7 @@ export async function changedImplementation(
   edits: Edit[],
   modules: string[],
   initial: Record<string, string>,
+  faultTests: string[],
   scan: Scan,
 ) {
   const [edit] = edits;
@@ -226,7 +240,10 @@ export async function changedImplementation(
   }
   const head = (await cases(root, test, module, 'head', before)).review().tests;
   const previous = (await cases(root, test, module, 'previous', before)).review().tests;
-  assert(head.length === previous.length, 'HEAD と編集直前の実行テスト数が異なります');
+  assert(
+    head.length === previous.length,
+    'HEAD と編集直前の実行テスト数が異なります。開始前の追加も含め、session を替えても件数差は残ります。追加をまとめて適用するか、前段をコミットして新規開始してください',
+  );
   const detectedAtHead = headMutations(root, module, scan);
   const existing = new Set([...head, ...previous]);
   const detected = (row: { tests: string[]; failed: string[] }) =>
@@ -239,7 +256,7 @@ export async function changedImplementation(
   ) => {
     if (fault) {
       assert(definition, '追加故障の置換内容を特定できません');
-      if (await headFault(root, module, test, definition)) {
+      if (await headFault(root, module, faultTests, definition)) {
         return false;
       }
       assert(detected(fault), '新しいテストでの追加故障の検出を確認できません');
@@ -250,15 +267,28 @@ export async function changedImplementation(
     const change = { from, to };
     assert(key);
     const status = await detectedAtHead(key);
+    if (!status.numbersChanged && status.detected) {
+      return false;
+    }
     if (
-      status === 'detected' ||
-      (status === 'new-site' &&
-        (await restoredDetection(root, test, module, before, change, head, mixed.review())))
+      status.numbersChanged &&
+      (await restoredDetection(root, test, module, before, change, head, mixed.review()))
     ) {
+      return false;
+    }
+    if (status.detected && status.retainsNumber) {
       return false;
     }
     const rows = await replay(root, module, test, change);
     assert(rows.some(detected), '新しいテストでの変異検出を確認できません');
+    if (status.detected) {
+      assert(nonblank(status.original), 'HEAD の置換元がありません');
+      const prior = await replay(root, module, test, { from, to: status.original });
+      const failures = new Set(prior.flatMap((row) => row.failed));
+      return rows.some((row) =>
+        row.failed.some((name) => !existing.has(name) && failures.has(name)),
+      );
+    }
     return true;
   };
 }
