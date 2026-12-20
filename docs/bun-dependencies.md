@@ -1,12 +1,12 @@
 # Bun でパッケージ外の入力だけを変えたとき
 
-隣のパッケージ、別リポジトリへのリンク先、Git が無視する入力だけを変えた場合は、対象パッケージで `REIN_FULL=1 bun run check:affected` を実行する。元の作業ツリーで全 quality が通っても、変異検査用の一時コピーで同じ入力を読めるとは限らない。
+隣のパッケージ、別リポジトリへのリンク先、Git が無視する入力だけを変えた場合は、対象パッケージで `REIN_FULL=1 bun run check:affected` を実行する。Git ルート外のファイルを `readFileSync` で直接読む場合は、そのファイルを変えたら対象パッケージにも変更があるかどうかにかかわらず、同じコマンドで全 quality を実行する。元の作業ツリーで全 quality が通っても、変異検査用の一時コピーで同じ入力を読めるとは限らない。
 
 ## 実測結果
 
 [調査対象 #538](https://github.com/thkt/rein/issues/538) を Rein `fde03d59`、Bun 1.5.0、Git 2.56.1、macOS arm64 で確認した。各条件で新しい Git リポジトリを作り、対象の `repo/app` に quality を4本置いた。うち2本は同じ入力をそれぞれ静的 import と `readFileSync` で読む。残る2本は入力を読まない。
 
-最初に全件を成功させ、依存記録を保存した。入力の値を 1 から 2 に変えた後の結果は4条件で共通だった。
+最初に全件を成功させ、依存記録を保存した。入力の値を 1 から 2 に変えた後の結果は、隣のパッケージ、相対リンク、絶対リンク、無視された入力の4条件で共通だった。外部パスを直接指定した場合は後述する。
 
 | 変更 | 通常の affected（比較元 HEAD） | REIN_FULL=1 |
 | --- | --- | --- |
@@ -26,7 +26,13 @@
 | 絶対リンク | E/value.ts | E/value.ts | A/link.ts | 元の E/value.ts から 2 を読んだ。外部の実体は共有される |
 | 無視された未追跡ファイル | A/ignored.ts | ignored.ts | ignored.ts | ファイル自体がなく両方失敗 |
 
-[読取記録](../src/record-modules.ts)の `insideTop` は通常のファイル読み取りで渡されたパスを判定する。相対リンクの条件で、追加で `test/read.test.ts` の `link.ts` を2か所とも `../../ext/value.ts` に替えて全件実行した。同じ値 2 を読めたが、このテストの記録にはテスト自身しか残らなかった。Git 内のリンク名を渡したときだけ、外部の内容のハッシュが残った。モジュールの記録では、今回の import で外部の実体の絶対パスも残った。
+[読取記録](../src/record-modules.ts)の `insideTop` は通常のファイル読み取りで渡されたパスを判定する。Git 内のリンク名を渡すと、外部の内容のハッシュが残った。
+
+### 外部パスを直接指定した場合（direct）
+
+別リポジトリの同じファイルを、リンクを介さずに `readFileSync('../../ext/value.ts')` と静的 import で読んだ。read の記録にはテスト自身しか残らず、import の記録には外部の実体の絶対パスとハッシュが残った。
+
+外部の値だけを変えると通常選択は終了コード 1 で 0 本だった。control も変えると通常選択は成功したが、実行したのは control と module の 2 本だけで、read は漏れた。どちらも全件指定では 4 本が成功し、read と module が値 2 を読んだ。
 
 [一時コピー](../src/mutation-copy.ts)は Git ルートから追跡ファイルと無視されていない未追跡ファイルを写し、リンクの文字列を保つ。ここでは `bunTestCopies` 内で変異を加えずに Bun テストを実行した。変異の判定、prepare による再生成、node_modules のリンク、他の OS は未確認。
 
@@ -43,15 +49,16 @@
 
 ## 再現手順
 
-Rein のルートで依存を導入後、次の Bash を実行する。Git でコミットできる環境を使う。先頭に出力する一時ディレクトリの各条件に初回の `before/records.json` と入力変更後の `after/records.json` が残る。MODULE は入力自身の `import.meta.path`、READ は実体のパスと内容、LINK はコピー上のリンク文字列を示す。
+Rein のルートで依存を導入後、次の Bash を実行する。サブシェルで `GIT_` から始まる変数を解除し、呼び出し元のリポジトリ指定を引き継がない。Git でコミットできる環境を使う。先頭に出力する一時ディレクトリの各条件に初回の `before/records.json` と入力変更後の `after/records.json` が残る。MODULE は入力自身の `import.meta.path`、READ は実体のパスと内容、LINK はコピー上のリンク文字列を示す。
 
 ```bash
+(
 set -eu
-unset REIN_FULL
+unset "${!GIT_@}" REIN_FULL
 export REIN=$PWD
 base=$(mktemp -d /private/tmp/rein538.XXXXXX)
 echo "$base"
-for kind in sibling relative absolute ignored; do
+for kind in sibling relative absolute ignored direct; do
   dir=$base/$kind
   mkdir -p "$dir/repo/app/test" "$dir/repo/lib" "$dir/ext" "$dir/tmp"
   export TMPDIR=$dir/tmp
@@ -67,6 +74,7 @@ for kind in sibling relative absolute ignored; do
     relative) input=link.ts; ln -s ../../ext/value.ts link.ts ;;
     absolute) input=link.ts; ln -s "$dir/ext/value.ts" link.ts ;;
     ignored) input=ignored.ts ;;
+    direct) input=../../ext/value.ts ;;
   esac
   echo 'export const path=import.meta.path; export default 1' > "$input"
   cat > test/module.test.ts <<EOF
@@ -104,4 +112,5 @@ EOF
       console.log("copy exit",r.exitCode)
     })'
 done
+)
 ```
