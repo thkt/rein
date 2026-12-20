@@ -16,7 +16,7 @@ import {
   type Selection,
   type SelectionInput,
 } from './selection.ts';
-import { openRecords, type FileUpdate } from './records.ts';
+import { openRecords, type StartSnapshot, type FileUpdate } from './records.ts';
 import { durationMs, readBunReport, type BunFileResult } from './bun-report.ts';
 import { assertObject } from './values.ts';
 import type * as Recorder from './record-modules.ts';
@@ -240,10 +240,11 @@ async function auditOutside(
 export async function runBunTests(
   ctx: QualityRunInput,
   { retry, audit, explain }: { retry?: string[]; audit: boolean; explain: boolean },
+  start: StartSnapshot | undefined,
 ) {
   const { root, quality, config, run } = ctx;
   const { mergeBaseCommit } = ctx.changes;
-  const records = await openRecords(root, ctx.changes, quality);
+  const records = await openRecords(root, ctx.changes, quality, start);
   const { previous, stale, fullRunReason } = records;
   const failing = retry ? new Set(retry) : records.failing;
   const reasons = explain ? selectionReasons(stale, failing) : undefined;

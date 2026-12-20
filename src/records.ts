@@ -206,13 +206,14 @@ function readInputs(workspace: Workspace, reads: Iterable<string>, kind?: Listin
   });
 }
 
-function diffHashes(workspace: Workspace, paths: string[]): Map<string, string> {
-  return new Map(
-    paths.map((path) => {
-      const key = inputKey(workspace.root, path);
-      return [key, tryRead(() => inputHash(workspace, key)) ?? 'unreadable'];
-    }),
-  );
+function diffHashes(workspace: Workspace, paths: string[], contents = new Map<string, string>()) {
+  for (const path of paths) {
+    const key = inputKey(workspace.root, path);
+    if (!contents.has(key)) {
+      contents.set(key, tryRead(() => inputHash(workspace, key)) ?? 'unreadable');
+    }
+  }
+  return contents;
 }
 
 function changedDuringRun(
@@ -260,12 +261,15 @@ function cachedHash(workspace: Workspace) {
 
 function snapshot(
   root: string,
-  { gitRootPath: top, existingAncestorLockfiles }: AffectedChanges,
-  paths: string[],
+  {
+    gitRootPath: top,
+    existingAncestorLockfiles,
+    changedInRootAndAncestorLockfiles,
+  }: AffectedChanges,
 ) {
   const workspace = { root, top, ignored: ignoredPaths(top) };
   const hash = cachedHash(workspace);
-  const contents = diffHashes(workspace, paths);
+  const contents = diffHashes(workspace, changedInRootAndAncestorLockfiles);
   const files = [
     ...readdirSync(import.meta.dir)
       .filter((path) => path.endsWith('.ts'))
@@ -281,16 +285,19 @@ function snapshot(
   return { workspace, contents, hash, basis };
 }
 
+export type StartSnapshot = ReturnType<typeof snapshot>;
+
 const verifiedVersion = 1;
 
 export function openVerified(
   root: string,
   runner: FeedbackConfig['runner'],
   changes: AffectedChanges,
-): { unchanged: Set<string>; save: () => void } {
+) {
   const state = tryRead(() => {
     const paths = changes.changedInRootAndAncestorLockfiles;
-    const { contents, basis } = snapshot(root, changes, paths);
+    const start = snapshot(root, changes);
+    const { contents, basis } = start;
     const readable = paths.flatMap((path) => {
       const hash = contents.get(inputKey(root, path));
       return hash === undefined || hash === 'unreadable' ? [] : [[path, hash] as const];
@@ -302,12 +309,12 @@ export function openVerified(
         stdio: ['ignore', 'pipe', 'ignore'],
       }).trim();
       assert(nodeVersion.length > 0);
-      return { readable, basis: sha256(JSON.stringify([basis, nodeVersion])) };
+      return { start: undefined, readable, basis: sha256(JSON.stringify([basis, nodeVersion])) };
     }
-    return { readable, basis };
+    return { start, readable, basis };
   });
   if (!state) {
-    return { unchanged: new Set<string>(), save: () => {} };
+    return { start: undefined, unchanged: new Set<string>(), save: () => {} };
   }
   const { readable, basis } = state;
   const recorded = tryRead(() => {
@@ -319,6 +326,7 @@ export function openVerified(
       : undefined;
   });
   return {
+    start: state.start,
     unchanged: new Set(
       readable.filter(([path, hash]) => recorded?.[path] === hash).map(([path]) => path),
     ),
@@ -364,14 +372,12 @@ export async function openRecords(
   root: string,
   current: AffectedChanges,
   testFiles: string[],
+  start: StartSnapshot | undefined,
 ): Promise<Records> {
   const untracked = await untrackedOutsideRoot(root, current.gitRootPath);
   const loaded = readDependencyRecords(root);
-  const { workspace, contents, hash, basis } = snapshot(root, current, [
-    ...current.changedInRootAndAncestorLockfiles,
-    ...current.otherChangedOutsideRoot,
-    ...untracked,
-  ]);
+  const { workspace, contents, hash, basis } = start ?? snapshot(root, current);
+  diffHashes(workspace, [...current.otherChangedOutsideRoot, ...untracked], contents);
   const seed = loaded.kind === 'valid' ? loaded.entries : new Map<string, Entry>();
   let others: Map<string, Entry>[] | undefined;
   const candidates = (file: string) => {
