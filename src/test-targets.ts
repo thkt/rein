@@ -7,7 +7,7 @@ import { readConfig } from './config.ts';
 import type { FeedbackConfig } from './config.ts';
 import type { Run } from './command.ts';
 import { gitRoot } from './inspect.ts';
-import { errorMessage, isRecord, nearestFile } from './values.ts';
+import { errorMessage, isRecord, nearestFile, tryRead } from './values.ts';
 
 type TestTargetOptions = {
   tsconfigs: string[];
@@ -32,7 +32,7 @@ function execute(
       `${[command, ...args].join(' ')}が終了${result.status ?? 'シグナル'}で終わりました\n${result.stdout}${result.stderr}`,
     );
   }
-  return { stdout: result.stdout, ignored };
+  return { stdout: result.stdout, ignored, status: result.status };
 }
 
 function commandJson(bin: string, name: string, args: string[], repo: string): unknown {
@@ -144,6 +144,45 @@ function linted(linter: string, ignored: string, bin: string, path: string, repo
   });
 }
 
+function oxlintTargets(bin: string, repo: string, paths: string[], message: string) {
+  if (paths.length < 2 || Buffer.byteLength(paths.join('\0')) > 128 * 1024) {
+    return undefined;
+  }
+  const ignore = { stream: 'stdout', message } as const;
+  const result = execute(bin, ['--format=json', '--', ...paths], repo, ignore);
+  const json = result.stdout.startsWith(message)
+    ? result.stdout.slice(result.stdout.indexOf('\n') + 1)
+    : result.stdout;
+  const report = tryRead((): unknown => JSON.parse(json));
+  if (!isRecord(report) || !Array.isArray(report.diagnostics)) {
+    return undefined;
+  }
+  const count = report.number_of_files;
+  if (count === 0) {
+    return result.stdout.startsWith(message) && result.status === 1 ? new Set<string>() : undefined;
+  }
+  if (typeof count !== 'number' || !Number.isInteger(count) || count < 1 || count > paths.length) {
+    return undefined;
+  }
+  const requested = new Set(paths);
+  if (count === paths.length) {
+    return requested;
+  }
+  const list = execute(bin, ['--debug=files', '--', ...paths], repo, ignore);
+  if (list.status !== 0) {
+    return undefined;
+  }
+  const included = new Set(
+    list.stdout
+      .split(/\r?\n/)
+      .filter(Boolean)
+      .map((path) => relative(repo, resolve(repo, path))),
+  );
+  return included.size === count && [...included].every((path) => requested.has(path))
+    ? included
+    : undefined;
+}
+
 function lint(repo: string, top: string, options: TestTargetOptions, tests: string[]) {
   const { linter, lintPaths } = options;
   if (linter === undefined) {
@@ -166,9 +205,13 @@ function lint(repo: string, top: string, options: TestTargetOptions, tests: stri
     const absolute = join(repo, path);
     return roots.some((root) => absolute === root || absolute.startsWith(root + sep));
   };
+  const candidates = tests.filter(covered);
+  const included =
+    (linter === 'oxlint' ? oxlintTargets(bin, repo, candidates, ignored) : undefined) ??
+    new Set(candidates.filter((path) => linted(linter, ignored, bin, path, repo)));
   return {
     linter,
-    outside: tests.filter((path) => !covered(path) || !linted(linter, ignored, bin, path, repo)),
+    outside: tests.filter((path) => !included.has(path)),
   };
 }
 

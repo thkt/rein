@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test';
-import { chmod, mkdir, symlink, writeFile } from 'node:fs/promises';
+import { chmod, mkdir, readFile, symlink, writeFile } from 'node:fs/promises';
 import { delimiter, dirname, join } from 'node:path';
 import { fixture, run, setup, snapshot } from './support/rein-batch.ts';
 import type { Fixture } from './support/rein-batch.ts';
@@ -245,6 +245,103 @@ test('lintのコマンドが検査するパスの外にあるテストのファ�
         outside: ['srcx/c.test.ts', 'tests/e2e/b.test.ts', 'tests/unit/a.test.ts'],
       },
     });
+  });
+});
+
+const oxlintArgs = ['--linter', 'oxlint', '--lint-path', 'tests'];
+
+test('Oxlintが全件を検査した場合と全件除外した場合は一括実行だけで判定する', async () => {
+  await fixture(files, async (f) => {
+    const paths = ['tests/e2e/b.test.ts', 'tests/unit/a.test.ts'];
+    for (const count of [2, 0]) {
+      await fakeTool(
+        f,
+        'oxlint',
+        `
+        if (args[0] !== '--format=json' || args.length !== 4) process.exit(3);
+        if (${count} === 0) console.log('No files found to lint. Please check your paths and ignore patterns.');
+        console.log(JSON.stringify({ number_of_files: ${count}, diagnostics: [] }));
+        process.exit(${count} === 0 ? 1 : 0);
+      `,
+      );
+      expect(report(f, oxlintArgs)).toMatchObject({ lint: { outside: count === 0 ? paths : [] } });
+    }
+  });
+});
+
+test('Oxlintの検査件数と一覧から、違反ありと違反なしの両方を対象に残す', async () => {
+  await fixture({ ...files, 'tests/unit/c.test.ts': 'debugger;\n' }, async (f) => {
+    const log = join(f.runnerTmpdirOutsideRepo, 'calls');
+    await fakeTool(
+      f,
+      'oxlint',
+      `
+      require('node:fs').appendFileSync(${JSON.stringify(log)}, JSON.stringify(args) + '\\n');
+      if (args[0] === '--format=json') {
+        console.log(JSON.stringify({ number_of_files: 2, diagnostics: [{ filename: path }] }));
+        process.exit(1);
+      }
+      if (args[0] !== '--debug=files') process.exit(3);
+      console.log('tests/unit/c.test.ts');
+      console.log('tests/unit/a.test.ts');
+    `,
+    );
+    expect(report(f, oxlintArgs)).toMatchObject({ lint: { outside: ['tests/e2e/b.test.ts'] } });
+    const paths = ['--', 'tests/e2e/b.test.ts', 'tests/unit/a.test.ts', 'tests/unit/c.test.ts'];
+    expect(await readFile(log, 'utf8')).toBe(
+      [
+        JSON.stringify(['--format=json', ...paths]),
+        JSON.stringify(['--debug=files', ...paths]),
+        '',
+      ].join('\n'),
+    );
+  });
+});
+
+test('Oxlintの検査件数と一覧が一致しなければ個別に確かめる', async () => {
+  await fixture(files, async (f) => {
+    await fakeTool(
+      f,
+      'oxlint',
+      `
+      if (args[0] === '--format=json') {
+        console.log(JSON.stringify({ number_of_files: 1, diagnostics: [] }));
+      } else if (args[0] === '--debug=files') {
+        console.log(args.slice(2).join('\\n'));
+      } else if (path.includes('e2e')) {
+        console.log('No files found to lint');
+        process.exit(1);
+      }
+    `,
+    );
+    expect(report(f, oxlintArgs)).toMatchObject({ lint: { outside: ['tests/e2e/b.test.ts'] } });
+  });
+});
+
+test('Oxlintを起動できなければ対象外とせず失敗する', async () => {
+  await fixture(files, async (f) => {
+    await writeFile(join(await binDirectory(f), 'oxlint'), '#!/bin/sh\nexit 0\n', { mode: 0o644 });
+    const result = testTargets(f, oxlintArgs);
+    expect(result.code).toBe(1);
+    expect(result.stderr).toContain('を起動できません');
+    expect(result.stdout).toBe('');
+  });
+});
+
+test('Oxlintの設定を上書きすると同じファイルの対象判定が変わる', async () => {
+  await fixture(files, async (f) => {
+    await installBunTools(f, 'oxlint');
+    for (const directory of ['unit', 'e2e']) {
+      await writeFile(
+        join(f.repo, '.oxlintrc.json'),
+        JSON.stringify({ ignorePatterns: [`tests/${directory}/**`] }),
+      );
+      const before = await snapshot(f.repo);
+      expect(report(f, oxlintArgs)).toMatchObject({
+        lint: { outside: [directory === 'unit' ? 'tests/unit/a.test.ts' : 'tests/e2e/b.test.ts'] },
+      });
+      expect(await snapshot(f.repo)).toEqual(before);
+    }
   });
 });
 
