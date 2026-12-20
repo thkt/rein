@@ -21,7 +21,7 @@ import { gitText } from './git.ts';
 import { checkApplied, replace, withEdits } from './improve-files.ts';
 import { packageScripts } from './inspect.ts';
 import type { PackageManager } from './installed.ts';
-import { fingerprint, preservedVersion } from './verification-versions.ts';
+import { fingerprint } from './verification-versions.ts';
 import { evaluateVerifications } from './verification.ts';
 import {
   assertObject,
@@ -386,13 +386,8 @@ async function runSession(
   try {
     return await withEdits(root, 'tests', items, async (edits) => {
       const expected = { ...initial };
-      const preserved: Record<string, string> = {};
       for (const edit of edits) {
         assert(edit.after !== null);
-        const version = preservedVersion(edit.before, edit.after, 'prefix');
-        if (version !== undefined) {
-          preserved[edit.path] = version;
-        }
         expected[edit.path] = fingerprint(Buffer.from(edit.after));
       }
       const result = await check(expected);
@@ -417,9 +412,7 @@ async function runSession(
       }
       const rechecked: string[] = [];
       const rows =
-        items === undefined && previous
-          ? base
-          : [...base, { ...result, paths, gains, preserved, rechecked }];
+        items === undefined && previous ? base : [...base, { ...result, paths, gains, rechecked }];
       const evidence = await finalEvidence(root, rows, base, paths, result.snapshot, rechecked);
       assert(
         isDeepStrictEqual(result.snapshot, snapshot()) &&
@@ -469,8 +462,10 @@ async function runSession(
 }
 
 function evaluate(rows: Row[], snapshot: Record<string, string>) {
+  const initial = rows[0]?.snapshot;
+  assertStringRecord(initial);
   return evaluateVerifications(
-    rows.flatMap(entries),
+    rows.flatMap((row) => entries(row, initial)),
     (path, version) => snapshot[path] === version,
   );
 }
@@ -489,27 +484,39 @@ async function finalEvidence(
       return row.gains;
     }),
   );
-  const current = evaluate(rows, snapshot);
-  const valid = (results: typeof current) =>
-    results.every((row) => row.valid) &&
-    results.filter((row) => row.files.length > 0).length === improved.size;
-  if (valid(current)) {
-    return current;
-  }
   const message = '最終差分に検出の根拠がありません';
-  const [path] = paths;
   const previous = base.at(-1)?.snapshot;
-  assert(nonblank(path) && paths.length === 1 && isRecord(previous), message);
-  assertStringRecord(previous);
-  const prior = evaluate(base, previous);
-  const missing = prior.filter(
-    (row) =>
-      row.files.length === 1 &&
-      row.files[0] === path &&
-      current.some((now) => now.module === row.module && now.key === row.key && !now.files.length),
+  if (paths.length > 0 && previous !== undefined) {
+    assertStringRecord(previous);
+    const prior = evaluate(base, previous);
+    const targets = prior.filter((row) =>
+      row.files.some((file) => paths.includes(file) && snapshot[file] !== row.missed?.[file]),
+    );
+    if (targets.length > 0) {
+      assert(paths.length === 1, message);
+      await recheckSources(root, targets, rechecked);
+    }
+  }
+  const checked = evaluate(rows, snapshot);
+  assert(
+    checked.every((row) => row.valid) &&
+      checked.filter((row) => row.files.length > 0).length === improved.size,
+    message,
   );
+  return checked;
+}
+
+async function recheckSources(
+  root: string,
+  targets: ReturnType<typeof evaluate>,
+  rechecked: string[],
+) {
+  const message = '最終差分に検出の根拠がありません';
   const { mutation } = await import('./mutator.ts');
-  await Array.fromAsync(missing, async ({ module, key }) => {
+  await Array.fromAsync(targets, async ({ module, key, files }) => {
+    const [path] = files;
+    assert(nonblank(path) && files.length === 1, message);
+
     const report = await mutation(
       root,
       commandRunner('local tests'),
@@ -522,13 +529,10 @@ async function finalEvidence(
     );
     rechecked.push(JSON.stringify([module, key]));
   });
-  const checked = evaluate(rows, snapshot);
-  assert(valid(checked), message);
-  return checked;
 }
 
-function entries(row: Row) {
-  const { keys, paths, snapshot, gains, preserved, rechecked = [] } = row;
+function entries(row: Row, initial: Record<string, string>) {
+  const { keys, paths, snapshot, gains, rechecked = [] } = row;
   assert(
     isStringArray(gains) &&
       Array.isArray(keys) &&
@@ -536,12 +540,13 @@ function entries(row: Row) {
       isRecord(snapshot) &&
       isStringArray(rechecked),
   );
+  const remaining = paths.filter((path) => snapshot[path] !== initial[path]);
   return keys
     .map((key: unknown) => {
       assertObject(key);
       const edited =
         gains.includes(identity(key)) || rechecked.includes(JSON.stringify([key.module, key.key]));
-      return Object.assign({}, key, { snapshot, paths, preserved, edited });
+      return Object.assign({}, key, { snapshot, paths: remaining, edited });
     })
     .sort((a, b) => Number(b.edited) - Number(a.edited));
 }
