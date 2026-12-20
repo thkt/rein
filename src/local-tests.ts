@@ -471,6 +471,7 @@ async function runSession(
           edits,
           root,
           delta.gained,
+          mutation,
           result.faults,
           resolve,
         );
@@ -605,15 +606,19 @@ async function implementationControl(
   edits: Parameters<typeof checkApplied>[0],
   root: string,
   gained: Row[],
+  mutation: Options['mutation'],
   faults: Awaited<ReturnType<typeof inspectFaults>>,
   resolve: ReturnType<typeof controls>,
 ): Promise<ReturnType<typeof controls>> {
   const paths = edits.map((edit) => edit.path);
   try {
-    const verify = await changedImplementation(root, edits, modules, initial);
+    const verify = await changedImplementation(root, edits, modules, initial, (module, cwd, env) =>
+      inspectModule(module, (args) => mutation(args, cwd, env)),
+    );
     return async (id, candidates, oldSources = []) => {
       const [path] = candidates;
-      const result = faults.results.find((_, i) => faultId(i + 1) === id);
+      const index = faults.results.findIndex((_, i) => faultId(i + 1) === id);
+      const result = faults.results[index];
       const fault =
         result && 'after' in result ? result.after?.find((row) => row.file === path) : undefined;
       if (
@@ -628,11 +633,12 @@ async function implementationControl(
         return resolve(id, candidates, oldSources);
       }
       try {
-        await verify(
+        const added = await verify(
           gained.find((key) => sourceId(key) === id),
           fault,
+          faults.request?.faults[index],
         );
-        return candidates;
+        return added ? candidates : [];
       } catch (error) {
         if (cancelled(error)) {
           throw error;
