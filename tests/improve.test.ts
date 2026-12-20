@@ -4172,7 +4172,19 @@ function expectNovel(result: Record<string, unknown>, mixed: boolean, faultGain:
   ).toBe(true);
 }
 
+function setIndexFlag(repo: string, path: string, flag: string | undefined) {
+  if (flag === undefined) {
+    return undefined;
+  }
+  git(repo, 'update-index', '--' + flag, path);
+  const tag = flag === 'skip-worktree' ? 'S' : 'h';
+  return () => expect(git(repo, 'ls-files', '-v', '--', path)).toBe(tag + ' ' + path);
+}
+
 const headCases = [
+  { name: 'assume-unchanged', flag: 'assume-unchanged', expected: 'unknown' },
+  { name: 'skip-worktree', flag: 'skip-worktree', expected: 'unknown' },
+  { name: '対象外のフラグ', flag: 'skip-worktree', change: 'weak', expected: 'new' },
   { name: 'B のみ', expected: 'restored' },
   { name: 'A にも空行', change: 'blank', expected: 'restored' },
   { name: 'HEAD から弱い', change: 'weak', expected: 'new' },
@@ -4193,7 +4205,7 @@ const headCases = [
 
 test.each(headCases)(
   'local tests は HEAD 全体で別ファイルの復活と新規を区別する（$name）',
-  async ({ change, expected, fault = false, addSmall = false }) => {
+  async ({ change, expected, flag, fault = false, addSmall = false }) => {
     const module = 'src/adult.ts';
     const a = 'test/a.test.ts';
     const c = 'test/c.test.ts';
@@ -4205,6 +4217,7 @@ test.each(headCases)(
       prefix + "test('base',()=>{expect(adult(30)).toBe(true);expect(small(1)).toBe(true)});\n";
     const source = 'export const adult=(n:number)=>n>=18;\nexport const small=(n:number)=>n<5;\n';
     const strong = prefix + boundary;
+    const flagged = change === 'weak' ? 'src/input.ts' : a;
     const headA = change === 'weak' ? weak : strong;
     const headSource = change === 'equivalent' ? source.replace('n>=18', '!(n<18)') : source;
     const broken = change === 'spec';
@@ -4233,6 +4246,7 @@ test.each(headCases)(
           git(f.repo, 'rm', '--cached', '-f', a);
         }
         await writeFile(join(f.repo, module), broken ? source.replace('n<5', 'n<4') : source);
+        const verifyFlag = setIndexFlag(f.repo, flagged, flag);
         const args = ['local', 'tests', '--module', module];
         if (fault) {
           await writeFile(join(f.repo, c), registered);
@@ -4252,6 +4266,7 @@ test.each(headCases)(
           ['local', 'tests', '--session', start.session, '--items', items],
           {},
         );
+        verifyFlag?.();
         if (fault) {
           expect(await readFile(join(f.repo, c), 'utf8')).toBe(registered);
         }
@@ -4273,6 +4288,10 @@ test.each(headCases)(
         expect(await readFile(join(f.repo, bTest), 'utf8')).toBe(before);
         if (expected === 'unknown') {
           expect(held.reason).toContain('HEAD のテスト全体と現実装を比較できません');
+          if (flag !== undefined) {
+            expect(held.reason).toContain(a);
+            expect(held.reason).toContain(flag);
+          }
           expect(held.missing).toMatchObject({ modules: [module], paths: [bTest] });
           return;
         }

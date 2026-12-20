@@ -151,6 +151,16 @@ export function controls(
 
   async function head() {
     const { testGlobs } = readConfig(root);
+    for (const entry of gitText(root, ['ls-files', '-v', '-z']).split('\0')) {
+      if (/^[a-zS] /.test(entry)) {
+        const path = entry.slice(2);
+        const flag = entry.startsWith('S ') ? 'skip-worktree' : 'assume-unchanged';
+        assert(
+          !matchesAny(path, testGlobs),
+          flag + ' により HEAD との差分を確認できません: ' + path,
+        );
+      }
+    }
     const deleted = workingPaths(root).filter(
       (path) => matchesAny(path, testGlobs) && final[path] === undefined,
     );
