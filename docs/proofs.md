@@ -35,6 +35,23 @@
 - 旧 Verification.lean（3d6581a、cdf6dd2）は二つのフラグと三状態の同値性、編集回数と最後の見逃しからの履歴要約を扱った。現行の verificationResult は見逃し時の snapshot を持ち、detectionEvidence と recheckedEvidence がファイルごとの版と候補数を調べ、retainedEvidence が最終内容を照合する。たとえば初期状態で missed → detected と進めると旧モデルは existing になる。現行は同じ鍵で編集せず survived → killed となっても、見逃し記録があるため既存検出とせず、根拠がなければ変更前の検出状況を未確認とする。別の編集があったという真偽値だけでは証拠にならないため旧モデルを外した。既存検出の維持や再検出の確認先は improve。#514 で移行する旧 run と異なり単独の verify と body にも必要な処理である。
 - reason_eq、same_dispatch、shared_output_eq、set_iteration_eq_queue、cache_eq、whole_cache_eq、success_state_eq、selection_eq は二つの定義の比較。現行の必要条件は no_force_iff、scan_iff、failure_reaches_every_host、once_per_project、write_delete_disjoint、selected_iff などで別に読む。同値だけでは両方式に共通する誤りを除外できない。
 
+## 最終差分に残った検出を照合する
+
+[Verification.lean](../proofs/Verification.lean) の reverted は、任意の履歴で最終版に残らない版を report が返さないことを示す。[照合スクリプト](../scripts/check-verification.ts) は同じ履歴を [履歴判定](../src/verification.ts) に渡し、対象の鍵に採用されたファイルを比べる。CI では次を実行する。
+
+```sh
+set -o pipefail
+lean +leanprover/lean4:v4.36.0 -DwarningAsError=true --run proofs/Verification.lean | bun scripts/check-verification.ts
+```
+
+空の差分で見逃した鍵を a で検出した後の12履歴と、a の5状態（なし、検出版、追記、先頭に import を追加、途中編集）と b の有無を組み合わせた最終差分10通りを調べる。各イベントの版リストはその時点の差分全体で、編集時の先頭は編集先。sibling は別の鍵の検出を表す。最終差分は最後の検査後にも変更できる。
+
+- 保存時は旧版の全文が含まれていれば再検査で編集元を識別できる。報告時は保存したバイト数とハッシュを先頭から照合する。追記なら再検査前にも採用し、先頭への追加なら再検出まで採用しない。途中編集は再検出時に候補が一つの場合と二つの場合を比べる。
+- b の編集と a の再検査の順を入れ替えても、a を取り消しただけでは b に引き継がない。時間切れの後に b だけで再検出した場合は b を採用する。
+- 一時コピーで最終版の照合結果を常に true にすると、a に追記した後で差分をすべて戻した例で、期待した空配列に対し a が返り照合が失敗する。
+
+Lean は版の包含と先頭一致を記号で定義する。TypeScript 側は具体的なバイト列に[実際の保存・照合処理](../src/verification-versions.ts)を使う。入力記録が正しく、ハッシュが衝突せず、検査中にファイルが変わらないことを仮定する。Git の差分収集、変異を検出した原因、表示文言、既存検出、旧形式、複数ファイルの同時編集、任意の版の連鎖はこの照合の対象外。CLI の報告例は [improve のテスト](../tests/improve.test.ts) で確認する。
+
 ## 再検査
 
 CI と同じく各ファイルに次を実行する。依存公理は同じファイルの末尾に照会を加えた入力で確認できる。

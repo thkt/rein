@@ -2506,7 +2506,8 @@ for (const keep of [true, false]) {
       const path = join(f.repo, aTest);
       const before = await readFile(path, 'utf8');
       const after =
-        "test('detects w', () => expect(1).toBe(1));\n" + (keep ? before : files[aTest]);
+        "import { expect } from 'bun:test';\ntest('detects w', () => expect(1).toBe(1));\n" +
+        (keep ? before : files[aTest]);
       const plan = join(f.signalsOutsideRepo, 'changes.json');
       await writeFile(plan, JSON.stringify([{ path: aTest, before, after }]));
       verify('w', 'killed', '--items', plan);
