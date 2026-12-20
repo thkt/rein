@@ -436,6 +436,7 @@ function runMutation(
   args: string[],
   timeoutMs?: number,
   local = false,
+  env = process.env,
 ) {
   const run = commandRunner('mutationを同じ引数で再実行');
   const prefix =
@@ -447,7 +448,7 @@ function runMutation(
     stdout: 'capture',
     allowFailure: true,
     timeoutMs,
-    env: local ? { ...process.env, REIN_LOCAL_DETECTIONS: '1' } : process.env,
+    env: local ? { ...env, REIN_LOCAL_DETECTIONS: '1' } : env,
   });
 }
 
@@ -1168,8 +1169,8 @@ export function improve(root: string, args: string[], targetManager: () => Packa
         options.items === undefined
           ? undefined
           : fileOutsideCheckout(root, options.items, '--items'),
-      mutation: (argv) => runMutation(root, manager, argv, undefined, true),
-      snapshot: () => testSnapshot(root),
+      mutation: (argv, cwd = root, env) => runMutation(cwd, manager, argv, undefined, true, env),
+      snapshot: (cwd = root) => testSnapshot(cwd),
     });
   }
   if (action === 'local' && kind === 'tests' && Object.keys(options).length) {
