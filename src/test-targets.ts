@@ -7,7 +7,7 @@ import { readConfig } from './config.ts';
 import type { FeedbackConfig } from './config.ts';
 import type { Run } from './command.ts';
 import { gitRoot } from './inspect.ts';
-import { errorMessage, isRecord, nearestFile } from './values.ts';
+import { errorMessage, isRecord, nearestFile, tryRead } from './values.ts';
 
 type TestTargetOptions = {
   tsconfigs: string[];
@@ -32,7 +32,7 @@ function execute(
       `${[command, ...args].join(' ')}が終了${result.status ?? 'シグナル'}で終わりました\n${result.stdout}${result.stderr}`,
     );
   }
-  return { stdout: result.stdout, ignored };
+  return { stdout: result.stdout, stderr: result.stderr, ignored, status: result.status };
 }
 
 function commandJson(bin: string, name: string, args: string[], repo: string): unknown {
@@ -128,6 +128,9 @@ const ignoreMessages = new Map([
 ]);
 
 function linted(linter: string, ignored: string, bin: string, path: string, repo: string) {
+  if (linter === 'oxlint') {
+    return !oxlintReport(bin, repo, [path], ignored).excluded;
+  }
   const args = linter === 'biome' ? ['lint', path] : [path];
   const { ignored: excluded } = execute(bin, args, repo, {
     stream: linter === 'biome' ? 'stderr' : 'stdout',
@@ -142,6 +145,60 @@ function linted(linter: string, ignored: string, bin: string, path: string, repo
     const severity: unknown = Array.isArray(rule) ? rule[0] : rule;
     return severity !== 'off' && severity !== 0;
   });
+}
+
+function oxlintReport(bin: string, repo: string, paths: string[], message: string) {
+  const { stdout, stderr, status } = execute(bin, ['--format=json', '--', ...paths], repo, {
+    stream: 'stdout',
+    message,
+  });
+  const excluded = stdout.startsWith(message);
+  const json = excluded ? stdout.slice(stdout.indexOf('\n') + 1) : stdout;
+  const report = tryRead((): unknown => JSON.parse(json));
+  const diagnostics = isRecord(report) ? report.diagnostics : undefined;
+  const violations = Array.isArray(diagnostics) && diagnostics.length > 0;
+  assert(
+    status === 0 || excluded || (status === 1 && violations),
+    `${bin}が終了${status ?? 'シグナル'}で終わりました\n${stdout}${stderr}`,
+  );
+  return {
+    excluded,
+    count: isRecord(report) && Array.isArray(diagnostics) ? report.number_of_files : undefined,
+  };
+}
+
+function oxlintTargets(bin: string, repo: string, paths: string[], message: string) {
+  if (
+    paths.length < 2 ||
+    paths.some((path) => /[\r\n\\]/.test(path)) ||
+    Buffer.byteLength(paths.join('\0')) > 128 * 1024
+  ) {
+    return undefined;
+  }
+  const { count, excluded } = oxlintReport(bin, repo, paths, message);
+  if (excluded) {
+    return count === 0 ? new Set<string>() : undefined;
+  }
+  if (typeof count !== 'number' || !Number.isInteger(count) || count < 1 || count > paths.length) {
+    return undefined;
+  }
+  const requested = new Set(paths);
+  if (count === paths.length) {
+    return requested;
+  }
+  const list = execute(bin, ['--debug=files', '--', ...paths], repo, { stream: 'stdout', message });
+  if (list.status !== 0) {
+    return undefined;
+  }
+  const included = new Set(
+    list.stdout
+      .split(/\r?\n/)
+      .filter(Boolean)
+      .map((path) => relative(repo, resolve(repo, path))),
+  );
+  return included.size === count && [...included].every((path) => requested.has(path))
+    ? included
+    : undefined;
 }
 
 function lint(repo: string, top: string, options: TestTargetOptions, tests: string[]) {
@@ -166,9 +223,13 @@ function lint(repo: string, top: string, options: TestTargetOptions, tests: stri
     const absolute = join(repo, path);
     return roots.some((root) => absolute === root || absolute.startsWith(root + sep));
   };
+  const candidates = tests.filter(covered);
+  const included =
+    (linter === 'oxlint' ? oxlintTargets(bin, repo, candidates, ignored) : undefined) ??
+    new Set(candidates.filter((path) => linted(linter, ignored, bin, path, repo)));
   return {
     linter,
-    outside: tests.filter((path) => !covered(path) || !linted(linter, ignored, bin, path, repo)),
+    outside: tests.filter((path) => !included.has(path)),
   };
 }
 
