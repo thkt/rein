@@ -145,16 +145,37 @@ function copyEntry(from: string, to: string) {
 
 async function copyModules(from: string, to: string) {
   const stat = lstatSync(from);
+  if (!stat.isDirectory()) {
+    copyEntry(from, to);
+    return;
+  }
+  const entries = readdirSync(from);
+  const cache = '.vitest-cache';
+  const skipCache = entries.includes(cache) && lstatSync(join(from, cache)).isDirectory();
+  const names = skipCache ? entries.filter((name) => name !== cache) : entries;
   const concurrency = 8;
-  const entries =
-    process.platform === 'darwin' && process.versions.bun && stat.isDirectory()
-      ? readdirSync(from)
-      : [];
-  if (entries.length < concurrency || entries.includes('.bun') || entries.includes('.pnpm')) {
+  const parallel =
+    process.platform === 'darwin' &&
+    process.versions.bun !== undefined &&
+    names.length >= concurrency &&
+    !names.includes('.bun') &&
+    !names.includes('.pnpm');
+  if (!parallel && !skipCache) {
     copyEntry(from, to);
     return;
   }
   mkdirSync(to, { recursive: true });
+  if (parallel) {
+    await copyInParallel(from, to, names, concurrency);
+  } else {
+    for (const name of names) {
+      cpSync(join(from, name), join(to, name), copyOptions);
+    }
+  }
+  chmodSync(to, stat.mode & 0o777);
+}
+
+async function copyInParallel(from: string, to: string, entries: string[], concurrency: number) {
   const pending = entries.values();
   async function worker() {
     await Array.fromAsync(pending, (name) => cp(join(from, name), join(to, name), copyOptions));
@@ -165,7 +186,6 @@ async function copyModules(from: string, to: string) {
       throw result.reason;
     }
   }
-  chmodSync(to, stat.mode & 0o777);
 }
 
 function readHead(root: string, env: NodeJS.ProcessEnv): Head {
