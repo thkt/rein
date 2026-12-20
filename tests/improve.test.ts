@@ -3027,6 +3027,52 @@ test('localの検証は別の実行と旧経路の報告から分離し、取り
     expect(report().missed).not.toContain('src/input.ts new');
   });
 });
+test('faults --reviewはgitlink内の未コミット変更と親でstageした変更を見逃し扱いしない', async () => {
+  const file = 'test/a.test.ts';
+  const module = 'src/matches.ts';
+  await installedFixture(
+    {
+      ...files,
+      [module]:
+        "import {shift} from './shift';export const matches=(s:string)=>s.indexOf('aa', 1 + shift) >= 0;",
+      'src/shift.ts': "export {shift} from '../vendor/dep/shift';",
+      [file]:
+        header +
+        `import {matches} from '../${module}'; test('repeat',()=>expect(matches('aaa')).toBe(true));`,
+    },
+    async (f) => {
+      const child = join(f.repo, 'vendor/dep');
+      await mkdir(child, { recursive: true });
+      git(child, 'init');
+      await writeFile(join(child, 'shift.ts'), 'export const shift=0;');
+      git(child, 'add', 'shift.ts');
+      git(child, 'commit', '-m', 'initial');
+      git(f.repo, 'add', 'vendor/dep');
+      git(f.repo, 'commit', '-m', 'dependency');
+      const plan = join(f.signalsOutsideRepo, 'plan.json');
+      const saved = join(f.signalsOutsideRepo, 'before.json');
+      await writeFile(
+        plan,
+        JSON.stringify({ test: file, module, faults: [{ from: '1 + shift', to: '2 + shift' }] }),
+      );
+      const review = (...args: string[]) =>
+        parsed(expectSuccess(improve(f, ['faults', plan, '--review', ...args], {})).stdout);
+      const snapshot = review();
+      expect(snapshot.results).toMatchObject([{ after: [{ failed: ['repeat'] }] }]);
+      await writeFile(saved, JSON.stringify(snapshot));
+      await writeFile(join(child, 'shift.ts'), 'export const shift=-1;');
+      const dirty = review('--compare', saved).results;
+      git(child, 'commit', '-am', 'shift');
+      git(f.repo, 'add', 'vendor/dep');
+      const staged = review('--compare', saved).results;
+      const expected = [
+        { status: 'incomparable', reason: 'gitlinkなどのディレクトリ配下の内容を照合できません' },
+      ];
+      expect([dirty, staged]).toEqual([expected, expected]);
+    },
+  );
+});
+
 test('faults --reviewは依存変更と同名ケースの別の期待値、改名を区別する', async () => {
   const file = 'test/a.test.ts';
   const module = 'src/matches.ts';
@@ -3068,6 +3114,24 @@ test('faults --reviewは依存変更と同名ケースの別の期待値、改�
       await writeFile(join(f.repo, file), check('renamed', 'aaa'));
       expect(compare()).toMatchObject([
         { status: 'detected-again', changes: [{ file, added: ['renamed'], removed: ['repeat'] }] },
+      ]);
+      await writeFile(
+        join(f.repo, file),
+        check('repeat', 'aaa') + "test('other',()=>expect(true).toBe(true));",
+      );
+      await writeFile(saved, JSON.stringify(review()));
+      await writeFile(
+        join(f.repo, file),
+        check('repeat', 'aaaa') +
+          "test('other',()=>expect(matches.toString().includes('1 + shift')).toBe(true));",
+      );
+      expect(compare()).toMatchObject([
+        {
+          status: 'changed-failure',
+          before: [{ failed: ['repeat'] }],
+          after: [{ failed: ['other'] }],
+          changes: [{ file, added: [], removed: [] }],
+        },
       ]);
       await writeFile(plan, JSON.stringify({ ...definition, test: [file, 'test/b.test.ts'] }));
       expect(compare()).toMatchObject([{ status: 'incomparable' }]);

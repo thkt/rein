@@ -11,6 +11,7 @@ import {
   assertObject,
   assertRepoRelativePath,
   errorMessage,
+  isRecord,
   isStringArray,
   nonblank,
   readObject,
@@ -223,9 +224,14 @@ function baseline(
   request: unknown,
   index: number,
   files: string[],
-  conditions: unknown,
+  conditions: ReturnType<typeof reviewConditions> | undefined,
 ) {
   assert(isDeepStrictEqual(before.request, request), '比較元と検査条件または実装が異なります');
+  assert(
+    conditions?.unverifiedDirectory !== true &&
+      !(isRecord(before.conditions) && before.conditions.unverifiedDirectory === true),
+    'gitlinkなどのディレクトリ配下の内容を照合できません',
+  );
   assert(
     isDeepStrictEqual(before.conditions, conditions),
     '比較元の依存先・実行条件が異なるか記録がありません',
@@ -275,12 +281,19 @@ function reviewConditions(root: string, files: string[], fixtures: string[]) {
   const ignored = new Set([...files, ...fixtures]);
   const paths = gitText(root, ['ls-files', '-z', '-co', '--exclude-standard']).split('\0');
   const inputs = [];
+  let unverifiedDirectory = false;
   for (const path of [...new Set(paths)].sort()) {
-    if (!path || ignored.has(path) || path.split('/').includes('node_modules')) {
+    if (!path || path.split('/').includes('node_modules')) {
       continue;
     }
     const absolute = join(root, path);
     const stat = lstatSync(absolute, { throwIfNoEntry: false });
+    if (stat?.isDirectory() === true) {
+      unverifiedDirectory = true;
+    }
+    if (ignored.has(path)) {
+      continue;
+    }
     if (stat?.isFile() === true) {
       inputs.push([path, stat.mode, sha256(readFileSync(absolute))]);
     }
@@ -293,16 +306,26 @@ function reviewConditions(root: string, files: string[], fixtures: string[]) {
     bun: process.versions.bun,
     platform: process.platform,
     arch: process.arch,
+    ...(unverifiedDirectory ? { unverifiedDirectory } : {}),
     inputsHash: sha256(JSON.stringify(inputs)),
   };
 }
 
-type Observation = { failures?: { messageHash: string }[] };
+type Observation = { tests: string[]; failures?: { test: string; messageHash: string }[] };
+function failureKeys(rows: Observation[], counterpart: Observation[]) {
+  const names = new Set(counterpart.flatMap((row) => row.tests));
+  return rows
+    .flatMap((row) =>
+      (row.failures ?? []).map(({ test, messageHash }) =>
+        JSON.stringify([messageHash, names.has(test) ? test : null]),
+      ),
+    )
+    .sort();
+}
+
 function comparisonStatus(before: Observation[], after: Observation[]) {
-  const hashes = (rows: Observation[]) =>
-    rows.flatMap((row) => row.failures?.map((f) => f.messageHash) ?? []).sort();
-  const previous = hashes(before);
-  const current = hashes(after);
+  const previous = failureKeys(before, after);
+  const current = failureKeys(after, before);
   if (!previous.length) {
     return 'previously-missed';
   }
