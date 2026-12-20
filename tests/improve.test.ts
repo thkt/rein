@@ -3841,6 +3841,25 @@ test('local tests は追加故障だけが増える移動を再開後も説明�
   });
 });
 
+test('local tests は B だけで検出できれば A だけの対照を実行しない', async () => {
+  await configuredFixture(async (f) => {
+    const { start } = await localFixture(f);
+    const a = 'test/a.test.ts';
+    const items = join(f.signalsOutsideRepo, 'items.json');
+    await writeFile(
+      items,
+      JSON.stringify([
+        { path: a, before: files[a], after: files[a] + '// left side\n' },
+        { path: bTest, before: files[bTest], after: files[bTest] + '// right side gain new\n' },
+      ]),
+    );
+    const outcome = improve(f, [...start(), '--items', items], { FAIL_CONTROL: '1' });
+    expect(parsed(expectSuccess(outcome).stdout).evidence).toContainEqual(
+      expect.objectContaining({ key: 'new', files: [bTest], valid: true }),
+    );
+  });
+});
+
 test('local tests は共同変更を検出し、対照の失敗時には今回の編集だけを戻す', async () => {
   await configuredFixture(async (f) => {
     const { start, path } = await localFixture(f);

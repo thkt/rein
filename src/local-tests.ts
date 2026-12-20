@@ -16,7 +16,7 @@ import { dirname, join } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
 import { commandRunner, FailureAlreadyReported } from './command.ts';
 import { readConfig, matchesAny } from './config.ts';
-import { controls } from './local-controls.ts';
+import { controls, workingPaths } from './local-controls.ts';
 import { checkFaults } from './faults.ts';
 import { gitText } from './git.ts';
 import { checkApplied, replace, withEdits } from './improve-files.ts';
@@ -53,20 +53,8 @@ type Row = Record<string, unknown>;
 
 function workingInputs(root: string) {
   const { testGlobs } = readConfig(root);
-  const changed = gitText(root, [
-    'diff',
-    '--name-only',
-    '--relative',
-    '--no-renames',
-    '-z',
-    'HEAD',
-    '--',
-    '.',
-  ]);
-  const other = gitText(root, ['ls-files', '--others', '--exclude-standard', '-z']);
-  const files = (changed + other).split('\0').filter(Boolean).sort();
   const changes = [];
-  for (const path of files) {
+  for (const path of workingPaths(root)) {
     const target = join(root, path);
     const stat = lstatSync(target, { throwIfNoEntry: false });
     if (!stat) {
@@ -198,7 +186,11 @@ function identity({ module, key, path, line, rule, original, replacement }: Row)
   return JSON.stringify([module, key, path, line, rule, original, replacement]);
 }
 
-function compare(before: Row, current: Row[], faults: Awaited<ReturnType<typeof inspectFaults>>) {
+function checkTargets(
+  before: Row,
+  current: Row[],
+  faults?: Awaited<ReturnType<typeof inspectFaults>>,
+) {
   assert(
     Array.isArray(before.keys) &&
       isRecord(before.faults) &&
@@ -214,17 +206,29 @@ function compare(before: Row, current: Row[], faults: Awaited<ReturnType<typeof 
     previous.size === current.length && current.every((row) => previous.has(identity(row))),
     '検査対象の鍵が変わりました',
   );
-  const lost = current.filter(
-    (row) => previous.get(identity(row)) === true && row.detected === false,
-  );
-  const gained = current.filter(
-    (row) => previous.get(identity(row)) === false && row.detected === true,
-  );
   const { detections, request } = before.faults;
   assert(
-    isDeepStrictEqual(request, faults.request) && detections.length === faults.detections.length,
+    !faults ||
+      (isDeepStrictEqual(request, faults.request) &&
+        detections.length === faults.detections.length),
     '故障定義または検査条件が変わりました',
   );
+  return { previous, detections };
+}
+
+function compare(before: Row, current: Row[], faults: Awaited<ReturnType<typeof inspectFaults>>) {
+  const { previous, detections } = checkTargets(before, current, faults);
+  const lost: Row[] = [];
+  const gained: Row[] = [];
+  for (const row of current) {
+    const hit = previous.get(identity(row));
+    if (hit === true && row.detected === false) {
+      lost.push(row);
+    }
+    if (hit === false && row.detected === true) {
+      gained.push(row);
+    }
+  }
   const lostFaults = faults.detections.flatMap((hit, i) =>
     !hit && detections[i] === true ? [i + 1] : [],
   );
@@ -293,11 +297,11 @@ function cancelled(error: unknown) {
   return error instanceof FailureAlreadyReported || /取消: SIG/.test(errorMessage(error));
 }
 
-async function collect<T>(missing: Row[], target: string, operation: () => Promise<T>) {
+async function collect<T>(missing: Row[] | undefined, target: string, operation: () => Promise<T>) {
   try {
     return await operation();
   } catch (error) {
-    if (cancelled(error)) {
+    if (!missing || cancelled(error)) {
       throw error;
     }
     missing.push({
@@ -382,20 +386,28 @@ async function runSession(
     }
     return expected;
   }
+  async function inspectScope(
+    cwd: string,
+    plan: Row | undefined,
+    run: Options['mutation'],
+    missing?: Row[],
+  ) {
+    const keys = (
+      await Array.fromAsync(
+        modules,
+        async (module) => (await collect(missing, module, () => inspectModule(module, run))) ?? [],
+      )
+    ).flat();
+    const faults = await collect(missing, 'faults', () => inspectFaults(cwd, plan));
+    return { keys, faults };
+  }
   async function check(tests: Record<string, string>) {
     assert(
       isDeepStrictEqual(snapshot(), tests) && isDeepStrictEqual(source, inputs(root, modules)),
       '検査前に入力が変わりました',
     );
     const missing: Row[] = [];
-    const keys = (
-      await Array.fromAsync(
-        modules,
-        async (module) =>
-          (await collect(missing, module, () => inspectModule(module, mutation))) ?? [],
-      )
-    ).flat();
-    const faults = await collect(missing, 'faults', () => inspectFaults(root, fault));
+    const { keys, faults } = await inspectScope(root, fault, mutation, missing);
     const full = Object.keys(tests).length === 0;
     const feedback = options.start ? undefined : await runFeedback(root, manager, full);
     assert(
@@ -453,26 +465,22 @@ async function runSession(
       }
       const sources = readSources(previous);
       if (delta && edits.length) {
+        const registered = [fault?.test].flat().filter(nonblank);
         const inspect = async (cwd: string, env: NodeJS.ProcessEnv, missing: string[]) => {
           const tests = snapshot(cwd);
           const controlSource = inputs(cwd, modules);
-          const keys = (
-            await Array.fromAsync(modules, (module) =>
-              inspectModule(module, (args) => mutation(args, cwd, env)),
-            )
-          ).flat();
-          const registered = [fault?.test]
-            .flat()
-            .filter(nonblank)
-            .filter((path) => !missing.includes(path));
-          const plan = fault && registered.length ? { ...fault, test: registered } : undefined;
-          const faults = await inspectFaults(cwd, plan);
+          const remaining = registered.filter((path) => !missing.includes(path));
+          const plan = fault && remaining.length ? { ...fault, test: remaining } : undefined;
+          const { keys, faults } = await inspectScope(cwd, plan, (args) =>
+            mutation(args, cwd, env),
+          );
+          assert(faults);
           assert(
             isDeepStrictEqual(tests, snapshot(cwd)) &&
               isDeepStrictEqual(controlSource, inputs(cwd, modules)),
             '対照の入力が変わりました',
           );
-          compare(missing.length ? { keys: result.keys, faults } : result, keys, faults);
+          checkTargets(result, keys, missing.length ? undefined : faults);
           return hits({ keys, faults });
         };
         const { head, resolve } = controls(
@@ -481,13 +489,14 @@ async function runSession(
           result.snapshot,
           base.map((row) => ({ snapshot: row.snapshot, hits: hits(row) })),
           initial,
-          fault ? [fault.test].flat().filter(nonblank) : [],
+          registered,
           inspect,
         );
         const first = base[0];
         assert(first);
         const incremental = gains(delta);
-        const net = gains(compare(first, result.keys, result.faults));
+        const net =
+          first === previous ? incremental : gains(compare(first, result.keys, result.faults));
         const baseline = await head().catch((error: unknown) => {
           if (cancelled(error)) {
             throw error;
@@ -500,11 +509,12 @@ async function runSession(
             { modules, paths, ids: incremental },
           );
         });
+        const novel = net.filter((id) => !baseline.has(id));
         comparison = {
           incremental,
           net,
           restored: net.filter((id) => baseline.has(id)),
-          novel: net.filter((id) => !baseline.has(id)),
+          novel,
         };
         const checked = retainFaults(result.faults, resolve);
         await attribute(
@@ -515,7 +525,7 @@ async function runSession(
           delta,
           sources,
           checked,
-          comparison.novel,
+          incremental.filter((id) => novel.includes(id)),
         );
       }
       const rows = items === undefined && previous ? base : [...base, { ...result, sources }];
@@ -654,19 +664,19 @@ function retainFaults(
 ): Resolve {
   return async (id, candidates, oldSources) => {
     const [path] = candidates;
+    if (
+      !id.startsWith('fault:') ||
+      candidates.length !== 1 ||
+      oldSources?.length !== 1 ||
+      oldSources[0] !== path
+    ) {
+      return resolve(id, candidates, oldSources);
+    }
     const index = faults.results.findIndex((_, i) => faultId(i + 1) === id);
     const result = faults.results[index];
     const fault =
       result && 'after' in result ? result.after?.find((row) => row.file === path) : undefined;
-    if (
-      candidates.length === 1 &&
-      oldSources?.length === 1 &&
-      oldSources[0] === path &&
-      (fault?.failed.length ?? 0) > 0
-    ) {
-      return candidates;
-    }
-    return resolve(id, candidates, oldSources);
+    return (fault?.failed.length ?? 0) > 0 ? candidates : resolve(id, candidates, oldSources);
   };
 }
 
@@ -678,7 +688,7 @@ async function attribute(
   delta: ReturnType<typeof compare>,
   sources: Sources,
   resolve: Resolve,
-  novel: string[],
+  gained: string[],
 ) {
   const start = base[0]?.snapshot;
   const previous = base.at(-1)?.snapshot;
@@ -721,7 +731,6 @@ async function attribute(
       sources[id] = moved;
     }
   });
-  const gained = gains(delta).filter((id) => novel.includes(id));
   await Array.fromAsync(gained, async (id) => {
     const files = await resolve(id, candidates);
     if (files.length) {

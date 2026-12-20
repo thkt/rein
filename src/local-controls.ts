@@ -13,6 +13,21 @@ type Snapshot = Record<string, string>;
 type Edit = { path: string; before: string | null };
 type Observation = { snapshot: unknown; hits: Set<string> };
 
+export function workingPaths(root: string) {
+  const changed = gitText(root, [
+    'diff',
+    '--name-only',
+    '--relative',
+    '--no-renames',
+    '-z',
+    'HEAD',
+    '--',
+    '.',
+  ]);
+  const other = gitText(root, ['ls-files', '--others', '--exclude-standard', '-z']);
+  return (changed + other).split('\0').filter(Boolean).sort();
+}
+
 export function controls(
   root: string,
   edits: Edit[],
@@ -24,9 +39,18 @@ export function controls(
 ) {
   const cache = [...history];
   const before = new Map(edits.map((edit) => [edit.path, edit.before]));
-  const absent = new Set(
-    required.filter((path) => !gitText(root, ['ls-tree', '-z', 'HEAD', '--', ':(literal)' + path])),
+  const pathsAtHead = new Set(
+    gitText(root, [
+      '--literal-pathspecs',
+      'ls-tree',
+      '-z',
+      '--name-only',
+      'HEAD',
+      '--',
+      ...new Set([...Object.keys(final), ...required]),
+    ]).split('\0'),
   );
+  const absent = new Set(required.filter((path) => !pathsAtHead.has(path)));
   async function observe(paths: string[], previous: string[], deleted: string[] = []) {
     const snapshot = { ...final };
     const replacements = new Map<string, string>();
@@ -45,27 +69,28 @@ export function controls(
       return known.hits;
     }
     const hits = await bunTestCopies(root)(async (copy) => {
-      if (deleted.length) {
-        gitText(copy.root, [
-          '--literal-pathspecs',
-          'restore',
-          '--source=HEAD',
-          '--worktree',
-          '--',
-          ...deleted,
-        ]);
-      }
+      const restore = [...deleted];
       for (const path of paths) {
         const target = join(copy.root, path);
         assert(fingerprint(readFileSync(target)) === final[path], '対照の入力が変わりました');
         const content = replacements.get(path);
         if (content !== undefined) {
           writeFileSync(target, content);
-        } else if (gitText(copy.root, ['ls-tree', '-z', 'HEAD', '--', ':(literal)' + path])) {
-          gitText(copy.root, ['restore', '--source=HEAD', '--worktree', '--', ':(literal)' + path]);
+        } else if (pathsAtHead.has(path)) {
+          restore.push(path);
         } else {
           rmSync(target);
         }
+      }
+      if (restore.length) {
+        gitText(copy.root, [
+          '--literal-pathspecs',
+          'restore',
+          '--source=HEAD',
+          '--worktree',
+          '--',
+          ...restore,
+        ]);
       }
       return inspect(
         copy.root,
@@ -83,17 +108,13 @@ export function controls(
     if ((await observe(candidates, previous)).has(id)) {
       return [];
     }
-    async function reduce(files: string[], removed: string[]): Promise<string[]> {
-      if (files.length === 1) {
+    async function reduce(files: string[], removed: string[], index = 0): Promise<string[]> {
+      const path = files[index];
+      if (files.length === 1 || path === undefined) {
         return files;
       }
-      const redundant = await Array.fromAsync(files, async (path) =>
-        (await observe([...removed, path], previous)).has(id),
-      );
-      const index = redundant.indexOf(true);
-      const path = files[index];
-      if (path === undefined) {
-        return files;
+      if (!(await observe([...removed, path], previous)).has(id)) {
+        return reduce(files, removed, index + 1);
       }
       return reduce(
         files.filter((file) => file !== path),
@@ -103,11 +124,12 @@ export function controls(
     return reduce(candidates, []);
   }
   const resolve = async (id: string, candidates: string[], oldSources: string[] = []) => {
+    const requiredBefore = id.startsWith('fault:') ? [...absent] : [];
     const destinations = candidates.filter(
-      (path) => !oldSources.includes(path) && initial[path] !== undefined,
+      (path) =>
+        !oldSources.includes(path) && initial[path] !== undefined && !requiredBefore.includes(path),
     );
     try {
-      const requiredBefore = id.startsWith('fault:') ? [...absent] : [];
       const files = await minimize(id, candidates, requiredBefore);
       if (files.length && destinations.length) {
         const prior = await minimize(id, candidates, [...requiredBefore, ...destinations]);
@@ -129,22 +151,9 @@ export function controls(
 
   async function head() {
     const { testGlobs } = readConfig(root);
-    const changed = gitText(root, [
-      'diff',
-      '--relative',
-      '--no-renames',
-      '--name-only',
-      '-z',
-      'HEAD',
-      '--',
-      '.',
-    ]);
-    const added = gitText(root, ['ls-files', '--others', '--exclude-standard', '-z']);
-    const deleted = (changed + added)
-      .split('\0')
-      .filter(
-        (path) => path.length > 0 && matchesAny(path, testGlobs) && final[path] === undefined,
-      );
+    const deleted = workingPaths(root).filter(
+      (path) => matchesAny(path, testGlobs) && final[path] === undefined,
+    );
     for (const path of deleted) {
       assert(
         !lstatSync(join(root, path), { throwIfNoEntry: false }),
