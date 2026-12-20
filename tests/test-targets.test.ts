@@ -298,6 +298,50 @@ test('Oxlintの検査件数と一覧から、違反ありと違反なしの両�
   });
 });
 
+for (const [label, included, excluded] of [
+  ['LF', '\na.test.ts', 'a.test.ts'],
+  ['CR', '\ra.test.ts', 'a.test.ts'],
+  ['バックスラッシュ', 't/a\\b.test.ts', 't/a/b.test.ts'],
+] as const) {
+  test(`Oxlintの候補に${label}があれば個別に照会し、一覧で区別できないパスの除外を取り違えない`, async () => {
+    await fixture(
+      {
+        'package.json': files['package.json'],
+        '.rein.json': JSON.stringify({ runner: 'bun', testGlobs: ['**/*.test.ts'] }),
+        [included]: 'export const x = 1;\n',
+        [excluded]: 'export const y = 1;\n',
+      },
+      async (f) => {
+        const log = join(f.runnerTmpdirOutsideRepo, 'calls');
+        await fakeTool(
+          f,
+          'oxlint',
+          `
+          require('node:fs').appendFileSync(${JSON.stringify(log)}, JSON.stringify(args.slice(2)) + '\\n');
+          if (args[0] === '--debug=files') {
+            console.log(${JSON.stringify(included.replaceAll('\\', '/'))});
+          } else if (args.length === 3 && path === ${JSON.stringify(excluded)}) {
+            console.log('No files found to lint');
+            process.exit(1);
+          } else {
+            console.log(JSON.stringify({ number_of_files: 1, diagnostics: [] }));
+          }
+        `,
+        );
+        expect(report(f, ['--linter', 'oxlint', '--lint-path', '.'])).toMatchObject({
+          lint: { outside: [excluded] },
+        });
+        expect(await readFile(log, 'utf8')).toBe(
+          [included, excluded]
+            .toSorted()
+            .map((path) => JSON.stringify([path]) + '\n')
+            .join(''),
+        );
+      },
+    );
+  });
+}
+
 test('Oxlintの検査件数と一覧が一致しなければ個別に確かめる', async () => {
   await fixture(files, async (f) => {
     await fakeTool(

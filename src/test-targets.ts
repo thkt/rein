@@ -168,7 +168,11 @@ function oxlintReport(bin: string, repo: string, paths: string[], message: strin
 }
 
 function oxlintTargets(bin: string, repo: string, paths: string[], message: string) {
-  if (paths.length < 2 || Buffer.byteLength(paths.join('\0')) > 128 * 1024) {
+  if (
+    paths.length < 2 ||
+    paths.some((path) => /[\r\n\\]/.test(path)) ||
+    Buffer.byteLength(paths.join('\0')) > 128 * 1024
+  ) {
     return undefined;
   }
   const { count, excluded } = oxlintReport(bin, repo, paths, message);
