@@ -1,5 +1,12 @@
 import assert from 'node:assert/strict';
-import { lstatSync, readlinkSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
+import {
+  readdirSync,
+  lstatSync,
+  readlinkSync,
+  readFileSync,
+  realpathSync,
+  writeFileSync,
+} from 'node:fs';
 import { join, resolve } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
 import { probeCases, probeCommand } from './bun-report.ts';
@@ -16,6 +23,7 @@ import {
   nonblank,
   readObject,
   sha256,
+  tryRead,
 } from './values.ts';
 
 function readPlan(root: string, path: string | Record<string, unknown>, review: boolean) {
@@ -107,7 +115,7 @@ export async function checkFaults(
   if (before && !review) {
     assert(isDeepStrictEqual(before.request, request), '比較元と検査条件または実装が異なります');
   }
-  const conditions = review ? reviewConditions(root, files, fixtures) : undefined;
+  const conditions = review ? tryRead(() => reviewConditions(root, files, fixtures)) : undefined;
   const run = commandRunner('improve faults');
   const withCopy = bunTestCopies(root);
   function execute(test: string, filter: string, body: string) {
@@ -164,6 +172,7 @@ export async function checkFaults(
             source.indexOf(fault.from) === source.lastIndexOf(fault.from),
           '置換箇所は1か所にしてください',
         );
+        assert(conditions, 'gitlinkまたは作業ツリーの入力を安全に取得できません');
         const previous = before && baseline(before, request, index, files, conditions);
         const after = await Array.fromAsync(files, async (file) => ({
           file,
@@ -194,10 +203,10 @@ export async function checkFaults(
       request,
       conditions,
       unchecked: [
-        'node_modules',
+        'separately installed node_modules',
         'environment',
         'outside project root',
-        'ignored files and link targets',
+        'ignored files outside copied directories, Git metadata and link targets',
         'changes during execution',
         'prepare outputs',
         'external resources',
@@ -224,13 +233,12 @@ function baseline(
   request: unknown,
   index: number,
   files: string[],
-  conditions: ReturnType<typeof reviewConditions> | undefined,
+  conditions: ReturnType<typeof reviewConditions>,
 ) {
   assert(isDeepStrictEqual(before.request, request), '比較元と検査条件または実装が異なります');
   assert(
-    conditions?.unverifiedDirectory !== true &&
-      !(isRecord(before.conditions) && before.conditions.unverifiedDirectory === true),
-    'gitlinkなどのディレクトリ配下の内容を照合できません',
+    !isRecord(before.conditions) || before.conditions.nestedHash === conditions.nestedHash,
+    'gitlinkまたは入れ子の作業ツリー・参照コミットが異なります',
   );
   assert(
     isDeepStrictEqual(before.conditions, conditions),
@@ -277,27 +285,78 @@ function baseline(
   });
 }
 
+function indexedGitlinks(root: string) {
+  const refs = new Map<string, string>();
+  for (const entry of gitText(root, ['ls-files', '--stage', '-z']).split('\0')) {
+    if (entry.startsWith('160000 ')) {
+      const tab = entry.indexOf('\t');
+      const ref = entry.slice(7, tab);
+      assert(ref.endsWith(' 0'));
+      refs.set(entry.slice(tab + 1), ref);
+    }
+  }
+  return refs;
+}
+
+function directoryHash(directory: string, requireRepo: boolean, ignored: Set<string>): string {
+  const names = readdirSync(directory).sort();
+  const entries = [];
+  assert(!requireRepo || names.includes('.git'));
+  for (const name of names) {
+    const path = join(directory, name);
+    const stat = lstatSync(path);
+    if (name === '.git') {
+      assert(!stat.isSymbolicLink());
+      assert(gitText(directory, ['rev-parse', '--show-prefix']) === '\n');
+      entries.push(['HEAD', gitText(directory, ['rev-parse', '--verify', 'HEAD^{commit}'])]);
+    } else if (stat.isDirectory()) {
+      entries.push([name, stat.mode, directoryHash(path, false, ignored)]);
+    } else if (ignored.has(path)) {
+      continue;
+    } else if (stat.isSymbolicLink()) {
+      entries.push([name, 'link', readlinkSync(path)]);
+    } else {
+      assert(stat.isFile());
+      entries.push([name, stat.mode, sha256(readFileSync(path))]);
+    }
+  }
+  return sha256(JSON.stringify(entries));
+}
+
+function parentLinkCheck(root: string) {
+  const parents = new Set<string>();
+  return (path: string) => {
+    let parent = root;
+    for (const part of path.split('/').slice(0, -1)) {
+      parent = join(parent, part);
+      if (!parents.has(parent)) {
+        assert(lstatSync(parent, { throwIfNoEntry: false })?.isSymbolicLink() !== true);
+        parents.add(parent);
+      }
+    }
+  };
+}
+
 function reviewConditions(root: string, files: string[], fixtures: string[]) {
-  const ignored = new Set([...files, ...fixtures]);
+  const ignored = new Set([...files, ...fixtures].map((path) => resolve(root, path)));
+  const checkParents = parentLinkCheck(root);
   const paths = gitText(root, ['ls-files', '-z', '-co', '--exclude-standard']).split('\0');
+  const refs = indexedGitlinks(root);
   const inputs = [];
-  let unverifiedDirectory = false;
+  const nested = [];
   for (const path of [...new Set(paths)].sort()) {
     if (!path || path.split('/').includes('node_modules')) {
       continue;
     }
-    const absolute = join(root, path);
+    const absolute = resolve(root, path);
+    checkParents(path);
     const stat = lstatSync(absolute, { throwIfNoEntry: false });
+    assert(!refs.has(path) || stat?.isDirectory() === true);
     if (stat?.isDirectory() === true) {
-      unverifiedDirectory = true;
-    }
-    if (ignored.has(path)) {
-      continue;
-    }
-    if (stat?.isFile() === true) {
+      nested.push([path, refs.get(path), directoryHash(absolute, refs.has(path), ignored)]);
+    } else if (!ignored.has(absolute) && stat?.isFile() === true) {
       inputs.push([path, stat.mode, sha256(readFileSync(absolute))]);
-    }
-    if (stat?.isSymbolicLink() === true) {
+    } else if (!ignored.has(absolute) && stat?.isSymbolicLink() === true) {
       inputs.push([path, 'link', readlinkSync(absolute)]);
     }
   }
@@ -306,7 +365,7 @@ function reviewConditions(root: string, files: string[], fixtures: string[]) {
     bun: process.versions.bun,
     platform: process.platform,
     arch: process.arch,
-    ...(unverifiedDirectory ? { unverifiedDirectory } : {}),
+    ...(nested.length ? { nestedHash: sha256(JSON.stringify(nested)) } : {}),
     inputsHash: sha256(JSON.stringify(inputs)),
   };
 }

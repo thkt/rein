@@ -3047,8 +3047,6 @@ test('faults --reviewはgitlink内の未コミット変更と親でstageした�
       await writeFile(join(child, 'shift.ts'), 'export const shift=0;');
       git(child, 'add', 'shift.ts');
       git(child, 'commit', '-m', 'initial');
-      git(f.repo, 'add', 'vendor/dep');
-      git(f.repo, 'commit', '-m', 'dependency');
       const plan = join(f.signalsOutsideRepo, 'plan.json');
       const saved = join(f.signalsOutsideRepo, 'before.json');
       await writeFile(
@@ -3057,18 +3055,90 @@ test('faults --reviewはgitlink内の未コミット変更と親でstageした�
       );
       const review = (...args: string[]) =>
         parsed(expectSuccess(improve(f, ['faults', plan, '--review', ...args], {})).stdout);
-      const snapshot = review();
-      expect(snapshot.results).toMatchObject([{ after: [{ failed: ['repeat'] }] }]);
-      await writeFile(saved, JSON.stringify(snapshot));
+      const save = async () => {
+        const snapshot = review();
+        expect(snapshot.results).toMatchObject([{ after: [{ failed: ['repeat'] }] }]);
+        await writeFile(saved, JSON.stringify(snapshot));
+      };
+      const compare = () => review('--compare', saved).results;
+      const changed = [
+        {
+          status: 'incomparable',
+          reason: 'gitlinkまたは入れ子の作業ツリー・参照コミットが異なります',
+        },
+      ];
+      await save();
+      expect(compare()).toMatchObject([{ status: 'detected-again' }]);
       await writeFile(join(child, 'shift.ts'), 'export const shift=-1;');
-      const dirty = review('--compare', saved).results;
+      expect(compare()).toEqual(changed);
+      await writeFile(join(child, 'shift.ts'), 'export const shift=0;');
+      git(f.repo, 'add', 'vendor/dep');
+      git(f.repo, 'commit', '-m', 'dependency');
+      await save();
+      expect(compare()).toMatchObject([{ status: 'detected-again' }]);
+      await writeFile(join(child, 'shift.ts'), 'export const shift=-1;');
+      expect(compare()).toEqual(changed);
       git(child, 'commit', '-am', 'shift');
       git(f.repo, 'add', 'vendor/dep');
-      const staged = review('--compare', saved).results;
-      const expected = [
-        { status: 'incomparable', reason: 'gitlinkなどのディレクトリ配下の内容を照合できません' },
+      expect(compare()).toEqual(changed);
+    },
+  );
+});
+
+test('faults --reviewは無関係な実submoduleの内容と参照を照合し未初期化なら採取時に示す', async () => {
+  const file = 'test/a.test.ts';
+  const module = 'src/value.ts';
+  await installedFixture(
+    {
+      ...files,
+      [module]: 'export const value=1;',
+      [file]:
+        header + `import {value} from '../${module}'; test('value',()=>expect(value).toBe(1));`,
+    },
+    async (f) => {
+      const origin = join(f.signalsOutsideRepo, 'origin');
+      await mkdir(origin);
+      git(origin, 'init');
+      await writeFile(join(origin, '.gitignore'), 'ignored.txt');
+      git(origin, 'add', '.gitignore');
+      git(origin, 'commit', '-m', 'initial');
+      git(f.repo, '-c', 'protocol.file.allow=always', 'submodule', 'add', origin, 'dep');
+      git(f.repo, 'commit', '-m', 'add dep');
+      const child = join(f.repo, 'dep');
+      const plan = join(f.signalsOutsideRepo, 'plan.json');
+      const saved = join(f.signalsOutsideRepo, 'saved.json');
+      await writeFile(
+        plan,
+        JSON.stringify({ test: file, module, faults: [{ from: '=1', to: '=2' }] }),
+      );
+      const review = (...args: string[]) =>
+        parsed(expectSuccess(improve(f, ['faults', plan, '--review', ...args], {})).stdout);
+      const compare = () => review('--compare', saved).results;
+      const original = git(child, 'rev-parse', 'HEAD');
+      const external = join(f.signalsOutsideRepo, 'outside.txt');
+      await writeFile(external, 'before');
+      await symlink(external, join(child, 'outside'));
+      await writeFile(join(child, 'ignored.txt'), 'before');
+
+      await writeFile(saved, JSON.stringify(review()));
+      expect(compare()).toMatchObject([{ status: 'detected-again' }]);
+      await writeFile(external, 'after');
+      git(child, 'config', 'test.marker', 'unrelated');
+      expect(compare()).toMatchObject([{ status: 'detected-again' }]);
+      await writeFile(join(child, 'ignored.txt'), 'copied');
+      expect(compare()).toMatchObject([{ status: 'incomparable' }]);
+      await writeFile(join(child, 'ignored.txt'), 'before');
+      git(child, 'commit', '--allow-empty', '-m', 'new HEAD');
+      expect(compare()).toMatchObject([{ status: 'incomparable' }]);
+      git(f.repo, 'add', 'dep');
+      git(child, 'checkout', '--detach', original);
+      expect(compare()).toMatchObject([{ status: 'incomparable' }]);
+      git(f.repo, 'submodule', 'deinit', '-f', '--', 'dep');
+      const unavailable = [
+        { status: 'incomparable', reason: 'gitlinkまたは作業ツリーの入力を安全に取得できません' },
       ];
-      expect([dirty, staged]).toEqual([expected, expected]);
+      expect(review().results).toEqual(unavailable);
+      expect(compare()).toEqual(unavailable);
     },
   );
 });
