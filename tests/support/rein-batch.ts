@@ -1,4 +1,4 @@
-import { vitestModules } from './vitest.ts';
+import { linkVitest, vitestModules } from './vitest.ts';
 import { expect } from 'bun:test';
 import { spawnSync } from 'node:child_process';
 import { chmod, mkdir, readFile, readdir, writeFile, symlink } from 'node:fs/promises';
@@ -78,8 +78,15 @@ export function installed(f: Fixture) {
   commitFixture(f.repo, 'configured');
 }
 
-export async function linkModules(directory: string) {
-  await symlink(vitestModules, join(directory, 'node_modules'));
+export async function linkModules(directory: string, source = vitestModules) {
+  await linkVitest(directory, source);
+  await linkMutator(directory, source);
+}
+
+export async function linkMutator(directory: string, source = vitestModules) {
+  const scope = join(directory, 'node_modules/@mizchi');
+  await mkdir(scope, { recursive: true });
+  await symlink(join(source, '@mizchi/mutator'), join(scope, 'mutator'));
 }
 
 export const installedFixtureWithModules: typeof fixture = (initialFiles, body) =>

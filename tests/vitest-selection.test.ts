@@ -1,8 +1,9 @@
+import { linkVitest, vitestModules } from './support/vitest.ts';
 import { fullReason, fullReasonLine } from './support/quality-records.ts';
 import { expect, test } from 'bun:test';
 import { spawnSync } from 'node:child_process';
-import { appendFile, mkdir, readdir, rename, rm, symlink, writeFile } from 'node:fs/promises';
-import { join, resolve } from 'node:path';
+import { appendFile, mkdir, readdir, rename, rm, writeFile } from 'node:fs/promises';
+import { join } from 'node:path';
 import { mutatorVersion, skillSetup as setup } from './support/rein-skill.ts';
 import {
   baseEnv,
@@ -18,8 +19,6 @@ import { isRecord } from './support/json.ts';
 import { useDefaultTimeout } from './support/default-timeout.ts';
 
 useDefaultTimeout();
-
-const pinnedRealVitestModulesForDependencyGraph = resolve(import.meta.dir, '../node_modules');
 
 function quality(name: string, imports = '') {
   return `import { writeFileSync } from 'node:fs';
@@ -98,7 +97,7 @@ async function affected(f: Fixture) {
 }
 
 async function configured(f: Fixture) {
-  await symlink(pinnedRealVitestModulesForDependencyGraph, join(f.repo, 'node_modules'));
+  await linkVitest(f.repo);
   const applied = spawnSync(
     process.execPath,
     [setup, 'apply', '--repo', f.repo, '--feedback-command', 'npm run check:affected'],
@@ -161,7 +160,7 @@ test('共有のruntime.tsからVitestの依存を調べるときも対象のNode
         "if (process.versions.bun) throw new Error('config ran in Bun'); export default {};",
     },
     async (f) => {
-      await symlink(pinnedRealVitestModulesForDependencyGraph, join(f.repo, 'node_modules'));
+      await linkVitest(f.repo);
       await writeFile(join(f.repo, 'src/shared.ts'), 'export const value = 3;');
       const result = spawnSync(
         process.execPath,
@@ -719,16 +718,12 @@ async function afterFullRunRecordsDependencies(
     if (initial) {
       await Bun.write(join(f.repo, initial.path), initial.body);
     } else {
-      const full = spawnSync(
-        'node',
-        [join(pinnedRealVitestModulesForDependencyGraph, 'vitest/vitest.mjs'), 'run'],
-        {
-          cwd: f.repo,
-          encoding: 'utf8',
-          timeout: 60000,
-          env: { ...baseEnv(f), RAN_DIR: f.signalsOutsideRepo },
-        },
-      );
+      const full = spawnSync('node', [join(vitestModules, 'vitest/vitest.mjs'), 'run'], {
+        cwd: f.repo,
+        encoding: 'utf8',
+        timeout: 60000,
+        env: { ...baseEnv(f), RAN_DIR: f.signalsOutsideRepo },
+      });
       expect(full.status, full.stdout + full.stderr).toBe(0);
       const path = await recordPath(f);
       const body = await Bun.file(join(f.repo, path)).text();
