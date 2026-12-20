@@ -3968,3 +3968,173 @@ test('local tests は無害な事前コメントの取り消しと別ファイ�
     );
   });
 });
+
+test.each(['rename', 'spec'])(
+  'local tests は実装とテストの同時変更後に境界を追加できる（%s）',
+  async (mode) => {
+    const module = 'src/adult.ts';
+    const head =
+      header +
+      "import {adult} from '../src/adult.ts'; test('normal',()=>expect(adult(19)).toBe(true));\n";
+    const source = 'export const adult=(age:number)=>age>=18;\n';
+    await installedFixtureWithModules(
+      {
+        ...files,
+        '.gitignore': 'node_modules\n',
+        [module]: mode === 'rename' ? source : source.replace('18', '20'),
+        [bTest]: mode === 'rename' ? head : head.replace('true', 'false'),
+      },
+      async (f) => {
+        const before =
+          mode === 'rename'
+            ? head.replace('{adult}', '{isAdult}').replace('adult(19)', 'isAdult(19)')
+            : head;
+        const name = mode === 'rename' ? 'isAdult' : 'adult';
+        await writeFile(join(f.repo, module), source.replace('adult', name));
+        await writeFile(join(f.repo, bTest), before);
+        const fault = join(f.signalsOutsideRepo, 'fault.json');
+        await writeFile(
+          fault,
+          JSON.stringify({ module, test: [bTest], faults: [{ from: '18', to: '19' }] }),
+        );
+        const extra = mode === 'rename' ? ['--fault', fault] : [];
+        const start = parsed(
+          expectSuccess(improve(f, ['local', 'tests', '--module', module, ...extra], {})).stdout,
+        );
+        assert(typeof start.session === 'string');
+        const items = join(f.signalsOutsideRepo, 'edit.json');
+        if (mode === 'spec') {
+          await writeFile(
+            items,
+            JSON.stringify([{ path: bTest, before, after: before.replace('(19)', '(18)') }]),
+          );
+          const failure = parsed(
+            expectFailure(
+              improve(f, ['local', 'tests', '--session', start.session, '--items', items], {}),
+            ).stdout,
+          );
+          expect(failure).toMatchObject({ complete: false, confirmed: true });
+          expect(failure.reason).toContain(bTest);
+          expect(failure.reason).toContain('新しいテストでの変異検出を確認できません');
+          expect(await readFile(join(f.repo, bTest), 'utf8')).toBe(before);
+        }
+        await writeFile(
+          items,
+          JSON.stringify([
+            {
+              path: bTest,
+              before,
+              after:
+                before +
+                "test('boundary',()=>{expect(" +
+                name +
+                '(17)).toBe(false);expect(' +
+                name +
+                '(18)).toBe(true)});\n',
+            },
+          ]),
+        );
+        const result = parsed(
+          expectSuccess(
+            improve(f, ['local', 'tests', '--session', start.session, '--items', items], {}),
+          ).stdout,
+        );
+        expect(result.complete).toBe(true);
+        assert(isRecord(result.delta) && Array.isArray(result.delta.gained));
+        expect(result.delta.gained).toHaveLength(2);
+        if (mode === 'rename') {
+          expect(result.delta.gainedFaults).toEqual([1]);
+        }
+      },
+    );
+  },
+);
+
+test('local tests は未追跡の追加故障対象の期待値を強化できる', async () => {
+  await configuredFixture(async (f) => {
+    const { start } = await localFixture(f);
+    const c = 'test/c.test.ts';
+    const before =
+      header +
+      "import {value} from '../src/input.ts'; test('value',()=>expect(value).toBeGreaterThan(0));\n";
+    await writeFile(join(f.repo, c), before);
+    const fault = join(f.signalsOutsideRepo, 'fault.json');
+    await writeFile(
+      fault,
+      JSON.stringify({
+        test: [c],
+        module: 'src/input.ts',
+        faults: [
+          { from: '= 1', to: '= 2' },
+          { from: '= 1', to: '= 3' },
+        ],
+      }),
+    );
+    const args = start('--fault', fault);
+    const middle = before.replace('toBeGreaterThan(0)', 'not.toBe(2)');
+    const items = join(f.signalsOutsideRepo, 'edit.json');
+    await writeFile(items, JSON.stringify([{ path: c, before, after: middle }]));
+    expect(parsed(expectSuccess(improve(f, [...args, '--items', items], {})).stdout)).toMatchObject(
+      {
+        complete: true,
+        delta: { gainedFaults: [1] },
+        faultEvidence: [{ id: 1, files: [c], valid: true }],
+      },
+    );
+    await writeFile(
+      items,
+      JSON.stringify([
+        { path: c, before: middle, after: before.replace('toBeGreaterThan(0)', 'toBe(1)') },
+      ]),
+    );
+    expect(parsed(expectSuccess(improve(f, [...args, '--items', items], {})).stdout)).toMatchObject(
+      {
+        complete: true,
+        delta: { gainedFaults: [2] },
+        faultEvidence: [1, 2].map((id) => ({ id, files: [c], valid: true })),
+      },
+    );
+  });
+});
+
+test('local tests は共同検出の移動先が事前差分とコメントだけなら戻す', async () => {
+  await configuredFixture(async (f) => {
+    const { start, path } = await localFixture(f);
+    const a = 'test/a.test.ts',
+      c = 'test/c.test.ts',
+      d = 'test/d.test.ts',
+      e = 'test/e.test.ts';
+    const local = header + '// gain new\n',
+      disabled = header + '// disabled new\n';
+    await writeFile(join(f.repo, c), local);
+    await writeFile(join(f.repo, d), disabled);
+    const args = start();
+    const items = join(f.signalsOutsideRepo, 'edit.json');
+    const apply = async (edits: unknown[]) => {
+      await writeFile(items, JSON.stringify(edits));
+      return improve(f, [...args, '--items', items], {});
+    };
+    const right = files[bTest] + '// right side\n';
+    expectSuccess(
+      await apply([
+        { path: a, before: files[a], after: files[a] + '// left side\n' },
+        { path: bTest, before: files[bTest], after: right },
+      ]),
+    );
+    const result = parsed(
+      expectFailure(
+        await apply([
+          { path: bTest, before: right, after: files[bTest] + '\n' },
+          { path: d, before: disabled, after: header + '\n' },
+          { path: c, before: local, after: local + '// comment\n' },
+          { path: e, before: null, after: header + '// gain next\n' },
+        ]),
+      ).stdout,
+    );
+    expect(result).toMatchObject({ complete: false, confirmed: true });
+    expect(await readFile(path, 'utf8')).toBe(right);
+    expect(await readFile(join(f.repo, c), 'utf8')).toBe(local);
+    expect(await readFile(join(f.repo, d), 'utf8')).toBe(disabled);
+    expect(existsSync(join(f.repo, e))).toBe(false);
+  });
+});

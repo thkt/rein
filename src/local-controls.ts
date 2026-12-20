@@ -2,6 +2,8 @@ import assert from 'node:assert/strict';
 import { readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
+import { FailureAlreadyReported } from './command.ts';
+import { errorMessage } from './values.ts';
 import { gitText } from './git.ts';
 import { bunTestCopies } from './mutation-copy.ts';
 import { fingerprint } from './verification-versions.ts';
@@ -16,15 +18,23 @@ export function controls(
   final: Snapshot,
   history: Observation[],
   initial: Snapshot,
-  inspect: (cwd: string, env: NodeJS.ProcessEnv) => Promise<Set<string>>,
+  required: string[],
+  inspect: (cwd: string, env: NodeJS.ProcessEnv, withoutFaults: boolean) => Promise<Set<string>>,
 ) {
   const cache = [...history];
   const before = new Map(edits.map((edit) => [edit.path, edit.before]));
-  async function observe(paths: string[], previous: boolean) {
+  const absent = new Set(
+    required.filter(
+      (path) =>
+        before.has(path) && !gitText(root, ['ls-tree', '-z', 'HEAD', '--', ':(literal)' + path]),
+    ),
+  );
+  async function observe(paths: string[], previous: string[]) {
     const snapshot = { ...final };
     const replacements = new Map<string, string>();
     for (const path of paths) {
-      const content = previous && initial[path] !== undefined ? before.get(path) : undefined;
+      const content =
+        previous.includes(path) && initial[path] !== undefined ? before.get(path) : undefined;
       if (typeof content === 'string') {
         snapshot[path] = fingerprint(Buffer.from(content));
         replacements.set(path, content);
@@ -49,13 +59,17 @@ export function controls(
           rmSync(target);
         }
       }
-      return inspect(copy.root, copy.env);
+      return inspect(
+        copy.root,
+        copy.env,
+        paths.some((path) => absent.has(path) && !replacements.has(path)),
+      );
     });
     cache.push({ snapshot, hits });
     return hits;
   }
 
-  async function minimize(id: string, candidates: string[], previous: boolean) {
+  async function minimize(id: string, candidates: string[], previous: string[]) {
     if ((await observe(candidates, previous)).has(id)) {
       return [];
     }
@@ -78,14 +92,28 @@ export function controls(
     }
     return reduce(candidates, []);
   }
-  return async (id: string, candidates: string[], checkPrevious = true) => {
-    const files = await minimize(id, candidates, false);
-    if (checkPrevious && files.length && candidates.some((path) => initial[path] !== undefined)) {
-      const prior = await minimize(id, candidates, true);
-      if (!isDeepStrictEqual(files, prior)) {
-        return [];
+  return async (id: string, candidates: string[], oldSources: string[] = []) => {
+    const destinations = candidates.filter(
+      (path) => !oldSources.includes(path) && initial[path] !== undefined,
+    );
+    try {
+      const requiredBefore = id.startsWith('fault:') ? [...absent] : [];
+      const files = await minimize(id, candidates, requiredBefore);
+      if (files.length && destinations.length) {
+        const prior = await minimize(id, candidates, [...requiredBefore, ...destinations]);
+        if (!isDeepStrictEqual(files, prior)) {
+          return [];
+        }
       }
+      return files;
+    } catch (error) {
+      if (error instanceof FailureAlreadyReported) {
+        throw error;
+      }
+      throw new Error(
+        '対照を比較できません（' + id + '、' + candidates.join(', ') + '）: ' + errorMessage(error),
+        { cause: error },
+      );
     }
-    return files;
   };
 }

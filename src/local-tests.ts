@@ -16,6 +16,7 @@ import { dirname, join } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
 import { commandRunner, FailureAlreadyReported } from './command.ts';
 import { readConfig, matchesAny } from './config.ts';
+import { changedImplementation } from './local-baseline.ts';
 import { controls } from './local-controls.ts';
 import { checkFaults } from './faults.ts';
 import { gitText } from './git.ts';
@@ -118,6 +119,13 @@ class Incomplete extends Error {
 
 async function inspectModule(module: string, mutation: Options['mutation']) {
   const scan = await mutation([module]);
+  assert(
+    scan.stdout.trim(),
+    module +
+      ' の変異検査が結果を返しませんでした（終了 ' +
+      scan.code +
+      '）。通常版のテストと実装の整合性を確認してください',
+  );
   const report: unknown = JSON.parse(scan.stdout);
   assertObject(report);
   if (
@@ -432,7 +440,7 @@ async function runSession(
       }
       const sources = readSources(previous);
       if (delta && edits.length) {
-        const inspect = async (cwd: string, env: NodeJS.ProcessEnv) => {
+        const inspect = async (cwd: string, env: NodeJS.ProcessEnv, withoutFaults: boolean) => {
           const tests = snapshot(cwd);
           const controlSource = inputs(cwd, modules);
           const keys = (
@@ -440,13 +448,13 @@ async function runSession(
               inspectModule(module, (args) => mutation(args, cwd, env)),
             )
           ).flat();
-          const faults = await inspectFaults(cwd, fault);
+          const faults = await inspectFaults(cwd, withoutFaults ? undefined : fault);
           assert(
             isDeepStrictEqual(tests, snapshot(cwd)) &&
               isDeepStrictEqual(controlSource, inputs(cwd, modules)),
             '対照の入力が変わりました',
           );
-          compare(result, keys, faults);
+          compare(withoutFaults ? { keys: result.keys, faults } : result, keys, faults);
           return hits({ keys, faults });
         };
         const resolve = controls(
@@ -455,9 +463,18 @@ async function runSession(
           result.snapshot,
           base.map((row) => ({ snapshot: row.snapshot, hits: hits(row) })),
           initial,
+          fault ? [fault.test].flat().filter(nonblank) : [],
           inspect,
         );
-        await attribute(root, base, paths, result.snapshot, delta, sources, resolve);
+        const checked = await implementationControl(
+          loaded,
+          edits,
+          root,
+          delta.gained,
+          result.faults,
+          resolve,
+        );
+        await attribute(root, base, paths, result.snapshot, delta, sources, checked);
       }
       const rows = items === undefined && previous ? base : [...base, { ...result, sources }];
       const evidence = evaluate(rows, result.snapshot);
@@ -583,6 +600,65 @@ function evaluate(rows: Row[], snapshot: Record<string, string>) {
   );
 }
 
+async function implementationControl(
+  { modules, initial }: ReturnType<typeof loadSession>,
+  edits: Parameters<typeof checkApplied>[0],
+  root: string,
+  gained: Row[],
+  faults: Awaited<ReturnType<typeof inspectFaults>>,
+  resolve: ReturnType<typeof controls>,
+): Promise<ReturnType<typeof controls>> {
+  const paths = edits.map((edit) => edit.path);
+  try {
+    const verify = await changedImplementation(root, edits, modules, initial);
+    return async (id, candidates, oldSources = []) => {
+      const [path] = candidates;
+      const result = faults.results.find((_, i) => faultId(i + 1) === id);
+      const fault =
+        result && 'after' in result ? result.after?.find((row) => row.file === path) : undefined;
+      if (
+        candidates.length === 1 &&
+        oldSources.length === 1 &&
+        oldSources[0] === path &&
+        (fault?.failed.length ?? 0) > 0
+      ) {
+        return candidates;
+      }
+      if (!verify) {
+        return resolve(id, candidates, oldSources);
+      }
+      try {
+        await verify(
+          gained.find((key) => sourceId(key) === id),
+          fault,
+        );
+        return candidates;
+      } catch (error) {
+        if (cancelled(error)) {
+          throw error;
+        }
+        throw new Incomplete(
+          'HEAD対照を比較できません（' +
+            id +
+            '、' +
+            paths.join(', ') +
+            '）: ' +
+            errorMessage(error),
+          { id, paths },
+        );
+      }
+    };
+  } catch (error) {
+    if (cancelled(error)) {
+      throw error;
+    }
+    throw new Incomplete(
+      'HEAD対照を比較できません（' + paths.join(', ') + '）: ' + errorMessage(error),
+      { modules, paths },
+    );
+  }
+}
+
 async function attribute(
   root: string,
   base: Row[],
@@ -620,12 +696,16 @@ async function attribute(
       await recheckSource(root, target);
     } else {
       const retained = files.filter((file) => !paths.includes(file));
-      const moved = await resolve(
-        id,
-        [...retained, ...candidates].sort(),
-        !files.some((file) => candidates.includes(file)),
+      const moved = await resolve(id, [...retained, ...candidates].sort(), files);
+      assert(
+        moved.length,
+        message +
+          '（' +
+          id +
+          '、移動先の対照で寄与を確認できません: ' +
+          candidates.join(', ') +
+          '）',
       );
-      assert(moved.length, message);
       sources[id] = moved;
     }
   });
