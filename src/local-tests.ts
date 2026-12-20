@@ -389,7 +389,7 @@ async function runSession(
       const preserved: Record<string, string> = {};
       for (const edit of edits) {
         assert(edit.after !== null);
-        const version = preservedVersion(edit.before, edit.after);
+        const version = preservedVersion(edit.before, edit.after, 'prefix');
         if (version !== undefined) {
           preserved[edit.path] = version;
         }

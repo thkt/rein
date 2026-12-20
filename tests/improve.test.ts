@@ -3519,29 +3519,30 @@ test('local tests は別ファイルだけで再検出できても検出元の�
       };
       const original = "test('adult',()=>expect(adult(18)).toBe(true));\n";
       expectSuccess(await apply(bTest, before, before + original));
-      expectSuccess(
-        await apply(
-          a,
-          files[a],
-          files[a] +
-            "import {adult} from '../src/adult.ts';\n" +
-            original +
-            "test('minor',()=>expect(adult(17)).toBe(false));\n",
-        ),
-      );
-      for (const suffix of ['', '//' + original]) {
-        const failure = parsed(
-          expectFailure(
-            await apply(
-              bTest,
-              before + original,
-              before + "test('big',()=>expect(big(99)).toBe(true)); " + suffix,
-            ),
-          ).stdout,
-        );
+      const other =
+        files[a] +
+        "import {adult} from '../src/adult.ts';\n" +
+        original +
+        "test('minor',()=>expect(adult(17)).toBe(false));\n";
+      expectSuccess(await apply(a, files[a], other));
+      const saved = before + original;
+      const testBig = "test('big',()=>expect(big(99)).toBe(true));";
+      const added = before + testBig;
+      for (const after of [
+        '/*\n' + saved + '*/\n' + added + '\n',
+        added,
+        added + ' //' + original,
+      ]) {
+        const failure = parsed(expectFailure(await apply(bTest, saved, after)).stdout);
+        expect(failure).toMatchObject({ complete: false, confirmed: true });
         expect(failure.reason).toContain('最終差分に検出の根拠がありません');
-        expect(await readFile(join(f.repo, bTest), 'utf8')).toBe(before + original);
+        expect(await readFile(join(f.repo, bTest), 'utf8')).toBe(saved);
+        expect(await readFile(join(f.repo, a), 'utf8')).toBe(other);
       }
+      const appended = parsed(
+        expectSuccess(await apply(bTest, saved, saved + testBig + '\n')).stdout,
+      );
+      expect(appended.complete).toBe(true);
     },
   );
 });

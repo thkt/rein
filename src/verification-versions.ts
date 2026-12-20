@@ -4,10 +4,16 @@ export function fingerprint(contents: Buffer) {
   return `${contents.length}:${sha256(contents)}`;
 }
 
-export function preservedVersion(before: string | null, after: string | null) {
-  return nonblank(before) && after?.includes(before) === true
-    ? fingerprint(Buffer.from(before))
-    : undefined;
+export function preservedVersion(
+  before: string | null,
+  after: string | null,
+  position: 'prefix' | 'anywhere' = 'anywhere',
+) {
+  if (!nonblank(before) || after === null) {
+    return undefined;
+  }
+  const retained = position === 'prefix' ? after.startsWith(before) : after.includes(before);
+  return retained ? fingerprint(Buffer.from(before)) : undefined;
 }
 
 export function retainedEvidence(contents: Buffer | undefined, version: string) {
