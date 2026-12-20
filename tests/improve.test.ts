@@ -3841,6 +3841,57 @@ test('local tests は追加故障だけが増える移動を再開後も説明�
   });
 });
 
+test('local tests は全候補を戻しても残る C の検出を A のコメントに帰属しない', async () => {
+  await configuredFixture(async (f) => {
+    const { start, path } = await localFixture(f);
+    const a = 'test/a.test.ts';
+    const c = join(f.repo, 'test/c.test.ts');
+    const disabled = files[bTest] + '// disabled new\n';
+    const prior = header + '// gain new\n';
+    await writeFile(c, prior);
+    await writeFile(path, disabled);
+    const args = start();
+    const items = join(f.signalsOutsideRepo, 'items.json');
+    await writeFile(
+      items,
+      JSON.stringify([
+        { path: bTest, before: disabled, after: files[bTest] },
+        { path: a, before: files[a], after: files[a] + '// comment\n' },
+      ]),
+    );
+    const held = parsed(expectFailure(improve(f, [...args, '--items', items], {})).stdout);
+    expect(held).toMatchObject({ complete: false, confirmed: true });
+    expect(held.reason).toContain('最終差分に検出の根拠がありません');
+    expect(await readFile(join(f.repo, a), 'utf8')).toBe(files[a]);
+    expect(await readFile(path, 'utf8')).toBe(disabled);
+    expect(await readFile(c, 'utf8')).toBe(prior);
+  });
+});
+
+test('local tests は B を候補から外した後に残りを調べ直し A だけを検出元にする', async () => {
+  await configuredFixture(async (f) => {
+    const { start } = await localFixture(f);
+    const a = 'test/a.test.ts';
+    const c = 'test/c.test.ts';
+    const edits = [
+      { path: a, before: files[a], after: files[a] + '// gain new\n' },
+      { path: bTest, before: files[bTest], after: files[bTest] + '// noise\n' },
+      { path: c, before: null, after: header + '// noise\n' },
+    ];
+    const items = join(f.signalsOutsideRepo, 'items.json');
+    await writeFile(items, JSON.stringify(edits));
+    const result = parsed(expectSuccess(improve(f, [...start(), '--items', items], {})).stdout);
+    expect(result).toMatchObject({ complete: true, delta: { gained: [{ key: 'new' }] } });
+    expect(result.evidence).toContainEqual(
+      expect.objectContaining({ key: 'new', files: [a], valid: true }),
+    );
+    const actual = await Promise.all(
+      edits.map((edit) => readFile(join(f.repo, edit.path), 'utf8')),
+    );
+    expect(actual).toEqual(edits.map((edit) => edit.after));
+  });
+});
+
 test('local tests は B だけで検出できれば A だけの対照を実行しない', async () => {
   await configuredFixture(async (f) => {
     const { start } = await localFixture(f);
