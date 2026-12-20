@@ -53,6 +53,8 @@ jobs:
           for file in proofs/*.lean; do
             if [[ "$file" == proofs/Selection.lean ]]; then
               "${lean[@]}" --run "$file" | bun scripts/check-selection.ts
+            elif [[ "$file" == proofs/Verification.lean ]]; then
+              "${lean[@]}" --run "$file" | bun scripts/check-verification.ts
             else
               "${lean[@]}" "$file"
             fi

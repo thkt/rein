@@ -1,0 +1,21 @@
+import { nonblank, sha256 } from './values.ts';
+
+export function fingerprint(contents: Buffer) {
+  return `${contents.length}:${sha256(contents)}`;
+}
+
+export function preservedVersion(before: string | null, after: string | null) {
+  return nonblank(before) && after?.includes(before) === true
+    ? fingerprint(Buffer.from(before))
+    : undefined;
+}
+
+export function retainedEvidence(contents: Buffer | undefined, version: string) {
+  if (!contents) {
+    return false;
+  }
+  const [length, digest] = version.split(':');
+  return digest === undefined
+    ? sha256(contents) === version
+    : fingerprint(contents.subarray(0, Number(length))) === version;
+}
