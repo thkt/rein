@@ -4715,3 +4715,86 @@ test('local lintはGitの各版と許容例を実行し、検証した規則だ�
     },
   );
 });
+
+test('speedは選定外の期待値の見逃しを以前からの見逃しと区別し、作業中の版を戻す', async () => {
+  await installedFixtureWithModules(files, async (f) => {
+    const path = 'test/a.test.ts';
+    const module = 'src/input.ts';
+    const target = join(f.repo, path);
+    const plan = join(f.signalsOutsideRepo, 'speed.json');
+    await writeFile(join(f.repo, module), 'export function value(n:number){return n + 1;}\n');
+    const after =
+      header +
+      "import { value } from '../src/input.ts'; test('a', () => expect(value(0)).toBe(1));\n";
+    const before = after + 'Bun.sleepSync(200);\n';
+    await writeFile(target, before);
+    const execute = async (text: string) => {
+      await writeFile(
+        plan,
+        JSON.stringify({
+          path,
+          before,
+          after: text,
+          modules: [module],
+          probes: [],
+          faults: [],
+          heldOut: [
+            { module, from: 'n + 1', to: 'n + 2' },
+            { module, from: 'n + 1', to: '1' },
+          ],
+        }),
+      );
+      return improve(f, ['speed', plan], {});
+    };
+    const lost = expectFailure(await execute(after.replace('toBe(1)', 'toBeGreaterThan(0)')));
+    expect(lost.stdout, lost.stderr).toContain('"lost"');
+    expect(lost.stdout).toContain('previously-missed');
+    expect(await readFile(target, 'utf8')).toBe(before);
+    const kept = expectSuccess(await execute(after));
+    expect(kept.stdout).toContain('detected-again');
+    expect(await readFile(target, 'utf8')).toBe(after);
+  });
+}, 120000);
+
+test('speedは全6組で短縮できない編集を戻し、検査中の別の編集は上書きしない', async () => {
+  await installedFixtureWithModules(files, async (f) => {
+    const path = 'test/a.test.ts';
+    const module = 'src/input.ts';
+    const target = join(f.repo, path);
+    const plan = join(f.signalsOutsideRepo, 'speed.json');
+    await writeFile(join(f.repo, module), 'export function value(n:number){return n + 1;}\n');
+    const before =
+      header +
+      "import { value } from '../src/input.ts'; test('a', () => expect(value(0)).toBe(1));\n";
+    await writeFile(target, before);
+    await writeFile(
+      plan,
+      JSON.stringify({
+        path,
+        before,
+        after: before + 'Bun.sleepSync(100);',
+        modules: [module],
+        probes: [],
+        faults: [],
+        heldOut: [],
+      }),
+    );
+    const execute = () => expectFailure(improve(f, ['speed', plan], {}));
+    const slow = execute();
+    expect(slow.stdout, slow.stderr).toContain('短縮が不明確');
+    const { events } = parsed(slow.stdout);
+    assert(Array.isArray(events));
+    const record: unknown = events.find((e: unknown) => isRecord(e) && Array.isArray(e.samples));
+    assert(isRecord(record));
+    expect(record.samples).toHaveLength(12);
+    expect(await readFile(target, 'utf8')).toBe(before);
+    await setScript(f, 'check:affected', 'bun conflict.ts');
+    await writeFile(
+      join(f.repo, 'conflict.ts'),
+      "await Bun.write('test/a.test.ts','// human');process.exit(1)",
+    );
+    const conflict = execute();
+    expect(conflict.stdout, conflict.stderr).toContain('復元できない');
+    expect(await readFile(target, 'utf8')).toBe('// human');
+  });
+}, 120000);
