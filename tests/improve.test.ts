@@ -4747,8 +4747,13 @@ test('speedは選定外の期待値の見逃しを以前からの見逃しと区
       return improve(f, ['speed', plan], {});
     };
     const lost = expectFailure(await execute(after.replace('toBe(1)', 'toBeGreaterThan(0)')));
-    expect(lost.stdout, lost.stderr).toContain('"lost"');
-    expect(lost.stdout).toContain('previously-missed');
+    expect(parsed(lost.stdout).summary, lost.stderr).toMatchObject({
+      faults: [
+        { group: 'heldOut', status: 'lost' },
+        { group: 'heldOut', status: 'previously-missed' },
+      ],
+    });
+
     expect(await readFile(target, 'utf8')).toBe(before);
     const kept = expectSuccess(await execute(after));
     expect(kept.stdout).toContain('detected-again');
@@ -4796,5 +4801,53 @@ test('speedは全6組で短縮できない編集を戻し、検査中の別の�
     const conflict = execute();
     expect(conflict.stdout, conflict.stderr).toContain('復元できない');
     expect(await readFile(target, 'utf8')).toBe('// human');
+  });
+}, 120000);
+
+test('speedは未計測と準備失敗を採用せず、依存先が変わった故障を見逃しに数えない', async () => {
+  await installedFixtureWithModules(files, async (f) => {
+    const path = 'test/a.test.ts';
+    const module = 'src/input.ts';
+    const target = join(f.repo, path);
+    const plan = join(f.signalsOutsideRepo, 'speed.json');
+    const before = files[path];
+    const execute = () => expectFailure(improve(f, ['speed', plan], {}));
+    await writeFile(
+      plan,
+      JSON.stringify({
+        path,
+        before,
+        after: before + '\n',
+        modules: [module],
+        probes: [],
+        faults: [],
+        heldOut: [{ module, from: '= 1', to: '= 0' }],
+      }),
+    );
+    const empty = execute();
+    expect(empty.stdout, empty.stderr).toContain('変異が未計測');
+    expect(await readFile(target, 'utf8')).toBe(before);
+    await writeFile(
+      join(f.repo, module),
+      'function add(n:number){return n + 1;} export const value = 1 * add(0);',
+    );
+    await setScript(f, 'check:affected', 'bun change.ts');
+    await writeFile(join(f.repo, 'change.ts'), "await Bun.write('dependency.txt','changed')");
+    const changed = execute();
+    expect(parsed(changed.stdout).summary, changed.stderr).toMatchObject({
+      faults: [{ group: 'heldOut', status: 'incomparable' }],
+    });
+    expect(await readFile(target, 'utf8')).toBe(before);
+    const configFile = join(f.repo, '.rein.json');
+    await writeFile(
+      configFile,
+      JSON.stringify({
+        ...parsed(await readFile(configFile, 'utf8')),
+        prepare: ['bun', '-e', 'process.exit(2)'],
+      }),
+    );
+    const failed = execute();
+    expect(parsed(failed.stdout)).toMatchObject({ complete: false, original: true, events: [] });
+    expect(await readFile(target, 'utf8')).toBe(before);
   });
 }, 120000);

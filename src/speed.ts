@@ -8,6 +8,7 @@ import { checkFaults, reviewConditions } from './faults.ts';
 import { withEdits } from './improve-files.ts';
 import { mutationItem } from './local-tests.ts';
 import { measure, speedBaseline, type Sample } from './measure.ts';
+import { CopyCancelled } from './mutation-copy.ts';
 import { probe } from './probe.ts';
 import { recordsDirectoryName } from './records.ts';
 import {
@@ -110,12 +111,19 @@ function faster(samples: Sample[]) {
   return low > 0 && low > high - low && gains.reduce((sum, n) => sum + n, 0) > 0;
 }
 
+type Summary = {
+  rounds: { beforeMs: number | undefined; afterMs: number | undefined }[];
+  mutations: { module: string; retained: number; lost: number; incomparable: number }[];
+  faults: { group: string; module: string; index: number; status: string }[];
+};
+
 async function review(
   root: string,
   plan: ReturnType<typeof planFor>,
   dir: string,
   scan: Scan,
   events: unknown[],
+  summary: Summary,
 ) {
   const { path, modules, changes, probes } = plan;
   const saved = (name: string) => join(dir, name);
@@ -139,6 +147,9 @@ async function review(
     try {
       await run();
     } catch (error) {
+      if (error instanceof CopyCancelled) {
+        throw error;
+      }
       const reason = errorMessage(error);
       events.push({ label, status: 'incomparable', reason });
       errors.push(reason);
@@ -181,6 +192,12 @@ async function review(
               c.retained + c.lost.length + c.uncertain.length === compare.get(module),
             '変異の比較件数が一致しません',
           );
+          summary.mutations.push({
+            module,
+            retained: c.retained,
+            lost: c.lost.length,
+            incomparable: c.uncertain.length,
+          });
           if (c.lost.length) {
             errors.push(module + ' lost');
           }
@@ -195,7 +212,12 @@ async function review(
       });
     });
     await Array.fromAsync(changes, async ({ definition, group }, i) => {
-      await attempt(phase + ' ' + group + i, async () => {
+      const label = group + ' ' + (i + 1) + ' ' + definition.module;
+      const outcome = { group, module: definition.module, index: i + 1, status: 'incomparable' };
+      if (!first) {
+        summary.faults.push(outcome);
+      }
+      await attempt(phase + ' ' + label, async () => {
         const name = 'fault' + i;
         const result = await checkFaults(
           root,
@@ -203,7 +225,7 @@ async function review(
           first ? undefined : saved(name),
           'review',
         );
-        events.push({ phase, group, result });
+        events.push({ phase, group, index: i + 1, result });
         assert('conditions' in result && result.conditions, '故障の比較条件がありません');
         const row = result.results[0];
         assert(row && 'after' in row && row.after, '故障を比較できません');
@@ -212,8 +234,11 @@ async function review(
           if (row.after.some((r) => r.failed.length)) {
             detections.add(definition.module);
           }
-        } else if (row.status !== 'detected-again' && row.status !== 'previously-missed') {
-          errors.push(String(row.status));
+        } else {
+          outcome.status = row.status ?? 'incomparable';
+          if (row.status !== 'detected-again' && row.status !== 'previously-missed') {
+            errors.push(label + ' ' + outcome.status);
+          }
         }
       });
     });
@@ -253,6 +278,7 @@ async function review(
     async function time() {
       const round = await measure(root, path, saved('before'), samples, baseline.tests);
       events.push({ round });
+      summary.rounds.push({ beforeMs: round.beforeMs, afterMs: round.afterMs });
     }
     await time();
     if (!faster(samples)) {
@@ -274,13 +300,20 @@ export async function speed(root: string, file: string, scan: Scan) {
   assertRepoRelativePath(plan.path);
   const dir = mkdtempSync(join(dirname(file), 'rein-speed-'));
   const events: unknown[] = [];
+  const summary: Summary = { rounds: [], mutations: [], faults: [] };
   try {
-    await review(root, plan, dir, scan, events);
-    return { complete: true, events };
+    await review(root, plan, dir, scan, events, summary);
+    return { complete: true, summary, events };
   } catch (error) {
     process.exitCode = 1;
     const original = tryRead(() => readFileSync(join(root, plan.path), 'utf8') === plan.before);
-    return { complete: false, original: original === true, events, reason: errorMessage(error) };
+    return {
+      complete: false,
+      summary,
+      original: original === true,
+      events,
+      reason: errorMessage(error),
+    };
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
