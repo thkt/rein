@@ -28,7 +28,7 @@ function relativeFile(value: unknown): value is string {
   );
 }
 
-function targetOf(label: string, example: Record<string, unknown>, allowed: boolean) {
+export function targetOf(label: string, example: Record<string, unknown>, allowed: boolean) {
   const { revision, path, start, end, source } = example;
   const self = allowed && source === '自作';
   if (!nonblank(revision) || !(self ? /^[a-f\d]{64}$/i : /^[a-f\d]{40}$/i).test(revision)) {

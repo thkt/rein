@@ -13,7 +13,8 @@
 | speed・今回自動化 | improve の measure, fileOutsideCheckout | checkout 外の退避版を受け付け、内側のファイルは実体パスで拒む | 外にあるファイルが本当に編集前の版かは判断できない |
 | speed・判断 | speedPlan, probe, checkFaults | 負荷と上限を示して並列化の許可を得る。独立した2組なら片方を失敗させ、両方の終了時点で各一時領域が消えたかをテスト側で確認する。短縮と検出力を基に採否を決める | measure の単独実行や失敗名の一致だけでは並列処理の後片付けを証明できない |
 | local lint・既存 | countFindings, improve-diagnose.ts の diagnose | 異なる2 PR から規則候補。同じ PR の重複は1件。未収集の番号は拒み、誤検知や不明は保留 | 提出した原典と実際の実行内容の一致は自己申告 |
-| local lint・既存 | applyLint, withEdits | 指定検査と feedback を通した差分を残し、失敗なら競合しない変更を戻す | diagnose を経ずに apply も呼べる |
+| local lint・実行 | local-lint.ts の localLint | Git の各版と自作例の全文を ast-grep に渡し、診断のバイト位置を UTF-16 に変換。既存コードも同じ規則で走査。起動失敗、出力不整合、対象外の位置での検出だけでは提案しない | 対象 package の node_modules/.bin/ast-grep、sgconfig.yml の ast-grep/rules 直下の単一 TypeScript 規則と .ts の例に限定。files、ignores は未対応 |
+| local lint・適用 | localLint, applyLint, withEdits | --approve で全例を再実行し、集計・規則差分・sgconfig.yml・検証結果のハッシュを照合。規則の scan と feedback に失敗したら競合しない変更を戻す | approval は利用者の意思を証明しない。旧 run 用の単独の diagnose、apply lint は引き続き手入力も受け付ける |
 | local lint・判断 | localPlan, diagnosisSteps | 採用済み指摘と正しい許容例を原典で判断し、適用は利用者が決める | 利用者の意思は終了コードから分からない |
 | 旧 run・既存 | start, runAgent, finish, readResult | 開始条件と引数を確認し、同種の完了記録を消費する。未完了や別種の記録では成功しない | エージェントの途中の全操作は追跡しない |
 | 旧 run・判断 | improvementSteps | 受容理由、PR の解釈、提案の採否を担当者が決める | 外部操作を伴う。#514 の先行作業と未完了分の移行確認までは旧経路を維持する |
