@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { sha256 } from './values.ts';
 import { type FeedbackConfig, repoPath } from './config.ts';
 
 function named(name: string) {
@@ -224,6 +225,7 @@ export function probeCases(
   );
   const tests: string[] = [];
   const failed: string[] = [];
+  const failures: { test: string; messageHash: string }[] = [];
   const label = (name: string) =>
     mode === 'measure' ? name.replaceAll('\\', '\\\\').replaceAll('>', '\\>') : name;
   const separator = mode === 'measure' ? ' > ' : ' ';
@@ -250,6 +252,14 @@ export function probeCases(
           ),
           '期待値の不一致を確認できません: ' + prefix + name,
         );
+        for (const problem of problems) {
+          const message = problem.attributes.message;
+          assert(
+            message !== undefined && message.trim() !== '',
+            '期待値の失敗メッセージがありません',
+          );
+          failures.push({ test: prefix + name, messageHash: sha256(message) });
+        }
       }
       if (problems.length) {
         failed.push(prefix + label(name));
@@ -262,5 +272,5 @@ export function probeCases(
     '実行テストが0件かテスト名が重複しています',
   );
   assert(result.failed === failed.length > 0, 'ファイルとケースの失敗が一致しません');
-  return { tests: tests.sort(), failed: failed.sort() };
+  return { tests: tests.sort(), failed: failed.sort(), ...(mode === 'review' ? { failures } : {}) };
 }

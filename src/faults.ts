@@ -1,35 +1,50 @@
 import assert from 'node:assert/strict';
-import { readFileSync, realpathSync, writeFileSync } from 'node:fs';
+import {
+  readdirSync,
+  lstatSync,
+  readlinkSync,
+  readFileSync,
+  realpathSync,
+  writeFileSync,
+} from 'node:fs';
 import { join, resolve } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
 import { probeCases, probeCommand } from './bun-report.ts';
 import { commandRunner } from './command.ts';
 import { matchesAny, readConfig, repoPath } from './config.ts';
+import { gitText } from './git.ts';
 import { bunTestCopies, CopyCancelled } from './mutation-copy.ts';
 import {
   assertObject,
   assertRepoRelativePath,
   errorMessage,
+  isRecord,
   isStringArray,
   nonblank,
   readObject,
   sha256,
+  tryRead,
 } from './values.ts';
 
 function readPlan(root: string, path: string | Record<string, unknown>, review: boolean) {
   const { test, module, faults, ...unknown } =
     typeof path === 'string' ? readObject(resolve(root, path)) : path;
+  const fixtures = review && unknown.fixtures !== undefined ? unknown.fixtures : [];
+  if (review) {
+    delete unknown.fixtures;
+  }
+  assert(isStringArray(fixtures), 'fixturesにファイル一覧を指定してください');
   assert(!Object.keys(unknown).length, '故障定義の未知のキー: ' + Object.keys(unknown).join(', '));
   const files = review && Array.isArray(test) ? test : [test];
   assert(
     isStringArray(files) &&
       files.length &&
-      new Set(files).size === files.length &&
+      new Set([...files, ...fixtures]).size === files.length + fixtures.length &&
       nonblank(module) &&
-      !files.includes(module),
+      ![...files, ...fixtures].includes(module),
     'testとmoduleを指定してください',
   );
-  for (const file of [...files, module]) {
+  for (const file of [...files, ...fixtures, module]) {
     assertRepoRelativePath(file);
     assert(
       !file.split('/').some((part) => part === '.git' || part === 'node_modules') &&
@@ -58,6 +73,7 @@ function readPlan(root: string, path: string | Record<string, unknown>, review: 
   });
   return {
     source,
+    fixtures,
     files,
     request: { test: review ? files : test, module, hash: sha256(source), faults: changes },
   };
@@ -73,7 +89,7 @@ export async function checkFaults(
   const inspect = mode !== 'probe';
   const config = readConfig(root);
   assert(config.runner === 'bun' && process.versions.bun, 'faultsはBun専用です');
-  const { source, files, request: plan } = readPlan(root, path, review);
+  const { source, files, fixtures, request: plan } = readPlan(root, path, review);
   const request = {
     ...plan,
     prepare: config.prepare,
@@ -99,6 +115,7 @@ export async function checkFaults(
   if (before && !review) {
     assert(isDeepStrictEqual(before.request, request), '比較元と検査条件または実装が異なります');
   }
+  const conditions = review ? tryRead(() => reviewConditions(root, files, fixtures)) : undefined;
   const run = commandRunner('improve faults');
   const withCopy = bunTestCopies(root);
   function execute(test: string, filter: string, body: string) {
@@ -155,7 +172,8 @@ export async function checkFaults(
             source.indexOf(fault.from) === source.lastIndexOf(fault.from),
           '置換箇所は1か所にしてください',
         );
-        const previous = before && baseline(before, request, index, files);
+        assert(conditions, 'gitlinkまたは作業ツリーの入力を安全に取得できません');
+        const previous = before && baseline(before, request, index, files, conditions);
         const after = await Array.fromAsync(files, async (file) => ({
           file,
           ...(await observe(file, fault)),
@@ -163,9 +181,17 @@ export async function checkFaults(
         if (!previous) {
           return { after };
         }
-        const detected = after.some((row) => row.failed.length) ? 'retained' : 'lost';
-        const status = previous.some((row) => row.failed.length) ? detected : 'previously-missed';
-        return { status, before: previous, after };
+        const changes = after.map(({ file, tests }, i) => {
+          const old = previous[i];
+          assert(old);
+          return {
+            file,
+            added: tests.filter((name) => !old.tests.includes(name)),
+            removed: old.tests.filter((name) => !tests.includes(name)),
+          };
+        });
+        const status = comparisonStatus(previous, after);
+        return { status, before: previous, after, changes };
       } catch (error) {
         if (error instanceof CopyCancelled) {
           throw error;
@@ -173,7 +199,21 @@ export async function checkFaults(
         return { status: 'incomparable', reason: errorMessage(error) };
       }
     });
-    return { request, results };
+    return {
+      request,
+      conditions,
+      unchecked: [
+        'separately installed node_modules',
+        'environment',
+        'outside project root',
+        'ignored files outside copied directories, Git metadata and link targets',
+        'changes during execution',
+        'prepare outputs',
+        'external resources',
+        'requirement identity',
+      ],
+      results,
+    };
   }
   const [test] = files;
   assert(test !== undefined);
@@ -193,8 +233,17 @@ function baseline(
   request: unknown,
   index: number,
   files: string[],
+  conditions: ReturnType<typeof reviewConditions>,
 ) {
   assert(isDeepStrictEqual(before.request, request), '比較元と検査条件または実装が異なります');
+  assert(
+    !isRecord(before.conditions) || before.conditions.nestedHash === conditions.nestedHash,
+    'gitlinkまたは入れ子の作業ツリー・参照コミットが異なります',
+  );
+  assert(
+    isDeepStrictEqual(before.conditions, conditions),
+    '比較元の依存先・実行条件が異なるか記録がありません',
+  );
   assert(Array.isArray(before.results), '比較元の結果がありません');
   const result: unknown = before.results[index];
   assertObject(result);
@@ -215,6 +264,132 @@ function baseline(
         failed.every((name) => tests.includes(name)),
       '比較元の実行結果が不正です',
     );
-    return { file, tests, failed };
+    assert(Array.isArray(row.failures), '比較元の期待値情報がありません');
+    const failures = row.failures.map((failure: unknown) => {
+      assertObject(failure);
+      const { test, messageHash } = failure;
+      assert(
+        typeof test === 'string' &&
+          failed.includes(test) &&
+          typeof messageHash === 'string' &&
+          /^[a-f0-9]{64}$/.test(messageHash),
+        '比較元の期待値情報が不正です',
+      );
+      return { test, messageHash };
+    });
+    assert(
+      failed.every((name) => failures.some((f) => f.test === name)),
+      '比較元の期待値情報が不足しています',
+    );
+    return { file, tests, failed, failures };
   });
+}
+
+function indexedGitlinks(root: string) {
+  const refs = new Map<string, string>();
+  for (const entry of gitText(root, ['ls-files', '--stage', '-z']).split('\0')) {
+    if (entry.startsWith('160000 ')) {
+      const tab = entry.indexOf('\t');
+      const ref = entry.slice(7, tab);
+      assert(ref.endsWith(' 0'));
+      refs.set(entry.slice(tab + 1), ref);
+    }
+  }
+  return refs;
+}
+
+function directoryHash(directory: string, requireRepo: boolean, ignored: Set<string>): string {
+  const names = readdirSync(directory).sort();
+  const entries = [];
+  assert(!requireRepo || names.includes('.git'));
+  for (const name of names) {
+    const path = join(directory, name);
+    const stat = lstatSync(path);
+    if (name === '.git') {
+      assert(!stat.isSymbolicLink());
+      assert(gitText(directory, ['rev-parse', '--show-prefix']) === '\n');
+      entries.push(['HEAD', gitText(directory, ['rev-parse', '--verify', 'HEAD^{commit}'])]);
+    } else if (stat.isDirectory()) {
+      entries.push([name, stat.mode, directoryHash(path, false, ignored)]);
+    } else if (ignored.has(path)) {
+      continue;
+    } else if (stat.isSymbolicLink()) {
+      entries.push([name, 'link', readlinkSync(path)]);
+    } else {
+      assert(stat.isFile());
+      entries.push([name, stat.mode, sha256(readFileSync(path))]);
+    }
+  }
+  return sha256(JSON.stringify(entries));
+}
+
+function parentLinkCheck(root: string) {
+  const parents = new Set<string>();
+  return (path: string) => {
+    let parent = root;
+    for (const part of path.split('/').slice(0, -1)) {
+      parent = join(parent, part);
+      if (!parents.has(parent)) {
+        assert(lstatSync(parent, { throwIfNoEntry: false })?.isSymbolicLink() !== true);
+        parents.add(parent);
+      }
+    }
+  };
+}
+
+function reviewConditions(root: string, files: string[], fixtures: string[]) {
+  const ignored = new Set([...files, ...fixtures].map((path) => resolve(root, path)));
+  const checkParents = parentLinkCheck(root);
+  const paths = gitText(root, ['ls-files', '-z', '-co', '--exclude-standard']).split('\0');
+  const refs = indexedGitlinks(root);
+  const inputs = [];
+  const nested = [];
+  for (const path of [...new Set(paths)].sort()) {
+    if (!path || path.split('/').includes('node_modules')) {
+      continue;
+    }
+    const absolute = resolve(root, path);
+    checkParents(path);
+    const stat = lstatSync(absolute, { throwIfNoEntry: false });
+    assert(!refs.has(path) || stat?.isDirectory() === true);
+    if (stat?.isDirectory() === true) {
+      nested.push([path, refs.get(path), directoryHash(absolute, refs.has(path), ignored)]);
+    } else if (!ignored.has(absolute) && stat?.isFile() === true) {
+      inputs.push([path, stat.mode, sha256(readFileSync(absolute))]);
+    } else if (!ignored.has(absolute) && stat?.isSymbolicLink() === true) {
+      inputs.push([path, 'link', readlinkSync(absolute)]);
+    }
+  }
+  return {
+    fixtures,
+    bun: process.versions.bun,
+    platform: process.platform,
+    arch: process.arch,
+    ...(nested.length ? { nestedHash: sha256(JSON.stringify(nested)) } : {}),
+    inputsHash: sha256(JSON.stringify(inputs)),
+  };
+}
+
+type Observation = { tests: string[]; failures?: { test: string; messageHash: string }[] };
+function failureKeys(rows: Observation[], counterpart: Observation[]) {
+  const names = new Set(counterpart.flatMap((row) => row.tests));
+  return rows
+    .flatMap((row) =>
+      (row.failures ?? []).map(({ test, messageHash }) =>
+        JSON.stringify([messageHash, names.has(test) ? test : null]),
+      ),
+    )
+    .sort();
+}
+
+function comparisonStatus(before: Observation[], after: Observation[]) {
+  const previous = failureKeys(before, after);
+  const current = failureKeys(after, before);
+  if (!previous.length) {
+    return 'previously-missed';
+  }
+  if (!current.length) {
+    return 'lost';
+  }
+  return isDeepStrictEqual(previous, current) ? 'detected-again' : 'changed-failure';
 }
