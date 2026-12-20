@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test';
-import { mkdir, symlink, unlink, writeFile } from 'node:fs/promises';
+import { mkdir, unlink, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { expectFailure, expectSuccess } from './support/command-exit.ts';
 import {
@@ -13,7 +13,7 @@ import {
 } from './support/rein-batch.ts';
 import type { Fixture } from './support/rein-batch.ts';
 import { commitFixture } from './support/runner-affected.ts';
-import { vitestHeader, vitestModules } from './support/vitest.ts';
+import { vitestHeader, linkVitest } from './support/vitest.ts';
 import { useDefaultTimeout } from './support/default-timeout.ts';
 
 useDefaultTimeout();
@@ -102,7 +102,7 @@ const vitestFiles = {
 };
 
 async function applyVitest(f: Fixture) {
-  await symlink(vitestModules, join(f.repo, 'node_modules'));
+  await linkVitest(f.repo);
   const applied = runSetup(f, [
     setup,
     'apply',
@@ -138,7 +138,7 @@ test.each([
   async (_case, cli, message) => {
     await fixture(vitestFiles, async (f) => {
       await applyVitest(f);
-      await unlink(join(f.repo, 'node_modules'));
+      await unlink(join(f.repo, 'node_modules/vitest'));
       await mkdir(join(f.repo, 'node_modules/vitest'), { recursive: true });
       await writeFile(
         join(f.repo, 'node_modules/vitest/package.json'),

@@ -2,11 +2,7 @@ import { rejects } from 'node:assert/strict';
 import { classification } from '../src/classification.ts';
 import { readConfig } from '../src/config.ts';
 import { expectOutputToContain, expectOutputNotToContain } from './support/command-output.ts';
-import {
-  vitestConfig as createVitestConfig,
-  vitestModules,
-  vitestHeader,
-} from './support/vitest.ts';
+import { vitestConfig as createVitestConfig, linkVitest, vitestHeader } from './support/vitest.ts';
 import { mutatorVersion } from './support/rein-skill.ts';
 import {
   applyFeedback,
@@ -19,7 +15,7 @@ import {
 } from './support/rein-batch.ts';
 import { expect, test } from 'bun:test';
 import { spawnSync } from 'node:child_process';
-import { cp, readFile, rename, rm, symlink, unlink, writeFile } from 'node:fs/promises';
+import { cp, readFile, rename, rm, unlink, writeFile } from 'node:fs/promises';
 import { basename, join } from 'node:path';
 import { baseEnv, commitFixture, fixture, git, header } from './support/runner-affected.ts';
 import { recordsDirectoryName, verifiedPath } from '../src/records.ts';
@@ -62,7 +58,7 @@ for (const [manager, runner] of [
         'test/assurance.test.ts': `${testHeader}test('cleanup', () => { console.log('ASSURANCE_RAN'); expect(1).toBe(1); });\n`,
       },
       async (f) => {
-        await symlink(vitestModules, join(f.repo, 'node_modules'));
+        await linkVitest(f.repo);
         expectSuccess(applyFeedback(f, `${manager} run check:affected`, run));
         const runScript = (script: string) => {
           const result = spawnSync(manager, ['run', script], {

@@ -4,7 +4,7 @@ import { expect, test } from 'bun:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { existsSync } from 'node:fs';
-import { mkdtemp, readFile, realpath, rm, symlink, writeFile } from 'node:fs/promises';
+import { mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { mutatorVersion } from './support/rein-skill.ts';
@@ -20,7 +20,7 @@ import {
 } from './support/rein-batch.ts';
 import type { Fixture } from './support/rein-batch.ts';
 import { baseEnv, commitFixture, git } from './support/runner-affected.ts';
-import { vitestConfig, vitestHeader, vitestModules } from './support/vitest.ts';
+import { vitestConfig, vitestHeader, linkVitest } from './support/vitest.ts';
 import { expectFailure, expectSuccess } from './support/command-exit.ts';
 import { useDefaultTimeout } from './support/default-timeout.ts';
 
@@ -200,7 +200,7 @@ test('Vitestはpackageの外の変更を、importでつながるテストにだ�
   await fixture(
     { ...underScriptlessGitRoot(files), 'shared/util.ts': 'export const shared = 1;\n' },
     async (f) => {
-      await symlink(vitestModules, join(f.repo, 'workspace/node_modules'));
+      await linkVitest(join(f.repo, 'workspace'));
       configuredWorkspace(f, 'npm');
 
       await writeFile(join(f.repo, 'other/file.txt'), 'changed outside\n');
@@ -243,7 +243,7 @@ test('Vitestはpackageの外の変更がqualityに届いても、記録の無い
   await fixture(
     { ...underScriptlessGitRoot(files), 'shared/util.ts': 'export const shared = 1;\n' },
     async (f) => {
-      await symlink(vitestModules, join(f.repo, 'workspace/node_modules'));
+      await linkVitest(join(f.repo, 'workspace'));
       configuredWorkspace(f, 'npm');
       await writeFile(join(f.repo, 'shared/util.ts'), 'export const shared = 2;\n');
       await writeFile(join(f.repo, 'workspace/debug.har'), '{}\n');
@@ -466,7 +466,7 @@ test('Vitestは祖先のlockfileの変更で全qualityを実行する', async ()
     `${vitestHeader}test('b', () => { console.log('QUALITY_B'); expect(1).toBe(1); });\n`,
   );
   await fixture({ ...underScriptlessGitRoot(files), 'package-lock.json': '{}\n' }, async (f) => {
-    await symlink(vitestModules, join(f.repo, 'workspace/node_modules'));
+    await linkVitest(join(f.repo, 'workspace'));
     configuredWorkspace(f, 'npm');
     await writeFile(join(f.repo, 'package-lock.json'), '{"changed":true}\n');
     const { output } = expectSuccess(npmAffected(f));

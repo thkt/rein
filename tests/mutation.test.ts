@@ -956,7 +956,7 @@ test('使えない呼び方と設定では、mutatorを起こさずに理由を�
     await unlink(join(f.signalsOutsideRepo, 'prepare.log'));
     await unlink(join(f.repo, 'mutator.accepted.json'));
 
-    await unlink(join(f.repo, 'node_modules'));
+    await unlink(join(f.repo, 'node_modules/@mizchi'));
     for (const installOnly of [
       '[install]\nexact = true\n',
       'install.exact = true\n',
