@@ -1,6 +1,6 @@
 # AEL 0.3.0 と実装・証明の対応表
 
-[#530](https://github.com/thkt/rein/issues/530) の推奨は **見送り**。[#528 の対応表](proofs.md)を維持する。AEL は登録した関数の削除を拾い、理由と検証先を一緒に表示できた。一方、今回の3件では照会時間も更新箇所も減らず、記録を壊す変更は通った。署名を固定する必要が生じたら、その境界に絞って再評価する。
+[#530](https://github.com/thkt/rein/issues/530) の推奨は **見送り**。[#528 の対応表](proofs.md)を維持する。AEL は登録した関数の削除を拾い、理由と検証先を一緒に表示できた。一方、今回の3件では照会時間も更新箇所も減らず、この登録条件での導入・維持の負担に見合う効果を確認できなかった。署名を固定する必要が生じたら、その境界に絞って再評価する。
 
 ## 実装から何が分かったか
 
@@ -21,17 +21,22 @@ Mac Studio、Bun 1.5.0、rein 78de90f。各方式を1回ずつ予熱後、順序
 | 変更 | check --incremental --base HEAD | 別に実行した Bun テスト |
 |---|---|---|
 | 無変更 | 0件 | 下記3件成功 |
-| selectionReasons の定義を削除 | bind/broken-anchor 1件 | 選択・commit の2件成功 |
+| selectionReasons の定義を削除 | bind/broken-anchor 1件 | -t で絞った選択・commit の2件成功 |
 | commitTarget に任意引数を追加 | drift/signature-changed 1件 | 同じ2件成功 |
 | Records.lean の先頭に空行 | drift/verifier-modified 1件。意味の変更を探す用途では不要 | 未実行 |
 | 未登録 fixture.ts の値を1から2へ | 0件。既存の所有者未設定は増えない | 未実行 |
 | keepPrevious の continue 前に entries.delete(file) を追加 | 0件。署名も検証先も不変 | recovery が失敗。依存先不明で全件実行し、対象外の b も実行した |
 
-診断ありは終了1、なしは0。選択のテストは selectBunQuality を直接呼び、説明用の selectionReasons を作る経路を通らない。実装故障と関数削除で検出結果が逆転した。Lean・Quint、型検査、全テストはこの実験では実行していない。並行作業中のためローカルでは対象テストと小規模な照会に絞った。
+診断ありは終了1、なしは0。選択のテストは selectBunQuality を直接呼び、説明用の selectionReasons を作る経路を通らない。元の実験では Lean・Quint、型検査、全テストは実行していない。
 
 更新箇所は実装を除くファイル数で数えた。3件とも対応表の記載が変わらない署名変更なら文書側は0、AEL は pins 1。commitTarget で再 pin し、署名1件だけの更新を確認した。他2件は登録構造からの見積もり。関数名も変える場合は対応表1、AEL は今回の構成で probe.k と pins の2（見積もり）。併用すれば両方の更新が要る。初期登録と承認の所要時間は未測定。
 
-## 再現手順
+## Claude Code の独立評価と追加の再現確認
+
+- **selectionReasons の削除は既存の検査でも検出できる。** Claude Code の独立評価では削除後に `bun run typecheck` が失敗し、`--explain` 経路を含む5ファイルでは削除前に194件成功、削除後に6件失敗した。追加の再現確認では 78de90f で型検査と `bun test tests/recovery.test.ts -t 'Bunの--explainは実際'` の1件を実行した。削除前は両方成功し、削除後は型検査で TS2304 が2件、テストで `selectionReasons is not defined` が出た。5ファイル全体の件数は独立評価による。
+- **keepPrevious の故障で診断が0件だったのは、署名と検証先だけを登録した場合。** Claude Code が `impl.label` を登録すると、同じ故障と同じ関数内の等価な書き換え1例の両方で `drift/label-modified` が出た。追加の再現確認では openRecords の直前に `// @ael-label keep` を置き、署名と `impl.label("keep")` を登録して pin したコミットを基準にした。無変更は差分診断0件。記録削除と、`update === 'keepPrevious'` の左右を入れ替える変更を個別に試すと、どちらも同じ診断が1件出た。この区間の変更は検出できるが、動作を壊すかは別に確認する必要がある。
+
+## 元の実験の再現手順
 
 [リリース](https://github.com/0xff-ai/ael/releases/tag/v0.3.0) の ael-aarch64-apple-darwin.tar.gz を SHA256SUMS と照合し、一時ディレクトリに展開する。同じ場所に下の Python を probe.py として保存し、リポジトリ直下から実行する。tack-verify は 621464e を使用した。スクリプトは作業ファイルを変更し一時コミットを作るため、使い捨ての checkout 内でのみ実行する。基準コミットの ID は実行ごとに変わる。
 
