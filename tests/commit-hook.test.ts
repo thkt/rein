@@ -966,6 +966,38 @@ for (const edit of ['同サイズ', '未追跡', '削除', 'リンク先']) {
   });
 }
 
+for (const kind of ['submodule', '未追跡の入れ子repo']) {
+  test(`${kind}の中身を比較できない場合も再検査する`, async () => {
+    await fixture(feedbackPackage('pkg'), async (f) => {
+      if (kind === 'submodule') {
+        git(f.repo, '-c', 'protocol.file.allow=always', 'submodule', 'add', f.repo, 'other');
+        git(f.repo, 'commit', '-m', 'submodule');
+      }
+      await change(f, 'pkg/change');
+      git(f.repo, 'add', 'pkg/change');
+      const pkg = join(f.repo, 'pkg');
+      expect(beforeBash(f, 'git commit -m x').ran).toEqual([pkg]);
+      git(f.repo, 'commit', '-m', 'x');
+      if (kind !== 'submodule') {
+        git(f.repo, 'init', 'other');
+      }
+      await change(f, 'other/new');
+      expect(afterBash(f).ran).toEqual([pkg]);
+    });
+  });
+}
+
+test('同じ内容の事前検査が失敗したら以前の合格を再利用しない', async () => {
+  await fixture(feedbackPackage(''), async (f) => {
+    await change(f);
+    git(f.repo, 'add', 'change.txt');
+    expect(beforeBash(f, 'git commit -m x').ran).toEqual([f.repo]);
+    expect(denyOutput(beforeBash(f, 'git commit -m x', { exit: 1 }).stdout)).toContain(checkOutput);
+    git(f.repo, 'commit', '-m', 'x');
+    expect(afterBash(f).ran).toEqual([f.repo]);
+  });
+});
+
 test('指紋を読めないときは同じsessionの以前の合格を再利用しない', async () => {
   await fixture({ ...feedbackPackage('pkg'), 'other/data': 'x' }, async (f) => {
     const pkg = join(f.repo, 'pkg');

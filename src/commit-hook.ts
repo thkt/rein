@@ -248,6 +248,8 @@ function fingerprint(top: string) {
     } else if (stat?.isFile() === true) {
       const content = fileDigest(full, stat.size, buffer);
       hash.update(JSON.stringify([path, 'file', content]));
+    } else if (stat !== undefined) {
+      return undefined;
     }
   }
   return hash.digest('hex');
