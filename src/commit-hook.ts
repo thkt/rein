@@ -2,11 +2,14 @@ import { commitTarget } from './commit-target.ts';
 import { spawnSync } from 'node:child_process';
 import { createHash, randomUUID } from 'node:crypto';
 import {
+  closeSync,
   existsSync,
   linkSync,
   lstatSync,
   mkdirSync,
+  openSync,
   readFileSync,
+  readSync,
   readlinkSync,
   realpathSync,
   renameSync,
@@ -210,8 +213,31 @@ function prepareCursor(session: string, top: string, notices: string[]) {
   return prepared === true;
 }
 
+function fileDigest(path: string, size: number, buffer: Buffer) {
+  const hash = createHash('sha256');
+  const fd = openSync(path, 'r');
+  try {
+    let total = 0;
+    for (;;) {
+      const count = readSync(fd, buffer, 0, buffer.length, null);
+      if (count === 0) {
+        break;
+      }
+      hash.update(buffer.subarray(0, count));
+      total += count;
+    }
+    if (total !== size) {
+      throw new Error(`読み取り中にファイルサイズが変わりました: ${path}`);
+    }
+    return hash.digest('hex');
+  } finally {
+    closeSync(fd);
+  }
+}
+
 function fingerprint(top: string) {
   const listed = gitText(top, ['ls-files', '--cached', '--others', '--exclude-standard', '-z']);
+  const buffer = Buffer.alloc(256 * 1024);
   const paths = [...new Set(listed.split('\0'))].filter((path) => path !== '').toSorted();
   const hash = createHash('sha256');
   for (const path of paths) {
@@ -220,8 +246,10 @@ function fingerprint(top: string) {
     if (stat?.isSymbolicLink() === true) {
       hash.update(JSON.stringify([path, 'link', readlinkSync(full)]));
     } else if (stat?.isFile() === true) {
-      const content = createHash('sha256').update(readFileSync(full)).digest('hex');
+      const content = fileDigest(full, stat.size, buffer);
       hash.update(JSON.stringify([path, 'file', content]));
+    } else if (stat !== undefined) {
+      return undefined;
     }
   }
   return hash.digest('hex');
@@ -246,10 +274,15 @@ function checkBeforeCommit(
       : undefined;
   for (const directory of checking) {
     const passed = checkDirectory(top, directory, failures, notices);
-    if (passed && session !== undefined && print !== undefined) {
-      guarded(notices, () =>
-        writeState(stateFile(session, top, `print:${directory}`), print, true),
-      );
+    if (session !== undefined) {
+      guarded(notices, () => {
+        const path = stateFile(session, top, `print:${directory}`);
+        if (passed && print !== undefined) {
+          writeState(path, print, true);
+        } else {
+          rmSync(path, { force: true });
+        }
+      });
     }
   }
 }
@@ -316,13 +349,17 @@ function checkingDirectories(
   if (touched === undefined || enabled.every((directory) => touches(touched, directory))) {
     return enabled;
   }
-  const status = gitOutput(top, [
-    'status',
-    '--porcelain=v1',
-    '-z',
-    '--no-renames',
-    ...(beforeFailures ? ['--untracked-files=all'] : []),
-  ]);
+  const status = gitOutput(
+    top,
+    [
+      'status',
+      '--porcelain=v1',
+      '-z',
+      '--no-renames',
+      ...(beforeFailures ? ['--untracked-files=all'] : []),
+    ],
+    { ...process.env, GIT_OPTIONAL_LOCKS: '0' },
+  );
   if (status === undefined) {
     return enabled;
   }
