@@ -304,7 +304,7 @@ test('Oxlintの検査件数と一覧が一致しなければ個別に確かめ�
       f,
       'oxlint',
       `
-      if (args[0] === '--format=json') {
+      if (args[0] === '--format=json' && args.length > 3) {
         console.log(JSON.stringify({ number_of_files: 1, diagnostics: [] }));
       } else if (args[0] === '--debug=files') {
         console.log(args.slice(2).join('\\n'));
@@ -315,6 +315,32 @@ test('Oxlintの検査件数と一覧が一致しなければ個別に確かめ�
     `,
     );
     expect(report(f, oxlintArgs)).toMatchObject({ lint: { outside: ['tests/e2e/b.test.ts'] } });
+  });
+});
+
+test('Oxlintの終了1で設定エラーと違反を区別し、診断に除外の文言があっても対象に残す', async () => {
+  await fixture(files, async (f) => {
+    const single = ['--linter', 'oxlint', '--lint-path', 'tests/unit'];
+    await fakeTool(
+      f,
+      'oxlint',
+      "console.log('Failed to parse oxlint configuration file.'); process.exit(1);",
+    );
+    for (const args of [single, oxlintArgs]) {
+      const result = testTargets(f, args);
+      expect(result.code).toBe(1);
+      expect(result.stderr).toContain('Failed to parse oxlint configuration file.');
+      expect(result.stdout).toBe('');
+    }
+    await fakeTool(
+      f,
+      'oxlint',
+      `
+      console.log(JSON.stringify({ number_of_files: 1, diagnostics: [{ filename: path, message: 'No files found to lint' }] }));
+      process.exit(1);
+    `,
+    );
+    expect(report(f, single)).toMatchObject({ lint: { outside: ['tests/e2e/b.test.ts'] } });
   });
 });
 

@@ -32,7 +32,7 @@ function execute(
       `${[command, ...args].join(' ')}が終了${result.status ?? 'シグナル'}で終わりました\n${result.stdout}${result.stderr}`,
     );
   }
-  return { stdout: result.stdout, ignored, status: result.status };
+  return { stdout: result.stdout, stderr: result.stderr, ignored, status: result.status };
 }
 
 function commandJson(bin: string, name: string, args: string[], repo: string): unknown {
@@ -128,6 +128,9 @@ const ignoreMessages = new Map([
 ]);
 
 function linted(linter: string, ignored: string, bin: string, path: string, repo: string) {
+  if (linter === 'oxlint') {
+    return !oxlintReport(bin, repo, [path], ignored).excluded;
+  }
   const args = linter === 'biome' ? ['lint', path] : [path];
   const { ignored: excluded } = execute(bin, args, repo, {
     stream: linter === 'biome' ? 'stderr' : 'stdout',
@@ -144,22 +147,33 @@ function linted(linter: string, ignored: string, bin: string, path: string, repo
   });
 }
 
+function oxlintReport(bin: string, repo: string, paths: string[], message: string) {
+  const { stdout, stderr, status } = execute(bin, ['--format=json', '--', ...paths], repo, {
+    stream: 'stdout',
+    message,
+  });
+  const excluded = stdout.startsWith(message);
+  const json = excluded ? stdout.slice(stdout.indexOf('\n') + 1) : stdout;
+  const report = tryRead((): unknown => JSON.parse(json));
+  const diagnostics = isRecord(report) ? report.diagnostics : undefined;
+  const violations = Array.isArray(diagnostics) && diagnostics.length > 0;
+  assert(
+    status === 0 || excluded || (status === 1 && violations),
+    `${bin}が終了${status ?? 'シグナル'}で終わりました\n${stdout}${stderr}`,
+  );
+  return {
+    excluded,
+    count: isRecord(report) && Array.isArray(diagnostics) ? report.number_of_files : undefined,
+  };
+}
+
 function oxlintTargets(bin: string, repo: string, paths: string[], message: string) {
   if (paths.length < 2 || Buffer.byteLength(paths.join('\0')) > 128 * 1024) {
     return undefined;
   }
-  const ignore = { stream: 'stdout', message } as const;
-  const result = execute(bin, ['--format=json', '--', ...paths], repo, ignore);
-  const json = result.stdout.startsWith(message)
-    ? result.stdout.slice(result.stdout.indexOf('\n') + 1)
-    : result.stdout;
-  const report = tryRead((): unknown => JSON.parse(json));
-  if (!isRecord(report) || !Array.isArray(report.diagnostics)) {
-    return undefined;
-  }
-  const count = report.number_of_files;
-  if (count === 0) {
-    return result.stdout.startsWith(message) && result.status === 1 ? new Set<string>() : undefined;
+  const { count, excluded } = oxlintReport(bin, repo, paths, message);
+  if (excluded) {
+    return count === 0 ? new Set<string>() : undefined;
   }
   if (typeof count !== 'number' || !Number.isInteger(count) || count < 1 || count > paths.length) {
     return undefined;
@@ -168,7 +182,7 @@ function oxlintTargets(bin: string, repo: string, paths: string[], message: stri
   if (count === paths.length) {
     return requested;
   }
-  const list = execute(bin, ['--debug=files', '--', ...paths], repo, ignore);
+  const list = execute(bin, ['--debug=files', '--', ...paths], repo, { stream: 'stdout', message });
   if (list.status !== 0) {
     return undefined;
   }
