@@ -4,6 +4,14 @@
   "globalChanges": ["src/**", "bin/**", "hooks/**"],
   "dependencies": [
     {
+      "inputs": ["models/records.qnt"],
+      "tests": ["tests/records-model.test.ts", "tests/records-history.test.ts"]
+    },
+    {
+      "inputs": ["models/history.qnt"],
+      "tests": ["tests/records-history.test.ts"]
+    },
+    {
       "inputs": [
         "CHANGELOG.md",
         "skills/improve-lint/SKILL.md",

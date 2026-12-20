@@ -49,27 +49,31 @@ module records {
 
   action init = {
     nondet c = FILES.setOfMaps(VALUES).oneOf()
-    all {
-      base' = c,
-      work' = c,
-      rec' = TESTS.mapBy(_ => Set()),
-      lastOk' = false,
-      wasted' = false,
-      lost' = false,
-    }
+    start(c)
+  }
+
+  action start(c: Contents): bool = all {
+    base' = c,
+    work' = c,
+    rec' = TESTS.mapBy(_ => Set()),
+    lastOk' = false,
+    wasted' = false,
+    lost' = false,
   }
 
   action edit = {
     nondet f = FILES.oneOf()
     nondet v = VALUES.oneOf()
-    all {
-      work' = work.set(f, v),
-      base' = base,
-      rec' = rec,
-      lastOk' = (lastOk and work.get(f) == v),
-      wasted' = wasted,
-      lost' = lost,
-    }
+    write(f, v)
+  }
+
+  action write(f: File, v: int): bool = all {
+    work' = work.set(f, v),
+    base' = base,
+    rec' = rec,
+    lastOk' = (lastOk and work.get(f) == v),
+    wasted' = wasted,
+    lost' = lost,
   }
 
   action commit = all {
