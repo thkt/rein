@@ -16,12 +16,7 @@ function mutationParser(root: string) {
   const parser: unknown = core('oxc-parser');
   assert(hasParser(parser), '変異の構文解析器を読み込めません');
   const parse = parser.parseSync;
-  return (rule: unknown, value: unknown) => {
-    assert(nonblank(value), '変異の構造を確認できません');
-    const code =
-      rule === 'BlockStatement'
-        ? 'export function candidate() ' + value
-        : 'export default (' + value + ');';
+  return (code: string) => {
     const result: unknown = parse('expression.ts', code, {
       preserveParens: false,
     });
@@ -37,29 +32,79 @@ function mutationParser(root: string) {
 }
 
 function shape(parse: ReturnType<typeof mutationParser>, key: Key) {
+  const expression = (rule: unknown, value: unknown) => {
+    assert(nonblank(value), '変異の構造を確認できません');
+    const code =
+      rule === 'BlockStatement'
+        ? 'export function candidate() ' + value
+        : 'export default (' + value + ');';
+    return parse(code);
+  };
+  return signature([expression(key.rule, key.original), expression(key.rule, key.replacement)]);
+}
+
+function signature(nodes: unknown) {
   const identifiers = new Map<string, number>();
   const numbers = new Map<number, number>();
-  const structure = JSON.stringify(
-    [parse(key.rule, key.original), parse(key.rule, key.replacement)],
-    (field, value: unknown) => {
-      if (['start', 'end', 'raw'].includes(field)) {
-        return undefined;
+  const structure = JSON.stringify(nodes, (field, value: unknown) => {
+    if (['start', 'end', 'raw'].includes(field)) {
+      return undefined;
+    }
+    if (isRecord(value)) {
+      if (value.type === 'Identifier' && nonblank(value.name)) {
+        return ['identifier', identifiers.getOrInsert(value.name, identifiers.size)];
       }
-      if (isRecord(value)) {
-        if (value.type === 'Identifier' && nonblank(value.name)) {
-          return ['identifier', identifiers.getOrInsert(value.name, identifiers.size)];
-        }
-        if (value.type === 'Literal' && typeof value.value === 'number') {
-          return ['number', numbers.getOrInsert(value.value, numbers.size)];
-        }
+      if (value.type === 'Literal' && typeof value.value === 'number') {
+        return ['number', numbers.getOrInsert(value.value, numbers.size)];
       }
-      return value;
-    },
-  );
+    }
+    return value;
+  });
   return { structure, numbers: [...numbers.keys()] };
 }
 
-export function correspondingMutation(root: string, key: Key, keys: Key[]) {
+function enclosing(parse: ReturnType<typeof mutationParser>, source: string, expression: unknown) {
+  if (!nonblank(expression)) {
+    return undefined;
+  }
+  const offset = source.indexOf(expression);
+  if (offset < 0 || offset !== source.lastIndexOf(expression)) {
+    return undefined;
+  }
+  const { body } = parse(source);
+  assert(Array.isArray(body), '実装の構文を確認できません');
+  for (const node of body) {
+    if (
+      isRecord(node) &&
+      typeof node.start === 'number' &&
+      typeof node.end === 'number' &&
+      node.start <= offset &&
+      node.end >= offset + expression.length
+    ) {
+      return source.slice(node.start, node.end);
+    }
+  }
+  return undefined;
+}
+
+export function unchangedStatement(
+  root: string,
+  head: string,
+  current: string,
+  expression: unknown,
+) {
+  const parse = mutationParser(root);
+  const statement = enclosing(parse, head, expression);
+  return statement !== undefined && statement === enclosing(parse, current, expression);
+}
+
+export function correspondingMutation(
+  root: string,
+  key: Key,
+  keys: Key[],
+  head: string,
+  source: string,
+) {
   const parser = mutationParser(root);
   const current = shape(parser, key);
   const candidates = keys
@@ -71,7 +116,15 @@ export function correspondingMutation(root: string, key: Key, keys: Key[]) {
     candidates.length === 1 && match && nonblank(match.row.original),
     'HEAD の対応する変異を一意に特定できません',
   );
+  const old = enclosing(parser, head, match.row.original);
+  const next = enclosing(parser, source, key.original);
+  const sameContext =
+    old !== undefined &&
+    next !== undefined &&
+    !source.includes(old) &&
+    signature(parser(old)).structure === signature(parser(next)).structure;
   return {
+    uncertain: !sameContext,
     original: match.row.original,
     detected: match.row.detected === true,
     retainsNumber: current.numbers.some((n, i) => n === match.signature.numbers[i]),

@@ -5,7 +5,7 @@ import { isDeepStrictEqual } from 'node:util';
 import { probeCases, probeCommand } from './bun-report.ts';
 import { commandRunner } from './command.ts';
 import { matchesAny, readConfig } from './config.ts';
-import { correspondingMutation } from './local-correspondence.ts';
+import { correspondingMutation, unchangedStatement } from './local-correspondence.ts';
 import { checkFaults } from './faults.ts';
 import { gitText } from './git.ts';
 import { bunTestCopies } from './mutation-copy.ts';
@@ -34,16 +34,40 @@ async function replay(root: string, module: string, test: string, change: Change
   return result.after;
 }
 
-async function headFault(root: string, module: string, tests: string[], change: Change) {
+async function headFault(
+  root: string,
+  module: string,
+  tests: string[],
+  change: Change,
+  edited: string,
+  before: string,
+) {
+  assert(tests.length, '追加故障のテストを特定できません');
   return bunTestCopies(root)(async (copy) => {
+    const tracked: string[] = [];
+    const added: string[] = [];
+    for (const path of tests) {
+      const inHead = gitText(copy.root, ['--literal-pathspecs', 'ls-tree', 'HEAD', '--', path]);
+      (inHead ? tracked : added).push(path);
+    }
+    const detected = async (paths: string[]) => {
+      const reports = await Array.fromAsync(paths, (test) =>
+        replay(copy.root, module, test, change),
+      );
+      return reports.flat().some((row) => row.failed.length > 0);
+    };
+    if (added.length) {
+      writeFileSync(join(copy.root, edited), before);
+      if (await detected(added)) {
+        return true;
+      }
+    }
     restoreHeadSuite(copy.root, module);
     assert(
       readFileSync(join(copy.root, module), 'utf8').includes(change.from),
       'HEAD に追加故障の置換対象がありません',
     );
-    assert(tests.length, '追加故障のテストを特定できません');
-    const reports = await Array.fromAsync(tests, (test) => replay(copy.root, module, test, change));
-    return reports.flat().some((row) => row.failed.length > 0);
+    return detected(tracked);
   });
 }
 
@@ -99,23 +123,26 @@ function headMutations(root: string, module: string, scan: Scan) {
       return { keys, source };
     });
     const { keys, source } = baseline;
+    const current = readFileSync(join(root, module), 'utf8');
     assert(keys.length, 'HEAD の変異一覧が空です');
     const same = keys.filter(
       (row) => row.rule === key.rule && equivalent(key.rule, row.original, key.original),
     );
     const matches = same.filter((row) => equivalent(key.rule, row.replacement, key.replacement));
     if (same.length === 0 && nonblank(key.original) && !source.includes(key.original)) {
-      return correspondingMutation(root, key, keys);
+      return correspondingMutation(root, key, keys, source, current);
     }
     assert(matches.length === 1 && matches[0], 'HEAD の同じ変異を一意に特定できません');
     if (
       matches[0].detected !== true &&
-      keys.some((row) => row.rule === key.rule && row !== matches[0])
+      keys.some((row) => row.rule === key.rule && row !== matches[0]) &&
+      !unchangedStatement(root, source, current, key.original)
     ) {
-      return correspondingMutation(root, key, keys);
+      return correspondingMutation(root, key, keys, source, current);
     }
     return {
       detected: matches[0].detected === true,
+      uncertain: false,
       numbersChanged: false,
       retainsNumber: false,
       original: key.original,
@@ -177,12 +204,11 @@ async function cases(
     const text = readFileSync(copy.report, 'utf8');
     const review = () => probeCases(text, copy.root, test, 'review');
     if (version === 'mixed' && result.code === 1 && !change) {
-      assert(
-        probeCases(text, copy.root, test).failed.length,
-        'HEAD のテストで通常実行の失敗を確認できません',
-      );
+      const normal = probeCases(text, copy.root, test);
+      assert(normal.failed.length, 'HEAD のテストで通常実行の失敗を確認できません');
+      return { code: result.code, review, tests: normal.tests };
     }
-    return { code: result.code, review };
+    return { code: result.code, review, tests: undefined };
   });
 }
 
@@ -256,7 +282,7 @@ export async function changedImplementation(
   ) => {
     if (fault) {
       assert(definition, '追加故障の置換内容を特定できません');
-      if (await headFault(root, module, faultTests, definition)) {
+      if (await headFault(root, module, faultTests, definition, test, before)) {
         return false;
       }
       assert(detected(fault), '新しいテストでの追加故障の検出を確認できません');
@@ -271,11 +297,14 @@ export async function changedImplementation(
       return false;
     }
     if (
-      status.numbersChanged &&
+      (status.numbersChanged ||
+        status.uncertain ||
+        (status.original !== from && isDeepStrictEqual(mixed.tests, head))) &&
       (await restoredDetection(root, test, module, before, change, head, mixed.review()))
     ) {
       return false;
     }
+    assert(!status.uncertain, 'HEAD の変異が同じ宣言に対応するか確認できません');
     if (status.detected && status.retainsNumber) {
       return false;
     }
