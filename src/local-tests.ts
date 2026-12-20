@@ -353,8 +353,10 @@ async function runSession(
     for (const edit of edits) {
       assert(edit.after !== null);
       if (initial[edit.path] !== undefined && applied[edit.path] === undefined) {
+        const head = gitText(root, ['rev-parse', 'HEAD:./' + edit.path]);
         assert(
-          gitText(root, ['cat-file', '--filters', 'HEAD:./' + edit.path]) === edit.after,
+          gitText(root, ['hash-object', '--', edit.path]) === head ||
+            gitText(root, ['hash-object', '--no-filters', '--', edit.path]) === head,
           '検査前に入力が変わりました',
         );
         delete expected[edit.path];
@@ -416,6 +418,7 @@ async function runSession(
         assert(!delta.lost.length && !delta.lostFaults.length, '既存の検出を失いました');
         if (items !== undefined) {
           assert(delta.gained.length + delta.gainedFaults.length > 0, '新しい検出がありません');
+          checkRestoredPaths(base, paths, result.snapshot, delta);
           assert(
             paths.some((path) => result.snapshot[path] !== undefined),
             '最終差分にない編集です',
@@ -483,6 +486,50 @@ function evaluate(rows: Row[], snapshot: Record<string, string>) {
   return evaluateVerifications(
     rows.flatMap((row) => entries(row, initial)),
     (path, version) => snapshot[path] === version,
+  );
+}
+
+function evidencePaths(paths: string[], snapshot: Row, initial: Row) {
+  return paths.filter((path) => snapshot[path] !== undefined && snapshot[path] !== initial[path]);
+}
+
+function checkRestoredPaths(
+  base: Row[],
+  paths: string[],
+  snapshot: Record<string, string>,
+  delta: ReturnType<typeof compare>,
+) {
+  const start = base[0]?.snapshot;
+  assertStringRecord(start);
+  const remaining = evidencePaths(paths, snapshot, start);
+  if (remaining.length === paths.length) {
+    return;
+  }
+  const missed = new Set<string>();
+  const faults = new Set<number>();
+  for (const { snapshot: before, keys, faults: prior } of base) {
+    assertStringRecord(before);
+    const files = Object.keys({ ...before, ...snapshot });
+    if (!files.every((path) => remaining.includes(path) || before[path] === snapshot[path])) {
+      continue;
+    }
+    assert(Array.isArray(keys) && isRecord(prior) && Array.isArray(prior.detections));
+    for (const key of keys) {
+      assertObject(key);
+      if (key.detected === false) {
+        missed.add(identity(key));
+      }
+    }
+    prior.detections.forEach((hit, i) => {
+      if (hit === false) {
+        faults.add(i + 1);
+      }
+    });
+  }
+  assert(
+    delta.gained.every((key) => missed.has(identity(key))) &&
+      delta.gainedFaults.every((id) => faults.has(id)),
+    '最終差分に検出の根拠がありません',
   );
 }
 
@@ -556,9 +603,7 @@ function entries(row: Row, initial: Record<string, string>) {
       isRecord(snapshot) &&
       isStringArray(rechecked),
   );
-  const remaining = paths.filter(
-    (path) => snapshot[path] !== undefined && snapshot[path] !== initial[path],
-  );
+  const remaining = evidencePaths(paths, snapshot, initial);
   return keys
     .map((key: unknown) => {
       assertObject(key);

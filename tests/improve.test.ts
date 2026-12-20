@@ -3151,7 +3151,7 @@ async function localFixture(f: Fixture) {
     join(f.repo, 'judge-local.ts'),
     `
 import {readFileSync} from 'node:fs';
-const body=readFileSync('test/b.test.ts','utf8')+readFileSync('test/a.test.ts','utf8');
+const body = (await Array.fromAsync(new Bun.Glob('test/*.test.ts').scan('.'), path => readFileSync(path, 'utf8'))).join(' ');
 const report={killed:[],survived:[],uncovered:[],errors:[],timedOut:[]};
 for(const key of ['old','new','next','third']){
  const detected=key==='old'?!body.includes('lose'):body.includes('gain '+key);
@@ -3583,16 +3583,141 @@ test('local tests は全取消時に feedback が終了0でも全qualityが未�
   });
 });
 
-test.each(['HEAD', 'local', 'CRLF'])(
+test.each(['skip', 'only'])(
+  'local tests は HEAD のテスト復活をコメントに帰属しない（%s）',
+  async (mode) => {
+    const module = 'src/adult.ts';
+    const a = 'test/a.test.ts';
+    const head =
+      header +
+      "import {adult} from '../src/adult.ts';\ntest('base',()=>expect(1).toBe(1));\ntest('adult',()=>expect(adult(18)).toBe(true));\n";
+    await installedFixtureWithModules(
+      {
+        ...files,
+        '.gitignore': 'node_modules\n',
+        [module]: 'export const adult=(n:number)=>n>=18;\n',
+        [bTest]: head,
+      },
+      async (f) => {
+        const env = { CI: 'false' };
+        const before =
+          mode === 'skip'
+            ? head.replace("test('adult'", "test.skip('adult'")
+            : head.replace("test('base'", "test.only('base'");
+        const path = join(f.repo, bTest);
+        await writeFile(path, before);
+        const start = parsed(
+          expectSuccess(improve(f, ['local', 'tests', '--module', module], env)).stdout,
+        );
+        assert(typeof start.session === 'string');
+        const args = ['local', 'tests', '--session', start.session];
+        const items = join(f.signalsOutsideRepo, 'restore.json');
+        await writeFile(
+          items,
+          JSON.stringify([
+            { path: bTest, before, after: head },
+            { path: a, before: files[a], after: files[a] + '// meaningless\n' },
+          ]),
+        );
+        const failure = parsed(expectFailure(improve(f, [...args, '--items', items], env)).stdout);
+        expect(failure).toMatchObject({ complete: false, confirmed: true });
+        expect(failure.reason).toContain('最終差分に検出の根拠がありません');
+        assert(isRecord(failure.attempted) && Array.isArray(failure.attempted.keys));
+        assert(isRecord(start.result) && Array.isArray(start.result.keys));
+        const existing = start.result.keys.filter(
+          (key: unknown) => isRecord(key) && key.detected === true,
+        ).length;
+        expect(
+          failure.attempted.keys.filter((key: unknown) => isRecord(key) && key.detected === true),
+        ).toHaveLength(existing + 4);
+        expect(await readFile(path, 'utf8')).toBe(before);
+        expect(await readFile(join(f.repo, a), 'utf8')).toBe(files[a]);
+        expectSuccess(improve(f, args, env));
+      },
+    );
+  },
+);
+
+test('local tests は別ファイルの変更前にだけ見逃した版で復活した検出を帰属しない', async () => {
+  await configuredFixture(async (f) => {
+    const { start, edit, path } = await localFixture(f);
+    const a = 'test/a.test.ts';
+    const c = 'test/c.test.ts';
+    const initial = files[a] + '// lose\n';
+    await writeFile(join(f.repo, a), initial);
+    const args = start();
+    expectSuccess(await edit(args, '// lose gain new\n'));
+    const saved = await readFile(path, 'utf8');
+    const items = join(f.signalsOutsideRepo, 'move.json');
+    const next = files[a] + '// gain next\n';
+    await writeFile(items, JSON.stringify([{ path: a, before: initial, after: next }]));
+    expectSuccess(improve(f, [...args, '--items', items], {}));
+    await writeFile(
+      items,
+      JSON.stringify([
+        { path: bTest, before: saved, after: files[bTest] },
+        { path: c, before: null, after: header + '// gain new\n' },
+      ]),
+    );
+    const failure = parsed(expectFailure(improve(f, [...args, '--items', items], {})).stdout);
+    expect(failure).toMatchObject({ complete: false, confirmed: true });
+    expect(failure.reason).toContain('最終差分に検出の根拠がありません');
+    expect(await readFile(path, 'utf8')).toBe(saved);
+    expect(await readFile(join(f.repo, a), 'utf8')).toBe(next);
+    expect(existsSync(join(f.repo, c))).toBe(false);
+  });
+});
+
+test('local tests は途中の版で見逃した鍵を別の検出を残して移せる', async () => {
+  await configuredFixture(async (f) => {
+    const { start, edit, path } = await localFixture(f);
+    const args = start();
+    const a = 'test/a.test.ts';
+    const c = 'test/c.test.ts';
+    const items = join(f.signalsOutsideRepo, 'move.json');
+    await writeFile(
+      items,
+      JSON.stringify([{ path: c, before: null, after: header + '// gain next\n' }]),
+    );
+    expectSuccess(improve(f, [...args, '--items', items], {}));
+    expectSuccess(await edit(args, '// gain new\n'));
+    await writeFile(
+      items,
+      JSON.stringify([
+        { path: bTest, before: await readFile(path, 'utf8'), after: files[bTest] },
+        { path: a, before: files[a], after: files[a] + '// gain new gain third\n' },
+      ]),
+    );
+    const moved = parsed(expectSuccess(improve(f, [...args, '--items', items], {})).stdout);
+    for (const [key, file] of [
+      ['next', c],
+      ['new', a],
+      ['third', a],
+    ]) {
+      expect(moved.evidence).toContainEqual(
+        expect.objectContaining({ key, files: [file], valid: true }),
+      );
+    }
+  });
+});
+
+test.each(['HEAD', 'local', 'CRLF', 'LF', 'input', 'blob-input', 'blob-true'])(
   'local tests は検出元が移った後に以前のファイルへ追記しても古い根拠を使わない（開始時 %s）',
   async (version) => {
     await configuredFixture(async (f) => {
       const { start, edit, path } = await localFixture(f);
-      if (version === 'CRLF') {
+      if (version.startsWith('blob-')) {
+        git(f.repo, 'config', 'core.autocrlf', 'false');
+        await writeFile(path, files[bTest].replaceAll('\n', '\r\n'));
+        git(f.repo, 'commit', '-m', 'CRLF', '--', bTest);
+        git(f.repo, 'config', 'core.autocrlf', version.slice(5));
+      } else if (version === 'input') {
+        git(f.repo, 'config', 'core.autocrlf', 'input');
+      } else if (version === 'CRLF' || version === 'LF') {
         await writeFile(join(f.repo, '.gitattributes'), bTest + ' text eol=crlf\n');
       }
       const original =
-        version === 'CRLF'
+        version === 'CRLF' || version === 'input' || version.startsWith('blob-')
           ? files[bTest].replaceAll('\n', '\r\n')
           : files[bTest] + (version === 'local' ? '// local\n' : '');
       await writeFile(path, original);
