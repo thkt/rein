@@ -10,6 +10,7 @@ import {
   rmSync,
   statSync,
   symlinkSync,
+  utimesSync,
   writeFileSync,
 } from 'node:fs';
 import { writeFile } from 'node:fs/promises';
@@ -923,6 +924,65 @@ test('.rein.jsonが無いrepoでは、前の層と後ろの層はTMPDIRの下に
     commitChange(f);
     expect(afterBash(f)).toEqual(noChecks);
     expect(readdirSync(f.runnerTmpdirOutsideRepo)).toEqual([]);
+  });
+});
+
+for (const edit of ['同サイズ', '未追跡', '削除', 'リンク先']) {
+  test(`対象外パッケージの変更でも再検査する（${edit}）`, async () => {
+    await fixture(
+      {
+        ...feedbackPackage('pkg'),
+        ...feedbackPackage('other', { commitHook: false }),
+        'other/data': 'a'.repeat(256 * 1024 + 1),
+      },
+      async (f) => {
+        const data = join(f.repo, 'other/data');
+        const link = join(f.repo, 'other/link');
+        const pkg = join(f.repo, 'pkg');
+        symlinkSync('missing1', link);
+        await change(f, 'pkg/change');
+        git(f.repo, 'add', 'pkg/change');
+        const index = () => readFileSync(join(f.repo, '.git/index'));
+        utimesSync(data, 1, 1);
+        const before = index();
+        expect(beforeBash(f, 'git commit -m x').ran).toEqual([pkg]);
+        expect(index()).toEqual(before);
+        git(f.repo, 'commit', '-m', 'x');
+        const committed = index();
+        if (edit === '同サイズ') {
+          await writeFile(data, 'a'.repeat(256 * 1024) + 'b');
+        } else if (edit === '未追跡') {
+          await change(f, 'other/new');
+        } else if (edit === '削除') {
+          rmSync(data);
+        } else {
+          rmSync(link);
+          symlinkSync('missing2', link);
+        }
+        expect(afterBash(f).ran).toEqual([pkg]);
+        expect(index()).toEqual(committed);
+      },
+    );
+  });
+}
+
+test('指紋を読めないときは同じsessionの以前の合格を再利用しない', async () => {
+  await fixture({ ...feedbackPackage('pkg'), 'other/data': 'x' }, async (f) => {
+    const pkg = join(f.repo, 'pkg');
+    const other = join(f.repo, 'other');
+    await change(f, 'pkg/change');
+    git(f.repo, 'add', 'pkg/change');
+    expect(beforeBash(f, 'git commit -m x').ran).toEqual([pkg]);
+    rmSync(other, { recursive: true });
+    symlinkSync('other', other);
+    const failed = beforeBash(f, 'git commit -m x');
+    expect(failed.stdout).toContain(preparationFailure);
+    expect(failed.ran).toEqual([pkg]);
+    rmSync(other);
+    mkdirSync(other);
+    await writeFile(join(other, 'data'), 'x');
+    git(f.repo, 'commit', '-m', 'x');
+    expect(afterBash(f).ran).toEqual([pkg]);
   });
 });
 
