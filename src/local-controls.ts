@@ -1,9 +1,10 @@
 import assert from 'node:assert/strict';
-import { readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { lstatSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
 import { FailureAlreadyReported } from './command.ts';
 import { errorMessage } from './values.ts';
+import { matchesAny, readConfig } from './config.ts';
 import { gitText } from './git.ts';
 import { bunTestCopies } from './mutation-copy.ts';
 import { fingerprint } from './verification-versions.ts';
@@ -19,17 +20,14 @@ export function controls(
   history: Observation[],
   initial: Snapshot,
   required: string[],
-  inspect: (cwd: string, env: NodeJS.ProcessEnv, withoutFaults: boolean) => Promise<Set<string>>,
+  inspect: (cwd: string, env: NodeJS.ProcessEnv, missing: string[]) => Promise<Set<string>>,
 ) {
   const cache = [...history];
   const before = new Map(edits.map((edit) => [edit.path, edit.before]));
   const absent = new Set(
-    required.filter(
-      (path) =>
-        before.has(path) && !gitText(root, ['ls-tree', '-z', 'HEAD', '--', ':(literal)' + path]),
-    ),
+    required.filter((path) => !gitText(root, ['ls-tree', '-z', 'HEAD', '--', ':(literal)' + path])),
   );
-  async function observe(paths: string[], previous: string[]) {
+  async function observe(paths: string[], previous: string[], deleted: string[] = []) {
     const snapshot = { ...final };
     const replacements = new Map<string, string>();
     for (const path of paths) {
@@ -43,10 +41,20 @@ export function controls(
       }
     }
     const known = cache.findLast((row) => isDeepStrictEqual(row.snapshot, snapshot));
-    if (known) {
+    if (known && !deleted.length) {
       return known.hits;
     }
     const hits = await bunTestCopies(root)(async (copy) => {
+      if (deleted.length) {
+        gitText(copy.root, [
+          '--literal-pathspecs',
+          'restore',
+          '--source=HEAD',
+          '--worktree',
+          '--',
+          ...deleted,
+        ]);
+      }
       for (const path of paths) {
         const target = join(copy.root, path);
         assert(fingerprint(readFileSync(target)) === final[path], '対照の入力が変わりました');
@@ -62,10 +70,12 @@ export function controls(
       return inspect(
         copy.root,
         copy.env,
-        paths.some((path) => absent.has(path) && !replacements.has(path)),
+        paths.filter((path) => absent.has(path) && !replacements.has(path)),
       );
     });
-    cache.push({ snapshot, hits });
+    if (!deleted.length) {
+      cache.push({ snapshot, hits });
+    }
     return hits;
   }
 
@@ -92,7 +102,7 @@ export function controls(
     }
     return reduce(candidates, []);
   }
-  return async (id: string, candidates: string[], oldSources: string[] = []) => {
+  const resolve = async (id: string, candidates: string[], oldSources: string[] = []) => {
     const destinations = candidates.filter(
       (path) => !oldSources.includes(path) && initial[path] !== undefined,
     );
@@ -116,4 +126,32 @@ export function controls(
       );
     }
   };
+
+  async function head() {
+    const { testGlobs } = readConfig(root);
+    const changed = gitText(root, [
+      'diff',
+      '--relative',
+      '--no-renames',
+      '--name-only',
+      '-z',
+      'HEAD',
+      '--',
+      '.',
+    ]);
+    const added = gitText(root, ['ls-files', '--others', '--exclude-standard', '-z']);
+    const deleted = (changed + added)
+      .split('\0')
+      .filter(
+        (path) => path.length > 0 && matchesAny(path, testGlobs) && final[path] === undefined,
+      );
+    for (const path of deleted) {
+      assert(
+        !lstatSync(join(root, path), { throwIfNoEntry: false }),
+        'HEAD 対照で扱えないテストの変更です: ' + path,
+      );
+    }
+    return observe(Object.keys(final), [], deleted);
+  }
+  return { head, resolve };
 }

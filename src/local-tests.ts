@@ -16,7 +16,6 @@ import { dirname, join } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
 import { commandRunner, FailureAlreadyReported } from './command.ts';
 import { readConfig, matchesAny } from './config.ts';
-import { changedImplementation } from './local-baseline.ts';
 import { controls } from './local-controls.ts';
 import { checkFaults } from './faults.ts';
 import { gitText } from './git.ts';
@@ -275,6 +274,10 @@ function loadSession(root: string, options: Options) {
   );
   const source = inputs(root, modules);
   const history = start ? [] : versions(stored.history);
+  assert(
+    start || history.length === 1 || stored.headSuite === true,
+    'HEAD 全体を検査していない旧形式のsessionです。再調査してください',
+  );
   const initial = snapshot();
   const index = history.findLastIndex((row) => isDeepStrictEqual(row.snapshot, initial));
   assert(
@@ -410,7 +413,14 @@ async function runSession(
     return { snapshot: tests, keys, faults, feedback: feedback?.code, full: feedback && full };
   }
   function save(rows: Row[]) {
-    const data = JSON.stringify({ session, modules, source, fault, history: rows });
+    const data = JSON.stringify({
+      session,
+      modules,
+      source,
+      fault,
+      history: rows,
+      headSuite: true,
+    });
     if (raw === null) {
       mkdirSync(dirname(file), { recursive: true });
       writeFileSync(file, data, { flag: 'wx', mode: 0o600 });
@@ -419,6 +429,9 @@ async function runSession(
     }
   }
   let attempted;
+  let comparison:
+    | { incremental: string[]; net: string[]; restored: string[]; novel: string[] }
+    | undefined;
   try {
     return await withEdits(root, 'tests', items, async (edits) => {
       const result = await check(expectedTests(edits));
@@ -440,7 +453,7 @@ async function runSession(
       }
       const sources = readSources(previous);
       if (delta && edits.length) {
-        const inspect = async (cwd: string, env: NodeJS.ProcessEnv, withoutFaults: boolean) => {
+        const inspect = async (cwd: string, env: NodeJS.ProcessEnv, missing: string[]) => {
           const tests = snapshot(cwd);
           const controlSource = inputs(cwd, modules);
           const keys = (
@@ -448,16 +461,21 @@ async function runSession(
               inspectModule(module, (args) => mutation(args, cwd, env)),
             )
           ).flat();
-          const faults = await inspectFaults(cwd, withoutFaults ? undefined : fault);
+          const registered = [fault?.test]
+            .flat()
+            .filter(nonblank)
+            .filter((path) => !missing.includes(path));
+          const plan = fault && registered.length ? { ...fault, test: registered } : undefined;
+          const faults = await inspectFaults(cwd, plan);
           assert(
             isDeepStrictEqual(tests, snapshot(cwd)) &&
               isDeepStrictEqual(controlSource, inputs(cwd, modules)),
             '対照の入力が変わりました',
           );
-          compare(withoutFaults ? { keys: result.keys, faults } : result, keys, faults);
+          compare(missing.length ? { keys: result.keys, faults } : result, keys, faults);
           return hits({ keys, faults });
         };
-        const resolve = controls(
+        const { head, resolve } = controls(
           root,
           edits,
           result.snapshot,
@@ -466,16 +484,39 @@ async function runSession(
           fault ? [fault.test].flat().filter(nonblank) : [],
           inspect,
         );
-        const checked = await implementationControl(
-          loaded,
-          edits,
+        const first = base[0];
+        assert(first);
+        const incremental = gains(delta);
+        const net = gains(compare(first, result.keys, result.faults));
+        const baseline = await head().catch((error: unknown) => {
+          if (cancelled(error)) {
+            throw error;
+          }
+          throw new Incomplete(
+            'HEAD のテスト全体と現実装を比較できません（' +
+              incremental.join(', ') +
+              '）: ' +
+              errorMessage(error),
+            { modules, paths, ids: incremental },
+          );
+        });
+        comparison = {
+          incremental,
+          net,
+          restored: net.filter((id) => baseline.has(id)),
+          novel: net.filter((id) => !baseline.has(id)),
+        };
+        const checked = retainFaults(result.faults, resolve);
+        await attribute(
           root,
-          delta.gained,
-          mutation,
-          result.faults,
-          resolve,
+          base,
+          paths,
+          result.snapshot,
+          delta,
+          sources,
+          checked,
+          comparison.novel,
         );
-        await attribute(root, base, paths, result.snapshot, delta, sources, checked);
       }
       const rows = items === undefined && previous ? base : [...base, { ...result, sources }];
       const evidence = evaluate(rows, result.snapshot);
@@ -507,6 +548,7 @@ async function runSession(
         decisions,
         complete: items !== undefined,
         result,
+        comparison,
         delta,
         evidence,
         faultEvidence,
@@ -519,6 +561,7 @@ async function runSession(
       complete: false,
       reason: errorMessage(error),
       attempted,
+      comparison,
       decisions,
       missing: error instanceof Incomplete ? error.details : undefined,
     };
@@ -601,73 +644,30 @@ function evaluate(rows: Row[], snapshot: Record<string, string>) {
   );
 }
 
-async function implementationControl(
-  { modules, initial }: ReturnType<typeof loadSession>,
-  edits: Parameters<typeof checkApplied>[0],
-  root: string,
-  gained: Row[],
-  mutation: Options['mutation'],
+type Resolve = ReturnType<typeof controls>['resolve'];
+function gains(delta: ReturnType<typeof compare>) {
+  return [...delta.gained.map(sourceId), ...delta.gainedFaults.map(faultId)];
+}
+function retainFaults(
   faults: Awaited<ReturnType<typeof inspectFaults>>,
-  resolve: ReturnType<typeof controls>,
-): Promise<ReturnType<typeof controls>> {
-  const paths = edits.map((edit) => edit.path);
-  try {
-    const verify = await changedImplementation(
-      root,
-      edits,
-      modules,
-      initial,
-      [faults.request?.test].flat().filter(nonblank),
-      (module, cwd, env) => inspectModule(module, (args) => mutation(args, cwd, env)),
-    );
-    return async (id, candidates, oldSources = []) => {
-      const [path] = candidates;
-      const index = faults.results.findIndex((_, i) => faultId(i + 1) === id);
-      const result = faults.results[index];
-      const fault =
-        result && 'after' in result ? result.after?.find((row) => row.file === path) : undefined;
-      if (
-        candidates.length === 1 &&
-        oldSources.length === 1 &&
-        oldSources[0] === path &&
-        (fault?.failed.length ?? 0) > 0
-      ) {
-        return candidates;
-      }
-      if (!verify) {
-        return resolve(id, candidates, oldSources);
-      }
-      try {
-        const added = await verify(
-          gained.find((key) => sourceId(key) === id),
-          fault,
-          faults.request?.faults[index],
-        );
-        return added ? candidates : [];
-      } catch (error) {
-        if (cancelled(error)) {
-          throw error;
-        }
-        throw new Incomplete(
-          'HEAD対照を比較できません（' +
-            id +
-            '、' +
-            paths.join(', ') +
-            '）: ' +
-            errorMessage(error),
-          { id, paths },
-        );
-      }
-    };
-  } catch (error) {
-    if (cancelled(error)) {
-      throw error;
+  resolve: Resolve,
+): Resolve {
+  return async (id, candidates, oldSources) => {
+    const [path] = candidates;
+    const index = faults.results.findIndex((_, i) => faultId(i + 1) === id);
+    const result = faults.results[index];
+    const fault =
+      result && 'after' in result ? result.after?.find((row) => row.file === path) : undefined;
+    if (
+      candidates.length === 1 &&
+      oldSources?.length === 1 &&
+      oldSources[0] === path &&
+      (fault?.failed.length ?? 0) > 0
+    ) {
+      return candidates;
     }
-    throw new Incomplete(
-      'HEAD対照を比較できません（' + paths.join(', ') + '）: ' + errorMessage(error),
-      { modules, paths },
-    );
-  }
+    return resolve(id, candidates, oldSources);
+  };
 }
 
 async function attribute(
@@ -677,7 +677,8 @@ async function attribute(
   snapshot: Record<string, string>,
   delta: ReturnType<typeof compare>,
   sources: Sources,
-  resolve: ReturnType<typeof controls>,
+  resolve: Resolve,
+  novel: string[],
 ) {
   const start = base[0]?.snapshot;
   const previous = base.at(-1)?.snapshot;
@@ -720,7 +721,7 @@ async function attribute(
       sources[id] = moved;
     }
   });
-  const gained = [...delta.gained.map(sourceId), ...delta.gainedFaults.map(faultId)];
+  const gained = gains(delta).filter((id) => novel.includes(id));
   await Array.fromAsync(gained, async (id) => {
     const files = await resolve(id, candidates);
     if (files.length) {
