@@ -16,6 +16,7 @@ import { isDeepStrictEqual, parseArgs, promisify } from 'node:util';
 import { commandRunner } from './command.ts';
 import { matchesAny, readConfig, repoPath } from './config.ts';
 import { gitDirectory, gitText } from './git.ts';
+import { localTests, mutationItem } from './local-tests.ts';
 import { diagnose } from './improve-diagnose.ts';
 import { acceptMutation, withEdits } from './improve-files.ts';
 import {
@@ -47,7 +48,8 @@ import {
 
 const forms = {
   start: 'start <tests|lint>',
-  local: 'local <tests|lint>',
+  local:
+    'local <tests|lint>（tests は --module <モジュール>... [--fault <定義>] または --session <ID> [--items <差分>]）',
   measure: 'measure <テスト> --before <退避したテスト>',
   faults: 'faults <定義.json> [--inspect | [--review] [--compare <比較元>]]',
   probe:
@@ -408,19 +410,6 @@ function reviewOrigins(source: Record<string, unknown>, items: unknown) {
   }));
 }
 
-function mutationItem(item: unknown, name: string) {
-  return (
-    isRecord(item) &&
-    nonblank(item.key) &&
-    nonblank(item.path) &&
-    Number.isSafeInteger(item.line) &&
-    nonblank(item.rule) &&
-    typeof item.original === 'string' &&
-    typeof item.replacement === 'string' &&
-    (name !== 'errors' || nonblank(item.reason))
-  );
-}
-
 function mutationList(stdout: string) {
   const report: unknown = tryRead((): unknown => JSON.parse(stdout));
   if (!isRecord(report)) {
@@ -440,13 +429,25 @@ function checkModule(root: string, path: string) {
   assertRepoRelativePath(repoPath(root, path));
 }
 
-function runMutation(root: string, manager: PackageManager, args: string[], timeoutMs?: number) {
+function runMutation(
+  root: string,
+  manager: PackageManager,
+  args: string[],
+  timeoutMs?: number,
+  local = false,
+) {
   const run = commandRunner('mutationを同じ引数で再実行');
   const prefix =
     manager === 'bun'
       ? ['bun', 'run', 'mutation']
       : [manager, '-s', 'run', 'mutation', ...(manager === 'npm' ? ['--'] : [])];
-  return run([...prefix, ...args], { cwd: root, stdout: 'capture', allowFailure: true, timeoutMs });
+  return run([...prefix, ...args], {
+    cwd: root,
+    stdout: 'capture',
+    allowFailure: true,
+    timeoutMs,
+    env: local ? { ...process.env, REIN_LOCAL_DETECTIONS: '1' } : process.env,
+  });
 }
 
 async function scanModules(
@@ -655,7 +656,7 @@ const diagnosisSteps = [
   '候補や規則を変えたら再検証し、最新の判定が終了0でseverityを返した候補だけを提案。採用は利用者が決める。',
 ];
 
-function localPlan(root: string, kind: Kind, manager: PackageManager) {
+function localPlan(root: string, kind: Kind) {
   const scripts = packageScripts(root);
   assert(typeof scripts['check:feedback'] === 'string', 'check:feedbackを接続してください');
   const common = [
@@ -687,18 +688,21 @@ function localPlan(root: string, kind: Kind, manager: PackageManager) {
   return {
     proceed: true,
     session,
+    complete: false,
+    missing: ['module'],
+    decisions: ['仕様と期待値の根拠', '関連テストの範囲と追加故障案'],
     steps: [
       ...common,
-      forms.scan,
-      '非ゼロでもresultsを読み、incomplete・errors・timedOut・観測不能は未確認として理由を報告。survived・uncoveredは編集前に必ず--itemsなしで次を実行し、見逃しを記録。検出済みなら変更しない。',
-      forms.verify + ' --session ' + session,
-      'すべてのverifyに同じ--sessionを付ける。仕様が明確な見逃しだけ、製品を変えず独立した期待値のテストを--itemsで渡す。テスト変更後や差分が自動で戻った後の再試行でも、先に--itemsなしで見逃しを再確認する。',
-      ...(runner === 'bun' ? additionalFaultSteps : []),
-      '最終版と取り消し後に影響する鍵を--itemsなしで再検査。以前の検出を失うか ' +
-        lintCommands[manager].checkFeedback +
-        ' が失敗したら今回の編集を戻して再確認する。',
-      'body tests --session ' + session,
-      '上の報告を補完し、最終差分に残る編集と有効な再検出だけを改善の根拠にする。取り消し・未確認・検査結果も報告する。',
+      '指定モジュールごとに仕様と関連テストを調べる。間接利用、子プロセス、検証を飛ばす条件も確認する。',
+      ...(runner === 'bun'
+        ? [
+            '通常変異以外の故障案があれば {module,test:[関連テストのパス...],faults:[{from,to}]} を作る。置換が効くか分からない場合は未確認として報告する。',
+          ]
+        : []),
+      'local tests --module <モジュール>（複数指定可）' +
+        (runner === 'bun' ? '[--fault <定義.json>]' : ''),
+      '上の結果のsessionを使う。見逃しのうち期待値が明確なものだけ local tests --session <ID> --items <差分> で試す。取り消し後は同じコマンドから--itemsを外す。',
+      'resultとdelta、evidence、失敗時はreasonと復元結果を報告する。故障時の失敗名とログを読み、意図した理由で落ちたかを確認する。範囲や理由が不明なら改善に数えない。',
     ],
   };
 }
@@ -1118,6 +1122,34 @@ export function improve(root: string, args: string[], targetManager: () => Packa
   }
 
   const { session } = options;
+  function automatedTests() {
+    assert(session === undefined ? only('module', 'fault') : only('session', 'items'), help);
+    const manager = targetManager();
+    const modules = options.module ?? [];
+    for (const module of modules) {
+      checkModule(root, module);
+    }
+    const id = session ?? crypto.randomUUID();
+    return localTests(root, manager, {
+      id,
+      start: session === undefined,
+      modules,
+      file: evidencePath(root, 'tests', id) + '.state',
+      fault:
+        options.fault === undefined
+          ? undefined
+          : fileOutsideCheckout(root, options.fault, '--fault'),
+      items:
+        options.items === undefined
+          ? undefined
+          : fileOutsideCheckout(root, options.items, '--items'),
+      mutation: (argv) => runMutation(root, manager, argv, undefined, true),
+      snapshot: () => testSnapshot(root),
+    });
+  }
+  if (action === 'local' && kind === 'tests' && Object.keys(options).length) {
+    return automatedTests();
+  }
   if (session !== undefined) {
     assert(action === 'verify' || (action === 'body' && kind === 'tests'), help);
     assert(existsSync(evidencePath(root, 'tests', session)), 'local testsの記録がありません');
@@ -1223,7 +1255,7 @@ export function improve(root: string, args: string[], targetManager: () => Packa
     },
     local() {
       assert(isKind(kind) && only(), help);
-      return localPlan(root, kind, manager);
+      return localPlan(root, kind);
     },
     start() {
       if (kind === 'speed' && only()) {

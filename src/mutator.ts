@@ -60,6 +60,7 @@ type Judged = {
 type Uncertain = Item & { status: string };
 type Comparison = { retained: number; lost: Item[]; uncertain: Uncertain[] };
 export type MutationReport = {
+  killed?: Item[];
   survived: Item[];
   uncovered: Item[];
   timedOut: Item[];
@@ -370,10 +371,26 @@ async function typeErrors(root: string, mutatorEntry: string, candidates: Judged
   }
 }
 
+async function selectedTests(
+  root: string,
+  config: FeedbackConfig,
+  run: Run,
+  withAssurance: boolean,
+  onlyTest?: string,
+) {
+  const classes = await classification(root, config, run);
+  assert(classes.quality.length > 0, '候補0件: qualityがありません');
+  const selected = withAssurance ? [...classes.quality, ...classes.assurance] : classes.quality;
+  const tests = onlyTest === undefined ? selected : selected.filter((test) => test === onlyTest);
+  assert(tests.length, '指定した検出元がqualityにありません');
+  return tests;
+}
+
 export async function mutation(
   root: string,
   run: Run,
   request: MutationRequest,
+  onlyTest?: string,
 ): Promise<KeyReport | MutationReport> {
   const config = readConfig(root);
   const path = repoPath(root, request.module);
@@ -399,11 +416,7 @@ export async function mutation(
       ? mutationEnvironment()
       : { ...env, [instrumentationPreloadVariable]: resolveInstrumentationPreload(entry) };
   const vitestArgs = bun ? undefined : vitestRunnerArgs(root, config);
-  const classes = await classification(root, config, run);
-  assert(classes.quality.length > 0, '候補0件: qualityがありません');
-  const tests = request.withAssurance
-    ? [...classes.quality, ...classes.assurance]
-    : classes.quality;
+  const tests = await selectedTests(root, config, run, request.withAssurance, onlyTest);
   const temporary = mkdtempSync(join(tmpdir(), 'rein-tmp-'));
   let files: ReturnType<typeof mutatorFiles>;
   let exit: Awaited<ReturnType<Run>>;
@@ -458,6 +471,7 @@ export async function mutation(
     request.key === undefined || found,
     `鍵に当たる壊し方が今の${path}から作られません: ${request.key}`,
   );
+  assert(onlyTest === undefined || found?.status !== 'RuntimeError', '検出元で鍵を確認できません');
   const report = await mutationReport(
     path,
     found,
@@ -524,6 +538,23 @@ function assertUnrecorded(root: string, key: string) {
   );
 }
 
+function includeLocalDetections(
+  report: MutationReport,
+  judged: Judged[],
+  errors: Map<string, string> | undefined,
+) {
+  if (process.env.REIN_LOCAL_DETECTIONS === '1') {
+    report.killed = judged
+      .filter(({ status, item }) => status === 'Killed' && errors?.has(item.key) !== true)
+      .map(({ item }) => item);
+    for (const { item, status } of judged) {
+      if (status === 'RuntimeError') {
+        report.errors.push({ ...item, reason: status });
+      }
+    }
+  }
+}
+
 async function mutationReport(
   path: string,
   found: Judged | undefined,
@@ -537,14 +568,17 @@ async function mutationReport(
       `mutatorは${path}から壊し方を作りませんでした。mutatorが対象にしないファイルか、壊せるコードが無いファイルです`,
     );
   }
+  const localScan = !found && process.env.REIN_LOCAL_DETECTIONS === '1';
   const candidates = (found ? [found] : judged).filter(
-    ({ outcome }) => outcome === 'survived' || outcome === 'uncovered',
+    ({ outcome, status }) =>
+      outcome === 'survived' || outcome === 'uncovered' || (localScan && status === 'Killed'),
   );
   const errors = candidates.length ? await checkTypes?.(candidates) : undefined;
   if (found) {
     return singleVerdict(found, errors?.get(found.item.key));
   }
   const report: MutationReport = { survived: [], uncovered: [], timedOut: [], errors: [] };
+  includeLocalDetections(report, judged, errors);
   if (before) {
     report.comparison = compareDetections(before, judged);
   }
