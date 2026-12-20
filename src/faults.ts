@@ -16,8 +16,9 @@ import {
   sha256,
 } from './values.ts';
 
-function readPlan(root: string, path: string, review: boolean) {
-  const { test, module, faults, ...unknown } = readObject(resolve(root, path));
+function readPlan(root: string, path: string | Record<string, unknown>, review: boolean) {
+  const { test, module, faults, ...unknown } =
+    typeof path === 'string' ? readObject(resolve(root, path)) : path;
   assert(!Object.keys(unknown).length, '故障定義の未知のキー: ' + Object.keys(unknown).join(', '));
   const files = review && Array.isArray(test) ? test : [test];
   assert(
@@ -64,7 +65,7 @@ function readPlan(root: string, path: string, review: boolean) {
 
 export async function checkFaults(
   root: string,
-  path: string,
+  path: string | Record<string, unknown>,
   compare?: string,
   mode: 'inspect' | 'review' | 'probe' = 'probe',
 ) {

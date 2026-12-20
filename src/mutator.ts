@@ -60,6 +60,7 @@ type Judged = {
 type Uncertain = Item & { status: string };
 type Comparison = { retained: number; lost: Item[]; uncertain: Uncertain[] };
 export type MutationReport = {
+  killed?: Item[];
   survived: Item[];
   uncovered: Item[];
   timedOut: Item[];
@@ -524,6 +525,23 @@ function assertUnrecorded(root: string, key: string) {
   );
 }
 
+function includeLocalDetections(
+  report: MutationReport,
+  judged: Judged[],
+  errors: Map<string, string> | undefined,
+) {
+  if (process.env.REIN_LOCAL_DETECTIONS === '1') {
+    report.killed = judged
+      .filter(({ status, item }) => status === 'Killed' && errors?.has(item.key) !== true)
+      .map(({ item }) => item);
+    for (const { item, status } of judged) {
+      if (status === 'RuntimeError') {
+        report.errors.push({ ...item, reason: status });
+      }
+    }
+  }
+}
+
 async function mutationReport(
   path: string,
   found: Judged | undefined,
@@ -537,14 +555,17 @@ async function mutationReport(
       `mutatorは${path}から壊し方を作りませんでした。mutatorが対象にしないファイルか、壊せるコードが無いファイルです`,
     );
   }
+  const localScan = !found && process.env.REIN_LOCAL_DETECTIONS === '1';
   const candidates = (found ? [found] : judged).filter(
-    ({ outcome }) => outcome === 'survived' || outcome === 'uncovered',
+    ({ outcome, status }) =>
+      outcome === 'survived' || outcome === 'uncovered' || (localScan && status === 'Killed'),
   );
   const errors = candidates.length ? await checkTypes?.(candidates) : undefined;
   if (found) {
     return singleVerdict(found, errors?.get(found.item.key));
   }
   const report: MutationReport = { survived: [], uncovered: [], timedOut: [], errors: [] };
+  includeLocalDetections(report, judged, errors);
   if (before) {
     report.comparison = compareDetections(before, judged);
   }

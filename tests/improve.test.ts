@@ -30,6 +30,7 @@ import {
   header,
   installed,
   installedFixture,
+  installedFixtureWithModules,
   run,
 } from './support/rein-batch.ts';
 import type { Fixture } from './support/rein-batch.ts';
@@ -3143,4 +3144,245 @@ test('local lintの集計は同一PRの重複を除き、異なる2件から規�
       candidates: [{ issue: '余白', prs: [1] }],
     });
   });
+});
+
+async function localFixture(f: Fixture) {
+  await writeFile(
+    join(f.repo, 'judge-local.ts'),
+    `
+import {readFileSync} from 'node:fs';
+const body=readFileSync('test/b.test.ts','utf8')+readFileSync('test/a.test.ts','utf8');
+const report={killed:[],survived:[],uncovered:[],errors:[],timedOut:[]};
+for(const key of ['old','new','next','third']){
+ const detected=key==='old'?!body.includes('lose'):body.includes('gain '+key);
+ const verdict=detected?'killed':'survived';
+ const item={key,path:'src/input.ts',line:1,rule:'literal',original:'1',replacement:key};
+ if(process.argv.at(-1)===key){
+ console.log(JSON.stringify({...item,verdict,...(process.env.UNKNOWN?{unobserved:'unknown'}:{})}));
+ process.exit(detected?0:1);
+ }
+ if(process.env.SKIP!==key) report[process.env.SLOW===key?'timedOut':verdict].push(item);
+}
+console.log(JSON.stringify(report));
+`,
+  );
+  await setScript(f, 'mutation', 'bun judge-local.ts');
+  await setScript(
+    f,
+    'check:feedback',
+    `echo check >> '${f.signalsOutsideRepo}/calls'; if grep -q conflict test/b.test.ts; then echo parallel >> test/b.test.ts; fi; ! grep -q reject test/b.test.ts`,
+  );
+  const items = join(f.signalsOutsideRepo, 'items.json');
+  const start = (...args: string[]) => {
+    const data = parsed(
+      expectSuccess(improve(f, ['local', 'tests', '--module', 'src/input.ts', ...args], {})).stdout,
+    );
+    assert(typeof data.session === 'string');
+    expect(data.complete).toBe(false);
+    return ['local', 'tests', '--session', data.session];
+  };
+  const path = join(f.repo, bTest);
+  const edit = async (args: string[], suffix: string, env: NodeJS.ProcessEnv = {}) => {
+    const before = await readFile(path, 'utf8');
+    await writeFile(items, JSON.stringify([{ path: bTest, before, after: before + suffix }]));
+    return improve(f, [...args, '--items', items], env);
+  };
+  return { start, edit, path };
+}
+
+test('local tests は検出の喪失・feedback失敗・鍵の欠落・観測不能を戻し、再開と取り消しを再検査する', async () => {
+  await configuredFixture(async (f) => {
+    const { start, edit, path } = await localFixture(f);
+    const args = start();
+    const other = start();
+    const first = parsed(expectSuccess(await edit(args, '// gain new\n')).stdout);
+    expect(first).toMatchObject({
+      complete: true,
+      delta: { gained: [{ key: 'new' }] },
+      result: { feedback: 0 },
+    });
+    const saved = await readFile(path, 'utf8');
+    expectFailure(await edit(other, '// gain next\n'));
+    for (const extra of ['lose', 'reject']) {
+      const failure = parsed(
+        expectFailure(await edit(args, '// gain next ' + extra + '\n')).stdout,
+      );
+      expect(failure).toMatchObject({
+        complete: false,
+        restored: { feedback: 0 },
+        delta: { lost: [] },
+      });
+      expect(await readFile(path, 'utf8')).toBe(saved);
+    }
+    for (const env of [{ SKIP: 'old' }, { UNKNOWN: 'yes' }]) {
+      const failure = parsed(expectFailure(await edit(args, '// gain next\n', env)).stdout);
+      expect(failure.complete).toBe(false);
+      expect(failure.unconfirmed).toBeString();
+      expect(await readFile(path, 'utf8')).toBe(saved);
+    }
+    expectSuccess(improve(f, args, {}));
+    await writeFile(path, files[bTest]);
+    expect(parsed(expectSuccess(improve(f, args, {})).stdout)).toMatchObject({
+      complete: false,
+      result: { feedback: 0 },
+    });
+    expectSuccess(await edit(args, '// gain new\n'));
+    const conflict = parsed(expectFailure(await edit(args, '// gain next conflict\n')).stdout);
+    expect(conflict.reason).toContain('復元できない');
+    expect(await readFile(path, 'utf8')).toEndWith('parallel\n');
+  });
+});
+
+test('local tests は故障定義を保持し、通常変異を改善しても追加故障を見逃す編集を戻す', async () => {
+  await configuredFixture(async (f) => {
+    const { start, edit, path } = await localFixture(f);
+    const fault = join(f.signalsOutsideRepo, 'fault.json');
+    await writeFile(
+      fault,
+      JSON.stringify({
+        test: ['test/a.test.ts', bTest],
+        module: 'src/input.ts',
+        faults: [{ from: '= 1', to: '= 2' }],
+      }),
+    );
+    const args = start('--fault', fault);
+    await unlink(fault);
+    const suffix =
+      "import {value} from '../src/input.ts'; test('exact',()=>expect(value).toBe(1));\n";
+    const result = parsed(expectSuccess(await edit(args, suffix)).stdout);
+    expect(result).toMatchObject({ complete: true, delta: { gainedFaults: [1] } });
+    const items = join(f.signalsOutsideRepo, 'remove.json');
+    const before = await readFile(path, 'utf8');
+    await writeFile(
+      items,
+      JSON.stringify([{ path: bTest, before, after: files[bTest] + '// gain next\n' }]),
+    );
+    const failure = parsed(expectFailure(improve(f, [...args, '--items', items], {})).stdout);
+    expect(failure).toMatchObject({
+      complete: false,
+      restored: { faults: { detections: [true] } },
+    });
+    expect(await readFile(path, 'utf8')).toBe(before);
+  });
+});
+
+test('local tests の実変異で境界の見逃しを検出に変え、取り消した版から根拠を除く', async () => {
+  const module = 'src/adult.ts';
+  const before =
+    header +
+    "import {adult} from '../src/adult.ts'; test('adult',()=>expect(adult(19)).toBe(true));\n";
+  await installedFixtureWithModules(
+    {
+      ...files,
+      '.gitignore': 'node_modules\n',
+      [module]: 'export const adult=(age:number)=>age>=18;\n',
+      [bTest]: before,
+    },
+    async (f) => {
+      const start = parsed(
+        expectSuccess(improve(f, ['local', 'tests', '--module', module], {})).stdout,
+      );
+      assert(typeof start.session === 'string');
+      const args = ['local', 'tests', '--session', start.session];
+      const items = join(f.signalsOutsideRepo, 'edit.json');
+      await writeFile(
+        items,
+        JSON.stringify([
+          {
+            path: bTest,
+            before,
+            after: before + "test('boundary',()=>expect(adult(18)).toBe(true));\n",
+          },
+        ]),
+      );
+      const result = parsed(expectSuccess(improve(f, [...args, '--items', items], {})).stdout);
+      expect(result.complete).toBe(true);
+      expect(result.evidence).toContainEqual(
+        expect.objectContaining({ files: [bTest], valid: true }),
+      );
+      await writeFile(join(f.repo, bTest), before);
+      const reverted = parsed(expectFailure(improve(f, args, {})).stdout);
+      expect(reverted).toMatchObject({ complete: false, attempted: { feedback: 1 } });
+      expect(reverted.evidence).toBeUndefined();
+    },
+  );
+});
+
+test('local tests は補助入力が変わった版を拒み、複数ファイルへの追記で以前の検出を引き継ぐ', async () => {
+  await configuredFixture(async (f) => {
+    const { start, edit, path } = await localFixture(f);
+    const timed = parsed(
+      expectFailure(improve(f, ['local', 'tests', '--module', 'src/input.ts'], { SLOW: 'old' }))
+        .stdout,
+    );
+    expect(timed).toMatchObject({
+      complete: false,
+      missing: {
+        checks: [{ details: { module: 'src/input.ts', report: { timedOut: [{ key: 'old' }] } } }],
+      },
+    });
+    const args = start();
+    const helper = join(f.repo, 'test/ages.ts');
+    await writeFile(helper, 'export const ages=[18];');
+    expectFailure(await edit(args, '// gain new\n'));
+    expect(await readFile(path, 'utf8')).toBe(files[bTest]);
+    await unlink(helper);
+    expectSuccess(await edit(args, '// gain new\n'));
+    const a = 'test/a.test.ts';
+    const items = join(f.signalsOutsideRepo, 'a.json');
+    await writeFile(
+      items,
+      JSON.stringify([{ path: a, before: files[a], after: files[a] + '// gain next\n' }]),
+    );
+    expectSuccess(improve(f, [...args, '--items', items], {}));
+    const last = parsed(expectSuccess(await edit(args, '// gain third\n')).stdout);
+    for (const [key, file] of [
+      ['new', bTest],
+      ['next', a],
+      ['third', bTest],
+    ]) {
+      expect(last.evidence).toContainEqual(
+        expect.objectContaining({ key, files: [file], valid: true }),
+      );
+    }
+  });
+});
+
+test('local tests は型の絞り込みを壊す変異を検出の前後で同じように除外する', async () => {
+  const module = 'src/label.ts';
+  const before = files[bTest];
+  await installedFixtureWithModules(
+    {
+      ...files,
+      '.gitignore': 'node_modules\n',
+      'tsconfig.json': JSON.stringify({ include: ['src'], compilerOptions: { strict: true } }),
+      [module]:
+        "export function label(v:unknown){ if(typeof v!=='string')return 'none'; return v.toUpperCase(); }\n",
+    },
+    async (f) => {
+      const start = parsed(
+        expectSuccess(improve(f, ['local', 'tests', '--module', module], {})).stdout,
+      );
+      assert(typeof start.session === 'string');
+      const items = join(f.signalsOutsideRepo, 'edit.json');
+      await writeFile(
+        items,
+        JSON.stringify([
+          {
+            path: bTest,
+            before,
+            after:
+              before +
+              "import {label} from '../src/label.ts'; test('label',()=>expect(label('ab')).toBe('AB'));\n",
+          },
+        ]),
+      );
+      const result = parsed(
+        expectSuccess(
+          improve(f, ['local', 'tests', '--session', start.session, '--items', items], {}),
+        ).stdout,
+      );
+      expect(result.complete).toBe(true);
+    },
+  );
 });
