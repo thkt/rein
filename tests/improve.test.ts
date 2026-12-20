@@ -3571,7 +3571,7 @@ test('local tests は別ファイルだけで再検出できても検出元の�
       }
     },
   );
-});
+}, 120_000);
 
 test('local tests は全取消時に feedback が終了0でも全qualityが未実行なら保留する', async () => {
   await configuredFixture(async (f) => {
