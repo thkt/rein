@@ -1,9 +1,10 @@
 import assert from 'node:assert/strict';
-import { readFileSync, writeFileSync } from 'node:fs';
+import { readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { isDeepStrictEqual } from 'node:util';
 import { probeCases, probeCommand } from './bun-report.ts';
 import { commandRunner } from './command.ts';
-import { readConfig } from './config.ts';
+import { matchesAny, readConfig } from './config.ts';
 import { checkFaults } from './faults.ts';
 import { gitText } from './git.ts';
 import { bunTestCopies } from './mutation-copy.ts';
@@ -47,20 +48,49 @@ async function headFault(root: string, module: string, test: string, change: Cha
 type Key = Record<string, unknown>;
 type Scan = (module: string, cwd: string, env: NodeJS.ProcessEnv) => Promise<Key[]>;
 
-function headMutations(root: string, module: string, test: string, scan: Scan) {
+function restoreHeadSuite(root: string, module: string) {
+  const { testGlobs } = readConfig(root);
+  const tests = (args: string[]) =>
+    gitText(root, args)
+      .split('\0')
+      .filter((path) => path.length > 0 && matchesAny(path, testGlobs));
+  const changed = tests([
+    'diff',
+    '--relative',
+    '--no-renames',
+    '--name-only',
+    '-z',
+    'HEAD',
+    '--',
+    '.',
+  ]);
+  const added = tests(['ls-files', '--others', '--exclude-standard', '-z']);
+  for (const path of added) {
+    rmSync(join(root, path));
+  }
+  restoreHead(root, [module, ...changed]);
+}
+
+function headMutations(root: string, module: string, scan: Scan) {
   let baseline: { keys: Key[]; source: string } | undefined;
   const transpiler = new Bun.Transpiler({ loader: 'ts' });
-  const expression = (value: string) => transpiler.transformSync('export default (' + value + ');');
-  function equivalent(a: unknown, b: unknown) {
+  function normalized(rule: unknown, value: string) {
+    const code =
+      rule === 'BlockStatement'
+        ? 'export function candidate() ' + value
+        : 'export default (' + value + ');';
+    return transpiler.transformSync(code);
+  }
+  function equivalent(rule: unknown, a: unknown, b: unknown) {
     if (a === b) {
       return true;
     }
     assert(nonblank(a) && nonblank(b), '変異の式を比較できません');
-    return expression(a) === expression(b);
+    return normalized(rule, a) === normalized(rule, b);
   }
   return async (key: Key) => {
     baseline ??= await bunTestCopies(root)(async (copy) => {
-      restoreHead(copy.root, [test, module]);
+      restoreHeadSuite(copy.root, module);
       const source = readFileSync(join(copy.root, module), 'utf8');
       const keys = await scan(module, copy.root, copy.env);
       assert(readFileSync(join(copy.root, module), 'utf8') === source, 'HEAD の実装が変わりました');
@@ -69,9 +99,9 @@ function headMutations(root: string, module: string, test: string, scan: Scan) {
     const { keys, source } = baseline;
     assert(keys.length, 'HEAD の変異一覧が空です');
     const same = keys.filter(
-      (row) => row.rule === key.rule && equivalent(row.original, key.original),
+      (row) => row.rule === key.rule && equivalent(key.rule, row.original, key.original),
     );
-    const matches = same.filter((row) => equivalent(row.replacement, key.replacement));
+    const matches = same.filter((row) => equivalent(key.rule, row.replacement, key.replacement));
     if (same.length === 0 && nonblank(key.original) && !source.includes(key.original)) {
       return 'new-site';
     }
@@ -80,12 +110,26 @@ function headMutations(root: string, module: string, test: string, scan: Scan) {
   };
 }
 
+function applyChange(target: string, change: Change) {
+  assert(realpathSync(target) === target, '写しの実装が異なります');
+  const source = readFileSync(target, 'utf8');
+  const index = source.indexOf(change.from);
+  assert(
+    index >= 0 && index === source.lastIndexOf(change.from),
+    '変異の置換箇所が一意ではありません',
+  );
+  const body = source.slice(0, index) + change.to + source.slice(index + change.from.length);
+  writeFileSync(target, body);
+  return body;
+}
+
 async function cases(
   root: string,
   test: string,
   module: string,
   version: 'head' | 'mixed' | 'previous',
   before: string,
+  change?: Change,
 ) {
   const config = readConfig(root);
   const run = commandRunner('local tests');
@@ -96,26 +140,59 @@ async function cases(
       const paths = version === 'head' ? [test, module] : [test];
       restoreHead(copy.root, paths);
     }
+    const target = join(copy.root, module);
+    const body = change && applyChange(target, change);
     const options = { cwd: copy.root, env: copy.env, stdout: 'capture' as const };
     if (config.prepare.length) {
       await run(config.prepare, options);
+      assert(
+        body === undefined || readFileSync(target, 'utf8') === body,
+        'prepare 後の変異を確認できません',
+      );
     }
     const result = await run(probeCommand(config, test, copy.report), {
       ...options,
       allowFailure: true,
     });
-    if (version === 'mixed' && result.code === 1 && !result.signal && !result.timedOut) {
-      const report = probeCases(readFileSync(copy.report, 'utf8'), copy.root, test);
-      assert(report.failed.length, 'HEAD のテストで通常実行の失敗を確認できません');
-      return undefined;
-    }
     const label = { head: 'HEAD', previous: '編集直前', mixed: '現実装とHEADのテスト' };
-    assert(result.code === 0, label[version] + ' の通常実行に失敗しました');
-    if (version === 'mixed') {
-      return [];
+    assert(
+      !result.signal &&
+        !result.timedOut &&
+        (result.code === 0 || (version === 'mixed' && result.code === 1)),
+      label[version] + ' の実行に失敗しました',
+    );
+    const text = readFileSync(copy.report, 'utf8');
+    const review = () => probeCases(text, copy.root, test, 'review');
+    if (version === 'mixed' && result.code === 1 && !change) {
+      assert(
+        probeCases(text, copy.root, test).failed.length,
+        'HEAD のテストで通常実行の失敗を確認できません',
+      );
     }
-    return probeCases(readFileSync(copy.report, 'utf8'), copy.root, test, 'review').tests;
+    return { code: result.code, review };
   });
+}
+
+async function restoredDetection(
+  root: string,
+  test: string,
+  module: string,
+  before: string,
+  change: Change,
+  head: string[],
+  normal: ReturnType<typeof probeCases>,
+) {
+  const mutated = await cases(root, test, module, 'mixed', before, change);
+  const report = mutated.review();
+  assert(
+    isDeepStrictEqual(normal.tests, head) && isDeepStrictEqual(report.tests, head),
+    '現実装で HEAD の実行テストが変わりました',
+  );
+  assert(
+    mutated.code === (report.failed.length ? 1 : 0),
+    '変異後の終了コードと失敗名が一致しません',
+  );
+  return report.failed.some((name) => !normal.failed.includes(name));
 }
 
 export async function changedImplementation(
@@ -143,16 +220,14 @@ export async function changedImplementation(
   if (!git('diff', '--name-only', 'HEAD', '--', module) || !git('ls-tree', 'HEAD', '--', test)) {
     return undefined;
   }
-  if (await cases(root, test, module, 'mixed', before)) {
+  const mixed = await cases(root, test, module, 'mixed', before);
+  if (mixed.code === 0) {
     return undefined;
   }
-  const head = await cases(root, test, module, 'head', before);
-  const previous = await cases(root, test, module, 'previous', before);
-  assert(
-    head && previous && head.length === previous.length,
-    'HEAD と編集直前の実行テスト数が異なります',
-  );
-  const detectedAtHead = headMutations(root, module, test, scan);
+  const head = (await cases(root, test, module, 'head', before)).review().tests;
+  const previous = (await cases(root, test, module, 'previous', before)).review().tests;
+  assert(head.length === previous.length, 'HEAD と編集直前の実行テスト数が異なります');
+  const detectedAtHead = headMutations(root, module, scan);
   const existing = new Set([...head, ...previous]);
   const detected = (row: { tests: string[]; failed: string[] }) =>
     previous.every((name) => row.tests.includes(name)) &&
@@ -174,7 +249,12 @@ export async function changedImplementation(
     assert(nonblank(from) && typeof to === 'string', '変異の置換内容を特定できません');
     const change = { from, to };
     assert(key);
-    if ((await detectedAtHead(key)) === 'detected') {
+    const status = await detectedAtHead(key);
+    if (
+      status === 'detected' ||
+      (status === 'new-site' &&
+        (await restoredDetection(root, test, module, before, change, head, mixed.review())))
+    ) {
       return false;
     }
     const rows = await replay(root, module, test, change);

@@ -3969,9 +3969,15 @@ test('local tests は無害な事前コメントの取り消しと別ファイ�
   });
 });
 
-test.each(['rename', 'spec'])(
+test.each(['rename', 'spec', 'tracked-peer', 'untracked-peer'])(
   'local tests は実装とテストの同時変更後に境界を追加できる（%s）',
-  async (mode) => {
+  async (scenario) => {
+    const mode = scenario === 'spec' ? 'spec' : 'rename';
+    const peer = scenario === 'tracked-peer' ? 'test/a.test.ts' : 'test/c.test.ts';
+    const oldPeer =
+      header +
+      "import {adult} from '../src/adult.ts'; test('other',()=>expect(adult(30)).toBe(true));\n";
+    const newPeer = oldPeer.replaceAll('adult', 'isAdult').replace('src/isAdult', 'src/adult');
     const module = 'src/adult.ts';
     const head =
       header +
@@ -3980,6 +3986,7 @@ test.each(['rename', 'spec'])(
     await installedFixtureWithModules(
       {
         ...files,
+        ...(scenario === 'tracked-peer' ? { [peer]: oldPeer } : {}),
         '.gitignore': 'node_modules\n',
         [module]: mode === 'rename' ? source : source.replace('18', '20'),
         [bTest]: mode === 'rename' ? head : head.replace('true', 'false'),
@@ -3992,12 +3999,15 @@ test.each(['rename', 'spec'])(
         const name = mode === 'rename' ? 'isAdult' : 'adult';
         await writeFile(join(f.repo, module), source.replace('adult', name));
         await writeFile(join(f.repo, bTest), before);
+        if (scenario.endsWith('-peer')) {
+          await writeFile(join(f.repo, peer), newPeer);
+        }
         const fault = join(f.signalsOutsideRepo, 'fault.json');
         await writeFile(
           fault,
           JSON.stringify({ module, test: [bTest], faults: [{ from: '18', to: '19' }] }),
         );
-        const extra = mode === 'rename' ? ['--fault', fault] : [];
+        const extra = scenario === 'rename' ? ['--fault', fault] : [];
         const start = parsed(
           expectSuccess(improve(f, ['local', 'tests', '--module', module, ...extra], {})).stdout,
         );
@@ -4042,7 +4052,10 @@ test.each(['rename', 'spec'])(
         expect(result.complete).toBe(true);
         assert(isRecord(result.delta) && Array.isArray(result.delta.gained));
         expect(result.delta.gained).toHaveLength(2);
-        if (mode === 'rename') {
+        if (scenario.endsWith('-peer')) {
+          expect(await readFile(join(f.repo, peer), 'utf8')).toBe(newPeer);
+        }
+        if (scenario === 'rename') {
           expect(result.delta.gainedFaults).toEqual([1]);
         }
       },
@@ -4139,9 +4152,10 @@ test('local tests は共同検出の移動先が事前差分とコメントだ�
   });
 });
 
-test.each(['n>=18', 'n >= 18'])(
+test.each(['n>=18', 'n >= 18', 'argument-rename'])(
   'local tests は実装変更後も別名で復活した HEAD の変異と追加故障を除く（%s）',
-  async (original) => {
+  async (scenario) => {
+    const original = scenario === 'argument-rename' ? 'n>=18' : scenario;
     const module = 'src/adult.ts';
     const source =
       'export const adult=(n:number)=>n>=18;\nexport const enabled=true;\nexport const small=(n:number)=>n<5;\n';
@@ -4182,7 +4196,9 @@ test.each(['n>=18', 'n >= 18'])(
         assert(isRecord(baseline.result) && Array.isArray(baseline.result.keys));
         const boundary: unknown = baseline.result.keys.find(
           (key: unknown) =>
-            isRecord(key) && key.original === original && key.rule === 'EqualityOperator',
+            isRecord(key) &&
+            key.original === original &&
+            key.replacement === original.replace('>=', '>'),
         );
         assert(isRecord(boundary) && boundary.detected === true);
         expect(baseline.result.faults).toMatchObject({ detections: [true, false] });
@@ -4190,14 +4206,20 @@ test.each(['n>=18', 'n >= 18'])(
           .replace('adult(18)', 'adult(24)')
           .replace('adult(17)', 'adult(12)')
           .replace('enabled).toBe(true)', 'enabled).toBe(false)');
-        const implementation = source.replace('enabled=true', 'enabled=false');
+        const current =
+          scenario === 'argument-rename'
+            ? source.replace('(n:number)=>n>=18', '(age:number)=>age>=18')
+            : source;
+        const implementation = current.replace('enabled=true', 'enabled=false');
         await writeFile(join(f.repo, module), implementation);
         await writeFile(join(f.repo, bTest), before);
         const initial = start();
         assert(typeof initial.session === 'string');
         assert(isRecord(initial.result) && Array.isArray(initial.result.keys));
         const missed: unknown = initial.result.keys.find(
-          (key: unknown) => isRecord(key) && key.original === 'n>=18' && key.replacement === 'n>18',
+          (key: unknown) =>
+            isRecord(key) &&
+            key.replacement === (scenario === 'argument-rename' ? 'age>18' : 'n>18'),
         );
         assert(isRecord(missed) && missed.detected === false);
         expect(initial.result.faults).toMatchObject({ detections: [false, false] });
@@ -4270,4 +4292,126 @@ test('local tests は HEAD で再現できない追加故障を見逃しに数�
     expect(result.reason).toContain('HEAD に追加故障の置換対象がありません');
     expect(await readFile(path, 'utf8')).toBe(before);
   });
+});
+
+test.each([false, true])(
+  'local tests は上限変更後の下限の再検出を除き、旧テストの登録変更は保留する（条件付き %s）',
+  async (conditional) => {
+    const module = 'src/adult.ts';
+    const source = 'export const f=(n:number)=>n>=18&&n<65;\n';
+    const lower = '()=>{expect(f(17)).toBe(false);expect(f(18)).toBe(true)}';
+    const guard = conditional ? 'if(!f(17)) ' : '';
+    const head =
+      header +
+      "import {f} from '../src/adult.ts';\ntest('t67',()=>expect(f(67)).toBe(false));\n" +
+      guard +
+      "test('lower'," +
+      lower +
+      ');\n';
+    await installedFixtureWithModules(
+      { ...files, '.gitignore': 'node_modules\n', [module]: source, [bTest]: head },
+      async (f) => {
+        const before = head
+          .replace(guard, '')
+          .replace('f(67)).toBe(false)', 'f(67)).toBe(true)')
+          .replace("'lower'," + lower, "'filler',()=>expect(f(30)).toBe(true)");
+        const implementation = source.replace('65', '70');
+        await writeFile(join(f.repo, module), implementation);
+        await writeFile(join(f.repo, bTest), before);
+        const fault = join(f.signalsOutsideRepo, 'fault.json');
+        await writeFile(
+          fault,
+          JSON.stringify({ module, test: [bTest], faults: [{ from: '>=18', to: '>18' }] }),
+        );
+        const start = parsed(
+          expectSuccess(improve(f, ['local', 'tests', '--module', module, '--fault', fault], {}))
+            .stdout,
+        );
+        assert(typeof start.session === 'string');
+        const items = join(f.signalsOutsideRepo, 'edit.json');
+        const args = ['local', 'tests', '--session', start.session];
+        const apply = async (suffix: string) => {
+          const after = before + "test('lower2'," + lower + ');\n' + suffix;
+          await writeFile(items, JSON.stringify([{ path: bTest, before, after }]));
+          return improve(f, [...args, '--items', items], {});
+        };
+        const rejected = parsed(expectFailure(await apply('')).stdout);
+        expect(rejected).toMatchObject({
+          complete: false,
+          confirmed: true,
+          attempted: { faults: { detections: [true] } },
+          restored: { faults: { detections: [false] } },
+        });
+        expect(rejected.reason).toContain(
+          conditional
+            ? '現実装で HEAD の実行テストが変わりました'
+            : '最終差分に検出の根拠がありません',
+        );
+        expect(await readFile(join(f.repo, bTest), 'utf8')).toBe(before);
+        expect(await readFile(join(f.repo, module), 'utf8')).toBe(implementation);
+        expect(parsed(expectSuccess(improve(f, args, {})).stdout).evidence).toEqual(start.evidence);
+        if (conditional) {
+          return;
+        }
+        const mixed = parsed(
+          expectSuccess(await apply("test('upper',()=>expect(f(70)).toBe(false));\n")).stdout,
+        );
+        expect(mixed).toMatchObject({
+          complete: true,
+          delta: { gainedFaults: [] },
+          faultEvidence: [],
+        });
+        assert(isRecord(mixed.delta) && Array.isArray(mixed.delta.gained));
+        expect(mixed.delta.gained).toContainEqual(
+          expect.objectContaining({ original: 'n<70', replacement: 'n<=70' }),
+        );
+        expect(mixed.delta.gained).not.toContainEqual(
+          expect.objectContaining({ original: 'n>=18&&n<70' }),
+        );
+      },
+    );
+  },
+);
+
+test('local tests は別関数の BlockStatement に妨げられず実装変更後の分岐を強化できる', async () => {
+  const module = 'src/adult.ts';
+  const source =
+    'export function adult(n:number){ return n>=18; }\nexport function other(n:number){ if(n>100){ return 1; } return 2; }\nexport const enabled=true;\n';
+  const head =
+    header +
+    "import {adult,other,enabled} from '../src/adult.ts';\ntest('adult',()=>expect(adult(19)).toBe(true));\ntest('other',()=>expect(other(1)).toBe(2));\ntest('flag',()=>expect(enabled).toBe(true));\n";
+  await installedFixtureWithModules(
+    { ...files, '.gitignore': 'node_modules\n', [module]: source, [bTest]: head },
+    async (f) => {
+      const before = head.replace('enabled).toBe(true)', 'enabled).toBe(false)');
+      await writeFile(join(f.repo, module), source.replace('enabled=true', 'enabled=false'));
+      await writeFile(join(f.repo, bTest), before);
+      const start = parsed(
+        expectSuccess(improve(f, ['local', 'tests', '--module', module], {})).stdout,
+      );
+      assert(typeof start.session === 'string');
+      const items = join(f.signalsOutsideRepo, 'edit.json');
+      await writeFile(
+        items,
+        JSON.stringify([
+          {
+            path: bTest,
+            before,
+            after: before + "test('upper',()=>expect(other(101)).toBe(1));\n",
+          },
+        ]),
+      );
+      const result = parsed(
+        expectSuccess(
+          improve(f, ['local', 'tests', '--session', start.session, '--items', items], {}),
+        ).stdout,
+      );
+      expect(result.complete).toBe(true);
+      assert(isRecord(result.delta) && Array.isArray(result.delta.gained));
+      expect(result.delta.gained).toHaveLength(2);
+      expect(result.delta.gained).toContainEqual(
+        expect.objectContaining({ rule: 'BlockStatement', original: '{ return 1; }' }),
+      );
+    },
+  );
 });
