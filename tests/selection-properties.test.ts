@@ -257,7 +257,7 @@ test('変更が届くqualityはすべて選ばれ、届く先の分からない�
   }
 });
 
-test('全件確認の記録は削除と復元を含め、最後に保存した分岐点・実行条件・パス別の内容が一致するときだけ使える', async () => {
+test('全件確認の記録は変更対象の増減や削除・復元を含め、最後に保存した分岐点・実行条件・パス別の内容が一致するときだけ使える', async () => {
   await fixture({ 'src/one.ts': 'start' }, async ({ repo }) => {
     const loop = 'src/loop';
     await symlink('loop', join(repo, loop));
@@ -265,12 +265,14 @@ test('全件確認の記録は削除と復元を含め、最後に保存した�
     const step = fc.record({
       base: fc.boolean(),
       config: fc.boolean(),
+      changed: fc.shuffledSubarray(sources),
       inputs: fc.tuple(content, content),
       save: fc.boolean(),
     });
     const deleted: Generated<typeof step> = {
       base: true,
       config: true,
+      changed: sources,
       inputs: [null, 'one'],
       save: true,
     };
@@ -291,15 +293,17 @@ test('全件確認の記録は削除と復元を含め、最後に保存した�
           const state = openVerified(repo, 'bun', {
             gitRootPath: repo,
             mergeBaseCommit: String(event.base),
-            changedInRootAndAncestorLockfiles: [...sources, loop],
+            changedInRootAndAncestorLockfiles: [...event.changed, loop],
             otherChangedOutsideRoot: [],
             untracked: [],
             changedAncestorLockfiles: [],
             existingAncestorLockfiles: [],
           });
           const expected = sources.filter(
-            (_, i) =>
+            (path, i) =>
+              event.changed.includes(path) &&
               saved?.base === event.base &&
+              saved.changed.includes(path) &&
               saved.config === event.config &&
               saved.inputs[i] === event.inputs[i],
           );
@@ -313,6 +317,17 @@ test('全件確認の記録は削除と復元を含め、最後に保存した�
       }),
       {
         examples: [
+          [
+            [
+              deleted,
+              { ...deleted, changed: ['src/two.ts'], save: false },
+              { ...deleted, changed: sources.toReversed(), save: false },
+              { ...deleted, changed: ['src/two.ts'] },
+              { ...deleted, changed: sources.toReversed(), save: false },
+              { ...deleted, changed: [] },
+              { ...deleted, save: false },
+            ],
+          ],
           [
             [
               deleted,
