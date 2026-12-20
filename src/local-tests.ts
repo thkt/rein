@@ -354,7 +354,7 @@ async function runSession(
       assert(edit.after !== null);
       if (initial[edit.path] !== undefined && applied[edit.path] === undefined) {
         assert(
-          gitText(root, ['show', 'HEAD:./' + edit.path]) === edit.after,
+          gitText(root, ['cat-file', '--filters', 'HEAD:./' + edit.path]) === edit.after,
           '検査前に入力が変わりました',
         );
         delete expected[edit.path];

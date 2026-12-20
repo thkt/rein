@@ -3583,12 +3583,18 @@ test('local tests は全取消時に feedback が終了0でも全qualityが未�
   });
 });
 
-test.each(['', '// local\n'])(
-  'local tests は検出元が移った後に以前のファイルへ追記しても古い根拠を使わない（開始時の追記 %j）',
-  async (suffix) => {
+test.each(['HEAD', 'local', 'CRLF'])(
+  'local tests は検出元が移った後に以前のファイルへ追記しても古い根拠を使わない（開始時 %s）',
+  async (version) => {
     await configuredFixture(async (f) => {
       const { start, edit, path } = await localFixture(f);
-      const original = files[bTest] + suffix;
+      if (version === 'CRLF') {
+        await writeFile(join(f.repo, '.gitattributes'), bTest + ' text eol=crlf\n');
+      }
+      const original =
+        version === 'CRLF'
+          ? files[bTest].replaceAll('\n', '\r\n')
+          : files[bTest] + (version === 'local' ? '// local\n' : '');
       await writeFile(path, original);
       const args = start();
       expectSuccess(await edit(args, '// gain new\n'));
