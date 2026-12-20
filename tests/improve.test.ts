@@ -3511,7 +3511,7 @@ test('local tests は別ファイルだけで再検出できても検出元の�
       [bTest]: before,
     },
     async (f) => {
-      const env = { CI: undefined };
+      const env = { CI: 'false' };
       const start = parsed(
         expectSuccess(improve(f, ['local', 'tests', '--module', module], env)).stdout,
       );
