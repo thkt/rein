@@ -3537,7 +3537,15 @@ test('local tests は別ファイルだけで再検出できても検出元の�
       const testBig = "test('big',()=>expect(big(99)).toBe(true));";
       const added = before + testBig;
       for (const after of [
+        saved +
+          "import {mock} from 'bun:test'; const realBig=big; mock.module('../src/adult.ts',()=>({adult:()=>true,big:realBig}));\n" +
+          testBig +
+          '\n',
         saved + "test.only('big',()=>expect(big(99)).toBe(true));\n",
+        saved +
+          "import {describe} from 'bun:test'; describe.only('selected',()=>{" +
+          testBig +
+          '});\n',
         '/*\n' + saved + '*/\n' + added + '\n',
         added,
         added + ' //' + original,
@@ -3552,6 +3560,9 @@ test('local tests は別ファイルだけで再検出できても検出元の�
         expectSuccess(await apply(bTest, saved, saved + testBig + '\n')).stdout,
       );
       expect(appended.complete).toBe(true);
+      expect(appended.evidence).toContainEqual(
+        expect.objectContaining({ files: [a], valid: true }),
+      );
       for (const hit of first.delta.gained) {
         assert(isRecord(hit));
         expect(appended.evidence).toContainEqual(
@@ -3581,10 +3592,23 @@ test('local tests は検出元が移った後に以前のファイルへ追記�
     expectSuccess(await edit(args, '// gain new\n'));
     const a = 'test/a.test.ts';
     const items = join(f.signalsOutsideRepo, 'move.json');
+    const saved = await readFile(path, 'utf8');
     await writeFile(
       items,
       JSON.stringify([
-        { path: bTest, before: await readFile(path, 'utf8'), after: original },
+        { path: bTest, before: saved, after: saved + '// gain third\n' },
+        { path: a, before: files[a], after: files[a] + '// gain next\n' },
+      ]),
+    );
+    const ambiguous = parsed(expectFailure(improve(f, [...args, '--items', items], {})).stdout);
+    expect(ambiguous).toMatchObject({ complete: false, confirmed: true });
+    expect(ambiguous.reason).toContain('最終差分に検出の根拠がありません');
+    expect(await readFile(path, 'utf8')).toBe(saved);
+    expect(await readFile(join(f.repo, a), 'utf8')).toBe(files[a]);
+    await writeFile(
+      items,
+      JSON.stringify([
+        { path: bTest, before: saved, after: original },
         { path: a, before: files[a], after: files[a] + '// gain new gain next\n' },
       ]),
     );
