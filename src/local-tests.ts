@@ -16,6 +16,7 @@ import { dirname, join } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
 import { commandRunner, FailureAlreadyReported } from './command.ts';
 import { readConfig, matchesAny } from './config.ts';
+import { controls } from './local-controls.ts';
 import { checkFaults } from './faults.ts';
 import { gitText } from './git.ts';
 import { checkApplied, replace, withEdits } from './improve-files.ts';
@@ -41,8 +42,12 @@ type Options = {
   file: string;
   fault?: string;
   items?: string;
-  mutation: (args: string[]) => Promise<{ stdout: string; code: number | null }>;
-  snapshot: () => Record<string, string>;
+  mutation: (
+    args: string[],
+    cwd?: string,
+    env?: NodeJS.ProcessEnv,
+  ) => Promise<{ stdout: string; code: number | null }>;
+  snapshot: (cwd?: string) => Record<string, string>;
 };
 type Row = Record<string, unknown>;
 
@@ -416,23 +421,61 @@ async function runSession(
       const delta = previous && compare(previous, result.keys, result.faults);
       if (delta) {
         assert(!delta.lost.length && !delta.lostFaults.length, '既存の検出を失いました');
-        if (items !== undefined) {
-          assert(delta.gained.length + delta.gainedFaults.length > 0, '新しい検出がありません');
-          checkRestoredPaths(base, paths, result.snapshot, delta);
+        if (items === undefined) {
           assert(
-            paths.some((path) => result.snapshot[path] !== undefined),
-            '最終差分にない編集です',
+            !delta.gained.length && !delta.gainedFaults.length,
+            '同じ版で検出結果が変わりました',
           );
+        } else {
+          assert(delta.gained.length + delta.gainedFaults.length > 0, '新しい検出がありません');
         }
       }
-      const gains = delta?.gained.map(identity) ?? [];
-      if (items === undefined && delta) {
-        assert(gains.length + delta.gainedFaults.length === 0, '同じ版で検出結果が変わりました');
+      const sources = readSources(previous);
+      if (delta && edits.length) {
+        const inspect = async (cwd: string, env: NodeJS.ProcessEnv) => {
+          const tests = snapshot(cwd);
+          const controlSource = inputs(cwd, modules);
+          const keys = (
+            await Array.fromAsync(modules, (module) =>
+              inspectModule(module, (args) => mutation(args, cwd, env)),
+            )
+          ).flat();
+          const faults = await inspectFaults(cwd, fault);
+          assert(
+            isDeepStrictEqual(tests, snapshot(cwd)) &&
+              isDeepStrictEqual(controlSource, inputs(cwd, modules)),
+            '対照の入力が変わりました',
+          );
+          compare(result, keys, faults);
+          return hits({ keys, faults });
+        };
+        const resolve = controls(
+          root,
+          edits,
+          result.snapshot,
+          base.map((row) => ({ snapshot: row.snapshot, hits: hits(row) })),
+          initial,
+          inspect,
+        );
+        await attribute(root, base, paths, result.snapshot, delta, sources, resolve);
       }
-      const rechecked: string[] = [];
-      const rows =
-        items === undefined && previous ? base : [...base, { ...result, paths, gains, rechecked }];
-      const evidence = await finalEvidence(root, rows, base, paths, result.snapshot, rechecked);
+      const rows = items === undefined && previous ? base : [...base, { ...result, sources }];
+      const evidence = evaluate(rows, result.snapshot);
+      assert(
+        evidence.every((row) => row.valid),
+        message,
+      );
+      const faultEvidence = result.faults.detections.flatMap((_, i) => {
+        const files = sources[faultId(i + 1)];
+        if (!files) {
+          return [];
+        }
+        assert(
+          files.every((path) => result.snapshot[path] !== undefined),
+          message,
+        );
+        return [{ id: i + 1, files, valid: true }];
+      });
       assert(
         isDeepStrictEqual(result.snapshot, snapshot()) &&
           isDeepStrictEqual(source, inputs(root, modules)),
@@ -448,6 +491,7 @@ async function runSession(
         result,
         delta,
         evidence,
+        faultEvidence,
       };
     });
   } catch (error) {
@@ -480,136 +524,141 @@ async function runSession(
   }
 }
 
+type Sources = Record<string, string[]>;
+const faultId = (id: number) => 'fault:' + id;
+const message = '最終差分に検出の根拠がありません';
+
+function readSources(row: Row | undefined): Sources {
+  if (!row) {
+    return {};
+  }
+  const { sources } = row;
+  assert(isRecord(sources), '旧形式のsessionです。再調査してください');
+  const result: Sources = {};
+  for (const [id, files] of Object.entries(sources)) {
+    assert(isStringArray(files) && files.length);
+    result[id] = files;
+  }
+  return result;
+}
+
+function sourceId({ module, key }: Row) {
+  return JSON.stringify([module, key]);
+}
+
+function hits({ keys, faults }: Row) {
+  assert(Array.isArray(keys) && isRecord(faults) && Array.isArray(faults.detections));
+  const detected = new Set<string>();
+  for (const key of keys) {
+    assertObject(key);
+    if (key.detected === true) {
+      detected.add(sourceId(key));
+    }
+  }
+  faults.detections.forEach((hit, i) => {
+    if (hit === true) {
+      detected.add(faultId(i + 1));
+    }
+  });
+  return detected;
+}
+
 function evaluate(rows: Row[], snapshot: Record<string, string>) {
-  const initial = rows[0]?.snapshot;
-  assertStringRecord(initial);
   return evaluateVerifications(
-    rows.flatMap((row) => entries(row, initial)),
+    rows.flatMap((row) => {
+      assert(Array.isArray(row.keys));
+      const sources = readSources(row);
+      return row.keys.map((key: unknown) => {
+        assertObject(key);
+        const paths = sources[sourceId(key)] ?? [];
+        return {
+          ...key,
+          snapshot: row.snapshot,
+          paths,
+          edited: key.detected === true && row !== rows[0],
+        };
+      });
+    }),
     (path, version) => snapshot[path] === version,
   );
 }
 
-function evidencePaths(paths: string[], snapshot: Row, initial: Row) {
-  return paths.filter((path) => snapshot[path] !== undefined && snapshot[path] !== initial[path]);
-}
-
-function checkRestoredPaths(
+async function attribute(
+  root: string,
   base: Row[],
   paths: string[],
   snapshot: Record<string, string>,
   delta: ReturnType<typeof compare>,
+  sources: Sources,
+  resolve: ReturnType<typeof controls>,
 ) {
   const start = base[0]?.snapshot;
-  assertStringRecord(start);
-  const remaining = evidencePaths(paths, snapshot, start);
-  if (remaining.length === paths.length) {
-    return;
-  }
-  const missed = new Set<string>();
-  const faults = new Set<number>();
-  for (const { snapshot: before, keys, faults: prior } of base) {
-    assertStringRecord(before);
-    const files = Object.keys({ ...before, ...snapshot });
-    if (!files.every((path) => remaining.includes(path) || before[path] === snapshot[path])) {
-      continue;
-    }
-    assert(Array.isArray(keys) && isRecord(prior) && Array.isArray(prior.detections));
-    for (const key of keys) {
-      assertObject(key);
-      if (key.detected === false) {
-        missed.add(identity(key));
-      }
-    }
-    prior.detections.forEach((hit, i) => {
-      if (hit === false) {
-        faults.add(i + 1);
-      }
-    });
-  }
-  assert(
-    delta.gained.every((key) => missed.has(identity(key))) &&
-      delta.gainedFaults.every((id) => faults.has(id)),
-    '最終差分に検出の根拠がありません',
-  );
-}
-
-async function finalEvidence(
-  root: string,
-  rows: Row[],
-  base: Row[],
-  paths: string[],
-  snapshot: Record<string, string>,
-  rechecked: string[],
-) {
-  const improved = new Set(
-    rows.flatMap((row) => {
-      assert(isStringArray(row.gains));
-      return row.gains;
-    }),
-  );
-  const message = '最終差分に検出の根拠がありません';
   const previous = base.at(-1)?.snapshot;
-  if (paths.length > 0 && previous !== undefined) {
-    assertStringRecord(previous);
-    const prior = evaluate(base, previous);
-    const targets = prior.filter((row) =>
-      row.files.some((file) => paths.includes(file) && snapshot[file] !== row.missed?.[file]),
-    );
-    if (targets.length > 0) {
-      assert(paths.length === 1, message);
-      await recheckSources(root, targets, rechecked);
+  assertStringRecord(start);
+  assertStringRecord(previous);
+  const candidates = paths
+    .filter((path) => snapshot[path] !== undefined && snapshot[path] !== start[path])
+    .sort();
+  assert(candidates.length, message);
+  const prior = evaluate(base, previous);
+  await Array.fromAsync(Object.entries(sources), async ([id, files]) => {
+    if (!files.some((file) => paths.includes(file))) {
+      return;
     }
-  }
-  const checked = evaluate(rows, snapshot);
+    const target = prior.find((row) => sourceId(row) === id);
+    if (
+      target &&
+      files.length === 1 &&
+      files.some(
+        (file) =>
+          paths.includes(file) &&
+          candidates.includes(file) &&
+          snapshot[file] !== target.missed?.[file],
+      )
+    ) {
+      assert(paths.length === 1, message);
+      await recheckSource(root, target);
+    } else {
+      const retained = files.filter((file) => !paths.includes(file));
+      const moved = await resolve(
+        id,
+        [...retained, ...candidates].sort(),
+        !files.some((file) => candidates.includes(file)),
+      );
+      assert(moved.length, message);
+      sources[id] = moved;
+    }
+  });
+  const gained = [...delta.gained.map(sourceId), ...delta.gainedFaults.map(faultId)];
+  await Array.fromAsync(gained, async (id) => {
+    const files = await resolve(id, candidates);
+    if (files.length) {
+      sources[id] = files;
+    }
+  });
   assert(
-    checked.every((row) => row.valid) &&
-      checked.filter((row) => row.files.length > 0).length === improved.size,
+    gained.some((id) => sources[id]),
     message,
   );
-  return checked;
+  delta.gained = delta.gained.filter((key) => sources[sourceId(key)]);
+  delta.gainedFaults = delta.gainedFaults.filter((id) => sources[faultId(id)]);
 }
 
-async function recheckSources(
+async function recheckSource(
   root: string,
-  targets: ReturnType<typeof evaluate>,
-  rechecked: string[],
+  { module, key, files }: ReturnType<typeof evaluate>[number],
 ) {
-  const message = '最終差分に検出の根拠がありません';
   const { mutation } = await import('./mutator.ts');
-  await Array.fromAsync(targets, async ({ module, key, files }) => {
-    const [path] = files;
-    assert(nonblank(path) && files.length === 1, message);
-
-    const report = await mutation(
-      root,
-      commandRunner('local tests'),
-      { module, key, withAssurance: false },
-      path,
-    );
-    assert(
-      'verdict' in report && report.verdict === 'killed' && report.unobserved === undefined,
-      message,
-    );
-    rechecked.push(JSON.stringify([module, key]));
-  });
-}
-
-function entries(row: Row, initial: Record<string, string>) {
-  const { keys, paths, snapshot, gains, rechecked = [] } = row;
-  assert(
-    isStringArray(gains) &&
-      Array.isArray(keys) &&
-      isStringArray(paths) &&
-      isRecord(snapshot) &&
-      isStringArray(rechecked),
+  const [path] = files;
+  assert(nonblank(path), message);
+  const report = await mutation(
+    root,
+    commandRunner('local tests'),
+    { module, key, withAssurance: false },
+    path,
   );
-  const remaining = evidencePaths(paths, snapshot, initial);
-  return keys
-    .map((key: unknown) => {
-      assertObject(key);
-      const edited =
-        gains.includes(identity(key)) || rechecked.includes(JSON.stringify([key.module, key.key]));
-      return Object.assign({}, key, { snapshot, paths: remaining, edited });
-    })
-    .sort((a, b) => Number(b.edited) - Number(a.edited));
+  assert(
+    'verdict' in report && report.verdict === 'killed' && report.unobserved === undefined,
+    message,
+  );
 }
