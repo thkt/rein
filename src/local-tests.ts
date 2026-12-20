@@ -343,6 +343,27 @@ async function runSession(
   const { id: session, items, file, mutation, snapshot } = options;
   const { raw, source, modules, fault, history, initial, index, previous } = loaded;
   const decisions = ['仕様と期待値の根拠', '関連テストの範囲と追加故障案', '故障時の失敗理由'];
+  function expectedTests(edits: Parameters<typeof checkApplied>[0]) {
+    if (!edits.length) {
+      return initial;
+    }
+    checkApplied(edits);
+    const applied = snapshot();
+    const expected = { ...initial };
+    for (const edit of edits) {
+      assert(edit.after !== null);
+      if (initial[edit.path] !== undefined && applied[edit.path] === undefined) {
+        assert(
+          gitText(root, ['show', 'HEAD:./' + edit.path]) === edit.after,
+          '検査前に入力が変わりました',
+        );
+        delete expected[edit.path];
+      } else {
+        expected[edit.path] = fingerprint(Buffer.from(edit.after));
+      }
+    }
+    return expected;
+  }
   async function check(tests: Record<string, string>) {
     assert(
       isDeepStrictEqual(snapshot(), tests) && isDeepStrictEqual(source, inputs(root, modules)),
@@ -385,12 +406,7 @@ async function runSession(
   let attempted;
   try {
     return await withEdits(root, 'tests', items, async (edits) => {
-      const expected = { ...initial };
-      for (const edit of edits) {
-        assert(edit.after !== null);
-        expected[edit.path] = fingerprint(Buffer.from(edit.after));
-      }
-      const result = await check(expected);
+      const result = await check(expectedTests(edits));
       attempted = result;
       assert(options.start || result.feedback === 0, 'check:feedbackに失敗しました');
       const paths = edits.map((edit) => edit.path);
@@ -401,7 +417,7 @@ async function runSession(
         if (items !== undefined) {
           assert(delta.gained.length + delta.gainedFaults.length > 0, '新しい検出がありません');
           assert(
-            paths.every((path) => result.snapshot[path] !== undefined),
+            paths.some((path) => result.snapshot[path] !== undefined),
             '最終差分にない編集です',
           );
         }
@@ -540,7 +556,9 @@ function entries(row: Row, initial: Record<string, string>) {
       isRecord(snapshot) &&
       isStringArray(rechecked),
   );
-  const remaining = paths.filter((path) => snapshot[path] !== initial[path]);
+  const remaining = paths.filter(
+    (path) => snapshot[path] !== undefined && snapshot[path] !== initial[path],
+  );
   return keys
     .map((key: unknown) => {
       assertObject(key);

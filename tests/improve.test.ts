@@ -3170,7 +3170,7 @@ console.log(JSON.stringify(report));
   await setScript(
     f,
     'check:feedback',
-    `echo check >> '${f.signalsOutsideRepo}/calls'; if [ "$REIN_FULL" = 1 ]; then bun run check:affected || exit 1; fi; if grep -q executable test/b.test.ts; then chmod +x test/b.test.ts; fi; if grep -q helper test/b.test.ts; then echo parallel > test/ages.ts; fi; if grep -q conflict test/b.test.ts; then echo parallel >> test/b.test.ts; fi; ! grep -q reject test/b.test.ts`,
+    `echo check >> '${f.signalsOutsideRepo}/calls'; if [ "$REIN_FULL" = 1 ]; then bun run check:affected || exit 1; fi; if grep -q executable test/b.test.ts; then chmod +x test/b.test.ts; fi; if grep -q helper test/b.test.ts; then echo parallel > test/ages.ts; fi; if grep -q conflict test/b.test.ts test/a.test.ts; then echo parallel >> test/b.test.ts; fi; ! grep -q reject test/b.test.ts`,
   );
   const items = join(f.signalsOutsideRepo, 'items.json');
   const start = (...args: string[]) => {
@@ -3583,37 +3583,61 @@ test('local tests は全取消時に feedback が終了0でも全qualityが未�
   });
 });
 
-test('local tests は検出元が移った後に以前のファイルへ追記しても古い根拠を使わない', async () => {
-  await configuredFixture(async (f) => {
-    const { start, edit, path } = await localFixture(f);
-    const original = files[bTest] + '// local\n';
-    await writeFile(path, original);
-    const args = start();
-    expectSuccess(await edit(args, '// gain new\n'));
-    const a = 'test/a.test.ts';
-    const items = join(f.signalsOutsideRepo, 'move.json');
-    const saved = await readFile(path, 'utf8');
-    await writeFile(
-      items,
-      JSON.stringify([
-        { path: bTest, before: saved, after: saved + '// gain third\n' },
-        { path: a, before: files[a], after: files[a] + '// gain next\n' },
-      ]),
-    );
-    const ambiguous = parsed(expectFailure(improve(f, [...args, '--items', items], {})).stdout);
-    expect(ambiguous).toMatchObject({ complete: false, confirmed: true });
-    expect(ambiguous.reason).toContain('最終差分に検出の根拠がありません');
-    expect(await readFile(path, 'utf8')).toBe(saved);
-    expect(await readFile(join(f.repo, a), 'utf8')).toBe(files[a]);
-    await writeFile(
-      items,
-      JSON.stringify([
-        { path: bTest, before: saved, after: original },
-        { path: a, before: files[a], after: files[a] + '// gain new gain next\n' },
-      ]),
-    );
-    expectSuccess(improve(f, [...args, '--items', items], {}));
-    const last = parsed(expectSuccess(await edit(args, '// gain third\n')).stdout);
-    expect(last.evidence).toContainEqual(expect.objectContaining({ key: 'new', files: [a] }));
-  });
-});
+test.each(['', '// local\n'])(
+  'local tests は検出元が移った後に以前のファイルへ追記しても古い根拠を使わない（開始時の追記 %j）',
+  async (suffix) => {
+    await configuredFixture(async (f) => {
+      const { start, edit, path } = await localFixture(f);
+      const original = files[bTest] + suffix;
+      await writeFile(path, original);
+      const args = start();
+      expectSuccess(await edit(args, '// gain new\n'));
+      const a = 'test/a.test.ts';
+      const items = join(f.signalsOutsideRepo, 'move.json');
+      const saved = await readFile(path, 'utf8');
+      await writeFile(
+        items,
+        JSON.stringify([
+          { path: bTest, before: saved, after: saved + '// gain third\n' },
+          { path: a, before: files[a], after: files[a] + '// gain next\n' },
+        ]),
+      );
+      const ambiguous = parsed(expectFailure(improve(f, [...args, '--items', items], {})).stdout);
+      expect(ambiguous).toMatchObject({ complete: false, confirmed: true });
+      expect(ambiguous.reason).toContain('最終差分に検出の根拠がありません');
+      expect(await readFile(path, 'utf8')).toBe(saved);
+      expect(await readFile(join(f.repo, a), 'utf8')).toBe(files[a]);
+      const move = async (added: string) => {
+        await writeFile(
+          items,
+          JSON.stringify([
+            { path: bTest, before: saved, after: original },
+            { path: a, before: files[a], after: files[a] + added },
+          ]),
+        );
+        return improve(f, [...args, '--items', items], {});
+      };
+      const lost = parsed(expectFailure(await move('// gain next\n')).stdout);
+      expect(lost).toMatchObject({ complete: false, confirmed: true });
+      expect(lost.reason).toContain('既存の検出を失いました');
+      expect(await readFile(path, 'utf8')).toBe(saved);
+      expect(await readFile(join(f.repo, a), 'utf8')).toBe(files[a]);
+      const conflict = parsed(expectFailure(await move('// gain new gain next conflict\n')).stdout);
+      expect(conflict.complete).toBe(false);
+      expect(conflict.reason).toContain('復元できない変更があります');
+      expect(await readFile(path, 'utf8')).toBe(original + 'parallel\n');
+      expect(await readFile(join(f.repo, a), 'utf8')).toBe(files[a]);
+      await writeFile(path, saved);
+      const moved = parsed(expectSuccess(await move('// gain new gain next\n')).stdout);
+      expect(moved.complete).toBe(true);
+      expect(await readFile(path, 'utf8')).toBe(original);
+      for (const key of ['new', 'next']) {
+        expect(moved.evidence).toContainEqual(
+          expect.objectContaining({ key, files: [a], valid: true }),
+        );
+      }
+      const last = parsed(expectSuccess(await edit(args, '// gain third\n')).stdout);
+      expect(last.evidence).toContainEqual(expect.objectContaining({ key: 'new', files: [a] }));
+    });
+  },
+);
