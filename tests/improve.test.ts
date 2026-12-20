@@ -4480,6 +4480,18 @@ test('local lintはGitの各版と許容例を実行し、検証した規則だ�
       await writeFile(join(f.repo, 'extra.ts'), 'bad();');
       await writeFile(items, JSON.stringify(plan));
       expect(expectFailure(check()).stdout).toContain('既存 1件');
+      const projectFile = join(f.repo, 'sgconfig.yml');
+      const original = await readFile(projectFile, 'utf8');
+      for (const globs of ['{Tsx: ["*.ts"]}', '{}']) {
+        await writeFile(projectFile, original + 'languageGlobs: ' + globs + '\n');
+        for (const invoke of [check, apply]) {
+          const held = parsed(expectFailure(invoke()).stdout);
+          expect(held.report).toContain('languageGlobs');
+          expect(held).not.toHaveProperty('approval');
+          expect(existsSync(target)).toBe(false);
+        }
+      }
+      await writeFile(projectFile, original);
       await change(after.replace('error', 'warning'));
       expect(parsed(expectSuccess(check()).stdout).severity).toBe('warning');
       await unlink(join(f.repo, 'extra.ts'));

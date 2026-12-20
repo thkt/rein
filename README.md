@@ -147,7 +147,7 @@ rein improve local tests --session "$session"
 
 `complete` は編集に対する機械検査の成否です。`result` に実測、`delta` に変化、`evidence` に通常変異の根拠が入ります。追加故障の番号は 1 始まりです。`decisions` にある仕様や範囲、失敗理由を確認して報告します。対象未指定の `rein improve local tests` で手順を確認できます。個別調査用の `verify` と `body tests` は別の記録を使います。[CLI が確認する条件と担当者の判断](docs/improve.md)を参照してください。
 
-規則の検証には Claude Code で `/rein:improve-lint`、Codex で `$improve-lint` を使います。`rein improve local lint` の手順に沿って、採用された指摘の集計（`count` の出力）と、根拠となる各 PR の修正前後を読める資料を渡してください。収集結果と指摘があれば `rein improve count <収集結果> --items <指摘> --local` で定期実行の記録を変えずに集計できます。異なる PR が 2 件に満たない場合や、修正前後と独立した許容例を検証できない場合は保留します。見逃しや誤検出があれば適用しません。自動検証は導入済みの ast-grep の単一 TypeScript 規則に対応します。`local lint --count <集計> --items <例> --edits <差分>` で検証し、利用者が適用を希望した案だけに `--approve <approval>` を付けて再実行します。規則の検査や `check:feedback` に失敗したらその編集だけを戻します。競合は上書きしません。
+規則の検証には Claude Code で `/rein:improve-lint`、Codex で `$improve-lint` を使います。`rein improve local lint` の手順に沿って、採用された指摘の集計（`count` の出力）と、根拠となる各 PR の修正前後を読める資料を渡してください。収集結果と指摘があれば `rein improve count <収集結果> --items <指摘> --local` で定期実行の記録を変えずに集計できます。異なる PR が 2 件に満たない場合や、修正前後と独立した許容例を検証できない場合は保留します。見逃しや誤検出があれば適用しません。自動検証は導入済みの ast-grep の単一 TypeScript 規則に対応します。`sgconfig.yml` に `languageGlobs` があると、例と既存ファイルの解析言語が異なる可能性があるため、提案と適用を保留します。`local lint --count <集計> --items <例> --edits <差分>` で検証し、利用者が適用を希望した案だけに `--approve <approval>` を付けて再実行します。規則の検査や `check:feedback` に失敗したらその編集だけを戻します。競合は上書きしません。
 
 Bun テストで `mutation` を有効にしている場合、`/rein:improve-tests speed` はローカルでテストの実行時間を短縮できる箇所を調べます。commit や PR は作成しません。対象を絞るには `/rein:improve-tests speed test/run-history-interface.test.ts` のように指定します。
 

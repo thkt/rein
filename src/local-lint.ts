@@ -182,6 +182,21 @@ function example(root: string, rule: Rule, value: unknown, valid = false) {
 }
 
 export function localLint(root: string, count: string, items: string, file: string) {
+  const config = readFileSync(join(root, 'sgconfig.yml'), 'utf8');
+  const project = Bun.YAML.parse(config);
+  assert(
+    isRecord(project) &&
+      Array.isArray(project.ruleDirs) &&
+      project.ruleDirs.includes('ast-grep/rules'),
+    'ast-grep/rulesが未接続です',
+  );
+  if (Object.hasOwn(project, 'languageGlobs')) {
+    return {
+      report:
+        '保留（sgconfig.yml に languageGlobs があるため、例と既存ファイルを同じ言語で検査できるか確認できません）',
+      approval: undefined,
+    };
+  }
   const rule = candidate(file);
   assert(
     (existingText(join(root, rule.path)) ?? null) === rule.before && rule.before !== rule.after,
@@ -213,14 +228,6 @@ export function localLint(root: string, count: string, items: string, file: stri
     existingExit: measured.exit,
   };
   const result = diagnose(source, evidence);
-  const config = readFileSync(join(root, 'sgconfig.yml'), 'utf8');
-  const project = Bun.YAML.parse(config);
-  assert(
-    isRecord(project) &&
-      Array.isArray(project.ruleDirs) &&
-      project.ruleDirs.includes('ast-grep/rules'),
-    'ast-grep/rulesが未接続です',
-  );
   const approval = sha256(JSON.stringify([source, rule.edits, config, evidence]));
   if (result.severity && result.severity !== rule.severity) {
     return {
