@@ -40,6 +40,36 @@ function candidate(file: string) {
 
 type Rule = ReturnType<typeof candidate>;
 
+function checkScanOutput(stderr: string, project: boolean, errors: number) {
+  const lines = stderr.trim().split(/\r?\n/).filter(Boolean);
+  if (
+    lines[0] ===
+      '[warn] postinstall script did not run; falling back to runtime binary resolution.' &&
+    lines[1] === 'Enable postinstall to avoid the per-invocation overhead.'
+  ) {
+    lines.splice(0, 2);
+  }
+  if (project) {
+    assert(
+      lines.some((line) => /^sg: summary\|file: scannedFileCount=[1-9]\d*,/.test(line)),
+      '既存コード未検査',
+    );
+    assert(
+      lines.includes('sg: summary|rule: effectiveRuleCount=1,skippedRuleCount=0'),
+      '規則未実行',
+    );
+  }
+  for (const line of lines) {
+    assert(
+      (project && line.startsWith('sg: summary|')) ||
+        (errors > 0 &&
+          (line === 'Error: ' + errors + ' error(s) found in code.' ||
+            line === 'Help: Scan succeeded and found error level diagnostics in the codebase.')),
+      line,
+    );
+  }
+}
+
 function scan(root: string, rule: Rule, input?: string) {
   const args = ['scan', '--json=compact', '--inline-rules', rule.after];
   if (input === undefined) {
@@ -62,26 +92,7 @@ function scan(root: string, rule: Rule, input?: string) {
   const entries: unknown[] = data;
   const errors = rule.severity === 'error' ? entries.length : 0;
   assert(result.status === Number(errors > 0), '診断と終了コードが不一致');
-  const lines = result.stderr.trim().split(/\r?\n/).filter(Boolean);
-  if (input === undefined) {
-    assert(
-      lines.some((line) => /^sg: summary\|file: scannedFileCount=[1-9]\d*,/.test(line)),
-      '既存コード未検査',
-    );
-    assert(
-      lines.includes('sg: summary|rule: effectiveRuleCount=1,skippedRuleCount=0'),
-      '規則未実行',
-    );
-  }
-  for (const line of lines) {
-    assert(
-      (input === undefined && line.startsWith('sg: summary|')) ||
-        (errors > 0 &&
-          (line === 'Error: ' + errors + ' error(s) found in code.' ||
-            line === 'Help: Scan succeeded and found error level diagnostics in the codebase.')),
-      line,
-    );
-  }
+  checkScanOutput(result.stderr, input === undefined, errors);
   for (const item of entries) {
     assert(
       isRecord(item) &&
