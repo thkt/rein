@@ -53,6 +53,31 @@ lean +leanprover/lean4:v4.36.0 -DwarningAsError=true --run proofs/Verification.l
 
 Lean は版の包含と先頭一致を記号で定義する。TypeScript 側は具体的なバイト列に[実際の保存・照合処理](../src/verification-versions.ts)を使う。入力記録が正しく、ハッシュが衝突せず、検査中にファイルが変わらないことを仮定する。Git の差分収集、変異を検出した原因、表示文言、見逃し時に差分がある場合、既存検出、旧形式、複数ファイルの同時編集、任意の版の連鎖はこの照合の対象外。CLI の報告例は [improve のテスト](../tests/improve.test.ts) で確認する。
 
+### 判定に渡す値と読み取る時点
+
+[#540](https://github.com/thkt/rein/issues/540) では [#532](https://github.com/thkt/rein/issues/532) の履歴判定を最初の検査対象にした。履歴の途中で作業ツリーを読み直すと、同じ履歴と最終版を渡しても結果が変わり得る。
+
+- [body](../src/improve.ts) は報告を作る時に履歴を読み、Git 差分と未追跡のテストから最終内容を一度収集する。判定には履歴と、収集済みのバイト列に対して版を照合する関数を渡す。表示も呼び出し側が担う。[local tests](../src/local-tests.ts) は渡された snapshot の版と照合する。
+- [evaluateVerifications](../src/verification.ts) は履歴順に、鍵ごとの見逃しと検出根拠、鍵をまたいで引き継げる版を組み立てる。最後に根拠の全ファイルを照合する。照合関数がディスクを読み直さないことは呼び出し側の責任。
+
+[ast-grep の規則](../ast-grep/rules/verification-no-io.yml) はこの判定ファイルだけに適用する。改名や移動時は対象パスも更新する。対象は fs、child_process、./command の読み込み、./values.ts から名前を指定して取り込む既知の読み取り関数、Bun のファイル・プロセス操作の直接参照。[許容例と違反例](../ast-grep/rule-tests/verification-no-io-test.yml) は `bun run check` で検査する。間接呼び出し全般、別名にした Bun、計算したモジュール名、渡された関数の中身までは判別しない。
+
+a778897 の一時コピーで、最後の retained(path, version) の前に次の条件を一つずつ && で加え、必要な import を足して整形した。既存の `bun run check:static` は無変更、existsSync(path)、spawnSync('true').status === 0、existingText(path) !== undefined の4通りで成功した。追加後の `ast-grep scan src/verification.ts` は無変更で終了0、各変更で verification-no-io が1件ずつ出て終了1。同じ fs の読み取りを src/improve.ts に置いた対照は終了0だった。
+
+### 依存記録、故障注入、選択の境界
+
+[依存記録と probe](../src/record-modules.ts) は関数を差し替えて引数を観測する仕組みを共有する。記録は読み取り時の所有テスト・パス・種類で重複を除き、入力の状態を JSONL に残す。probe は対象コマンドに一致した時点で呼び出し位置とコピー先を調べる。observe はログだけを残し、注入時は対象位置に一致した回数とコピーの有無でコマンドを変える。入力の記録方法を変えても注入の順番を変える理由はない。所有者と記録済み集合、コピー先と呼び出し回数は別々の実行に閉じているため、各入口から検査する。
+
+[選択](../src/selection.ts) は到達先の照会前に全件実行が確定するかを決める。全件指定、確認済み、全件の入力、明示的に除外できる変更、Bun では削除判定用の存在確認を省く。それ以外の Vitest の変更だけをその場で調べる。明示依存で届く場合も、削除なら全件に広げる。存在確認を到達先の照会後へ移すと、照会を省ける条件が変わる。ここは実ファイルを消した状態で選択結果を検査する。
+
+a778897、Bun 1.5.0 で次の3件を同時に選んだ。正常時は全件成功し、変更を一つずつ入れると該当行だけが失敗した。このため3経路には追加の依存規則やファイル分割を設けなかった。
+
+| 一時的な変更 | 検出したテストと観測結果 |
+|---|---|
+| recordRead の record 呼び出しを削除 | [file-reads](../tests/file-reads.test.ts) で Git 除外ファイルを読んだ RAN_EXCLUDED が消えた。fs の mock に記録処理が見えないことだけを調べる recording の例は通った |
+| shouldInject の calls === 1 を 0 に変更 | [improve probe](../tests/improve.test.ts) の repeat で b に加えて初回の a も失敗した |
+| 削除判定の !existsSync(...) を false に固定 | [vitest-selection](../tests/vitest-selection.test.ts) で mapped.json 削除時に4件中 data だけを実行した |
+
 ## 再検査
 
 次のループは各ファイルの証明だけを検査する。CI ではさらに Selection と Verification を --run で実行し、TypeScript と照合する。依存公理は同じファイルの末尾に照会を加えた入力で確認できる。

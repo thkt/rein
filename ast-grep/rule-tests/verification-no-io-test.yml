@@ -1,0 +1,31 @@
+id: verification-no-io
+valid:
+  - |
+    import type { Stats } from "node:fs";
+  - |
+    import { nonblank } from './values.ts';
+    const valid = evidence.every(([path, version]) => retained(path, version));
+  - |
+    evaluateVerifications(entries, (path, version) => retainedEvidence(tests.get(path), version));
+  - |
+    const path = 'fs';
+invalid:
+  - |
+    import { existingText as read } from "./values.ts";
+    read(path);
+  - |
+    import { existsSync } from 'node:fs';
+    const valid = evidence.every(([path, version]) => existsSync(path) && retained(path, version));
+  - |
+    import { spawnSync as run } from 'node:child_process';
+    run('true');
+  - |
+    import { commandRunner } from './command.ts';
+  - |
+    const fs = await import('fs/promises');
+  - |
+    const child = require('child_process');
+  - |
+    Bun.file(path);
+  - |
+    Bun.spawnSync(['true']);
