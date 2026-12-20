@@ -64,6 +64,8 @@ def histories : List (List Event) :=
   let changes := [append, prepend].flatMap fun v =>
     [[start, other, sibling v [b]], [start, other, sibling v [b], check [v, b]]]
   changes ++ [[start], [start, check [middle]], [start, other, check [middle, b]],
+    [start, other, sibling middle [b], check [middle, b]],
+    [start, other, timeout [a, b], check [a, b]],
     [start, other, check [a, b]], [start, check [a], other],
     [start, other, timeout [b]], [start, other, timeout [b], check [b]],
     [start, timeout [], sibling b [], check [b]]]

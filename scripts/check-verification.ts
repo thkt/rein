@@ -44,9 +44,7 @@ function event(token: string, index: number) {
       Array.from(current, ([path, bytes]) => [path, fingerprint(bytes)]),
     ),
     preserved:
-      kind === 'sibling' && first?.[0] === 'a'
-        ? { a: preservedVersion(original, first[1].toString()) }
-        : {},
+      edited && first?.[0] === 'a' ? { a: preservedVersion(original, first[1].toString()) } : {},
   };
 }
 
@@ -67,4 +65,4 @@ for (const row of (await Bun.stdin.text()).trim().split('\n')) {
   );
   assert.deepEqual(target?.files, expected === '-' ? [] : [expected], row);
 }
-assert.equal(seen.size, 120);
+assert.equal(seen.size, 140);
