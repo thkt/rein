@@ -1,12 +1,24 @@
 import assert from 'node:assert/strict';
-import { lstatSync, readlinkSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import {
+  existsSync,
+  readdirSync,
+  mkdtempSync,
+  rmSync,
+  lstatSync,
+  readlinkSync,
+  mkdirSync,
+  readFileSync,
+  writeFileSync,
+} from 'node:fs';
+import { tmpdir } from 'node:os';
+import { verificationPath } from './installed.ts';
 import { dirname, join } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
 import { commandRunner, FailureAlreadyReported } from './command.ts';
 import { readConfig, matchesAny } from './config.ts';
 import { checkFaults } from './faults.ts';
 import { gitText } from './git.ts';
-import { replace, withEdits } from './improve-files.ts';
+import { checkApplied, replace, withEdits } from './improve-files.ts';
 import { packageScripts } from './inspect.ts';
 import type { PackageManager } from './installed.ts';
 import { fingerprint, preservedVersion } from './verification-versions.ts';
@@ -15,6 +27,7 @@ import {
   assertObject,
   errorMessage,
   isRecord,
+  assertStringRecord,
   isStringArray,
   nonblank,
   readObject,
@@ -294,6 +307,33 @@ export async function localTests(root: string, manager: PackageManager, options:
   }
 }
 
+async function runFeedback(root: string, manager: PackageManager, full: boolean) {
+  const directory = full ? mkdtempSync(join(tmpdir(), 'rein-local-')) : undefined;
+  try {
+    const result = await commandRunner('local tests')([manager, 'run', 'check:feedback'], {
+      cwd: root,
+      env:
+        directory === undefined
+          ? process.env
+          : { ...process.env, REIN_FULL: '1', REIN_VERIFY_RUNTIME_DIR: directory },
+      stdout: 'capture',
+      allowFailure: true,
+    });
+    if (directory !== undefined && result.code === 0) {
+      const receipts = verificationPath(directory, root, 'affected');
+      assert(
+        existsSync(receipts) && readdirSync(receipts).length > 0,
+        'check:feedbackで全qualityの実行を確認できません',
+      );
+    }
+    return result;
+  } finally {
+    if (directory !== undefined) {
+      rmSync(directory, { recursive: true, force: true });
+    }
+  }
+}
+
 async function runSession(
   root: string,
   manager: PackageManager,
@@ -317,13 +357,8 @@ async function runSession(
       )
     ).flat();
     const faults = await collect(missing, 'faults', () => inspectFaults(root, fault));
-    const feedback = options.start
-      ? undefined
-      : await commandRunner('local tests')([manager, 'run', 'check:feedback'], {
-          cwd: root,
-          stdout: 'capture',
-          allowFailure: true,
-        });
+    const full = Object.keys(tests).length === 0;
+    const feedback = options.start ? undefined : await runFeedback(root, manager, full);
     assert(
       isDeepStrictEqual(tests, snapshot()) && isDeepStrictEqual(source, inputs(root, modules)),
       '検査中に入力が変わりました',
@@ -336,7 +371,7 @@ async function runSession(
         feedback: feedback?.code,
       });
     }
-    return { snapshot: tests, keys, faults, feedback: feedback?.code };
+    return { snapshot: tests, keys, faults, feedback: feedback?.code, full: feedback && full };
   }
   function save(rows: Row[]) {
     const data = JSON.stringify({ session, modules, source, fault, history: rows });
@@ -380,23 +415,18 @@ async function runSession(
       if (items === undefined && delta) {
         assert(gains.length + delta.gainedFaults.length === 0, '同じ版で検出結果が変わりました');
       }
+      const rechecked: string[] = [];
       const rows =
-        items === undefined && previous ? base : [...base, { ...result, paths, gains, preserved }];
-      const improved = new Set(
-        rows.flatMap((row) => {
-          assert(isStringArray(row.gains));
-          return row.gains;
-        }),
-      );
-      const evidence = evaluateVerifications(
-        rows.flatMap((row) => entries(row)),
-        (path, version) => result.snapshot[path] === version,
-      );
+        items === undefined && previous
+          ? base
+          : [...base, { ...result, paths, gains, preserved, rechecked }];
+      const evidence = await finalEvidence(root, rows, base, paths, result.snapshot, rechecked);
       assert(
-        evidence.every((row) => row.valid) &&
-          evidence.filter((row) => row.files.length > 0).length === improved.size,
-        '最終差分に検出の根拠がありません',
+        isDeepStrictEqual(result.snapshot, snapshot()) &&
+          isDeepStrictEqual(source, inputs(root, modules)),
+        '検出元の確認中に入力が変わりました',
       );
+      checkApplied(edits);
       save(rows);
       return {
         session,
@@ -438,18 +468,80 @@ async function runSession(
   }
 }
 
+function evaluate(rows: Row[], snapshot: Record<string, string>) {
+  return evaluateVerifications(
+    rows.flatMap(entries),
+    (path, version) => snapshot[path] === version,
+  );
+}
+
+async function finalEvidence(
+  root: string,
+  rows: Row[],
+  base: Row[],
+  paths: string[],
+  snapshot: Record<string, string>,
+  rechecked: string[],
+) {
+  const improved = new Set(
+    rows.flatMap((row) => {
+      assert(isStringArray(row.gains));
+      return row.gains;
+    }),
+  );
+  const current = evaluate(rows, snapshot);
+  const valid = (results: typeof current) =>
+    results.every((row) => row.valid) &&
+    results.filter((row) => row.files.length > 0).length === improved.size;
+  if (valid(current)) {
+    return current;
+  }
+  const message = '最終差分に検出の根拠がありません';
+  const [path] = paths;
+  const previous = base.at(-1)?.snapshot;
+  assert(nonblank(path) && paths.length === 1 && isRecord(previous), message);
+  assertStringRecord(previous);
+  const prior = evaluate(base, previous);
+  const missing = prior.filter(
+    (row) =>
+      row.files.length === 1 &&
+      row.files[0] === path &&
+      current.some((now) => now.module === row.module && now.key === row.key && !now.files.length),
+  );
+  const { mutation } = await import('./mutator.ts');
+  await Array.fromAsync(missing, async ({ module, key }) => {
+    const report = await mutation(
+      root,
+      commandRunner('local tests'),
+      { module, key, withAssurance: false },
+      path,
+    );
+    assert(
+      'verdict' in report && report.verdict === 'killed' && report.unobserved === undefined,
+      message,
+    );
+    rechecked.push(JSON.stringify([module, key]));
+  });
+  const checked = evaluate(rows, snapshot);
+  assert(valid(checked), message);
+  return checked;
+}
+
 function entries(row: Row) {
-  const { keys, paths, snapshot, gains, preserved } = row;
-  assert(isStringArray(gains) && Array.isArray(keys) && isStringArray(paths) && isRecord(snapshot));
+  const { keys, paths, snapshot, gains, preserved, rechecked = [] } = row;
+  assert(
+    isStringArray(gains) &&
+      Array.isArray(keys) &&
+      isStringArray(paths) &&
+      isRecord(snapshot) &&
+      isStringArray(rechecked),
+  );
   return keys
     .map((key: unknown) => {
       assertObject(key);
-      return Object.assign({}, key, {
-        snapshot,
-        paths,
-        preserved,
-        edited: gains.includes(identity(key)),
-      });
+      const edited =
+        gains.includes(identity(key)) || rechecked.includes(JSON.stringify([key.module, key.key]));
+      return Object.assign({}, key, { snapshot, paths, preserved, edited });
     })
     .sort((a, b) => Number(b.edited) - Number(a.edited));
 }

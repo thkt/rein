@@ -371,10 +371,26 @@ async function typeErrors(root: string, mutatorEntry: string, candidates: Judged
   }
 }
 
+async function selectedTests(
+  root: string,
+  config: FeedbackConfig,
+  run: Run,
+  withAssurance: boolean,
+  onlyTest?: string,
+) {
+  const classes = await classification(root, config, run);
+  assert(classes.quality.length > 0, '候補0件: qualityがありません');
+  const selected = withAssurance ? [...classes.quality, ...classes.assurance] : classes.quality;
+  const tests = onlyTest === undefined ? selected : selected.filter((test) => test === onlyTest);
+  assert(tests.length, '指定した検出元がqualityにありません');
+  return tests;
+}
+
 export async function mutation(
   root: string,
   run: Run,
   request: MutationRequest,
+  onlyTest?: string,
 ): Promise<KeyReport | MutationReport> {
   const config = readConfig(root);
   const path = repoPath(root, request.module);
@@ -400,11 +416,7 @@ export async function mutation(
       ? mutationEnvironment()
       : { ...env, [instrumentationPreloadVariable]: resolveInstrumentationPreload(entry) };
   const vitestArgs = bun ? undefined : vitestRunnerArgs(root, config);
-  const classes = await classification(root, config, run);
-  assert(classes.quality.length > 0, '候補0件: qualityがありません');
-  const tests = request.withAssurance
-    ? [...classes.quality, ...classes.assurance]
-    : classes.quality;
+  const tests = await selectedTests(root, config, run, request.withAssurance, onlyTest);
   const temporary = mkdtempSync(join(tmpdir(), 'rein-tmp-'));
   let files: ReturnType<typeof mutatorFiles>;
   let exit: Awaited<ReturnType<Run>>;
@@ -459,6 +471,7 @@ export async function mutation(
     request.key === undefined || found,
     `鍵に当たる壊し方が今の${path}から作られません: ${request.key}`,
   );
+  assert(onlyTest === undefined || found?.status !== 'RuntimeError', '検出元で鍵を確認できません');
   const report = await mutationReport(
     path,
     found,

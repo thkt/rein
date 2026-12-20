@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import {
   realpathSync,
   fchmodSync,
+  fstatSync,
   lstatSync,
   readFileSync,
   writeFileSync,
@@ -33,7 +34,13 @@ function contents(path: string) {
   return text;
 }
 
-export function replace(path: string, before: string | null, after: string | null, mode?: number) {
+export function replace(
+  path: string,
+  before: string | null,
+  after: string | null,
+  mode?: number,
+  expectedMode?: number,
+) {
   const lock = path + '.rein-lock';
   const originalMode = mode ?? lstatSync(path, { throwIfNoEntry: false })?.mode;
   const fd = openSync(lock, 'wx', 0o600);
@@ -46,12 +53,20 @@ export function replace(path: string, before: string | null, after: string | nul
       }
     }
     assert(contents(path) === before, `実行中にファイルが変わりました: ${path}`);
+    if (expectedMode !== undefined) {
+      assert(
+        lstatSync(path).mode === expectedMode,
+        '実行中にファイルの権限が変わりました: ' + path,
+      );
+    }
     if (after === null) {
       rmSync(path);
-    } else {
-      renameSync(lock, path);
-      moved = true;
+      return undefined;
     }
+    const appliedMode = fstatSync(fd).mode;
+    renameSync(lock, path);
+    moved = true;
+    return appliedMode;
   } finally {
     closeSync(fd);
     if (!moved) {
@@ -131,12 +146,25 @@ function plannedEdits(root: string, kind: 'tests' | 'lint', file: string) {
   });
 }
 
-function restore(edits: ReturnType<typeof plannedEdits>) {
+type Applied = ReturnType<typeof plannedEdits>[number] & { appliedMode: number | undefined };
+
+export function checkApplied(edits: Applied[]) {
+  for (const { target, after, appliedMode } of edits) {
+    checkLocation(target);
+    assert(contents(target) === after, '検査中にファイルが変わりました: ' + target);
+    assert(
+      lstatSync(target, { throwIfNoEntry: false })?.mode === appliedMode,
+      '検査中にファイルの権限が変わりました: ' + target,
+    );
+  }
+}
+
+function restore(edits: Applied[]) {
   const conflicts = [];
-  for (const { target, before, after, mode } of edits.reverse()) {
+  for (const { target, before, after, mode, appliedMode } of edits.reverse()) {
     try {
       checkLocation(target);
-      replace(target, after, before, mode);
+      replace(target, after, before, mode, appliedMode);
     } catch (error) {
       conflicts.push(errorMessage(error));
     }
@@ -148,25 +176,22 @@ export async function withEdits<T>(
   root: string,
   kind: 'tests' | 'lint',
   file: string | undefined,
-  check: (edits: ReturnType<typeof plannedEdits>) => Promise<T>,
+  check: (edits: Applied[]) => Promise<T>,
 ) {
   if (file === undefined) {
     return check([]);
   }
   const edits = plannedEdits(root, kind, file);
-  const applied = [];
+  const applied: Applied[] = [];
   let keep = false;
   try {
     for (const edit of edits) {
       checkLocation(edit.target);
-      replace(edit.target, edit.before, edit.after);
-      applied.push(edit);
+      const appliedMode = replace(edit.target, edit.before, edit.after, edit.mode, edit.mode);
+      applied.push({ ...edit, appliedMode });
     }
-    const result = await check(edits);
-    for (const { target, after } of edits) {
-      checkLocation(target);
-      assert(contents(target) === after, `検査中にファイルが変わりました: ${target}`);
-    }
+    const result = await check(applied);
+    checkApplied(applied);
     keep = process.exitCode === undefined || process.exitCode === 0;
     return result;
   } finally {
