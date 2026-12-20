@@ -9,10 +9,11 @@ import { useDefaultTimeout } from './support/default-timeout.ts';
 useDefaultTimeout();
 
 test('一時環境でVitestを繰り返し、並行して実行しても、成功・失敗とも共有キャッシュに変更を残さない', async () => {
-  await fixture({ 'shared/.vitest-cache/other': 'keep' }, async (outer) => {
+  const files = { 'shared/.vitest-cache/other': 'keep', 'shared/@mizchi/other/package.json': '{}' };
+  await fixture(files, async (outer) => {
     const shared = join(outer.repo, 'shared');
     const cache = join(shared, '.vitest-cache');
-    for (const name of ['vitest', '@mizchi']) {
+    for (const name of ['vitest', '@mizchi/mutator']) {
       await symlink(join(vitestModules, name), join(shared, name));
     }
 
@@ -26,6 +27,7 @@ test('一時環境でVitestを繰り返し、並行して実行しても、成�
         async (f) => {
           repo = f.repo;
           await linkModules(repo, shared);
+          expect(await readdir(join(repo, 'node_modules/@mizchi'))).toEqual(['mutator']);
           const child = Bun.spawn(['node', join(shared, 'vitest/vitest.mjs'), 'run'], {
             cwd: repo,
             env: baseEnv(f),

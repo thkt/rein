@@ -4,10 +4,18 @@ import { readFileSync, existsSync } from 'node:fs';
 import { mkdir, rename, symlink, writeFile } from 'node:fs/promises';
 import { delimiter, join, relative } from 'node:path';
 import * as api from 'rein';
-import { config, files, fixture, header, linkModules, run } from './support/rein-batch.ts';
+import {
+  config,
+  files,
+  fixture,
+  header,
+  linkModules,
+  linkMutator,
+  run,
+} from './support/rein-batch.ts';
 import { mutationCommands, keyOf } from './support/mutator.ts';
 import { git } from './support/runner-affected.ts';
-import { vitestConfig, vitestHeader, vitestModules } from './support/vitest.ts';
+import { vitestConfig, vitestHeader } from './support/vitest.ts';
 import { expectFailure, expectSuccess } from './support/command-exit.ts';
 import { useDefaultTimeout } from './support/default-timeout.ts';
 
@@ -51,9 +59,7 @@ test('adult', () => expect(adult(${age})).toBe(true));`;
       };
       await expectMissing('@mizchi/mutator');
       if (!bun) {
-        const scope = join(root, 'node_modules/@mizchi');
-        await mkdir(scope, { recursive: true });
-        await symlink(join(vitestModules, '@mizchi/mutator'), join(scope, 'mutator'));
+        await linkMutator(root);
         await expectMissing('vitest');
         await writeFile(
           join(root, '.rein.json'),
@@ -184,10 +190,8 @@ test('adult', () => expect(adult(30)).toBe(true));`,
         const bin = join(caller, 'node_modules/.bin');
         const local = join(f.repo, 'node_modules/.bin');
         await mkdir(bin, { recursive: true });
-        await mkdir(local, { recursive: true });
-        for (const name of ['@mizchi', 'vitest']) {
-          await symlink(join(vitestModules, name), join(f.repo, 'node_modules', name));
-        }
+        await linkModules(f.repo);
+        await mkdir(local);
         await writeFile(join(bin, command), '#!/bin/sh\necho caller > prepared\n', { mode: 0o755 });
         if (!missing && !optionsOnly) {
           await writeFile(join(local, command), '#!/bin/sh\necho target > prepared\n', {
@@ -316,8 +320,7 @@ test('verifyMutationは対象、近い親、Gitルート、システムの順に
     const parent = join(f.repo, 'packages');
     const root = join(parent, 'app');
     const system = f.signalsOutsideRepo;
-    await mkdir(join(root, 'node_modules'));
-    await symlink(join(vitestModules, '@mizchi'), join(root, 'node_modules/@mizchi'));
+    await linkMutator(root);
     const script = `import { verifyMutation } from ${JSON.stringify(import.meta.resolve('rein'))};
 await verifyMutation({root:${JSON.stringify(root)},module:${JSON.stringify(module)}});`;
     const check = (label: string) => {

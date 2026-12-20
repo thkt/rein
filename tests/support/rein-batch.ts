@@ -80,7 +80,13 @@ export function installed(f: Fixture) {
 
 export async function linkModules(directory: string, source = vitestModules) {
   await linkVitest(directory, source);
-  await symlink(join(source, '@mizchi'), join(directory, 'node_modules/@mizchi'));
+  await linkMutator(directory, source);
+}
+
+export async function linkMutator(directory: string, source = vitestModules) {
+  const scope = join(directory, 'node_modules/@mizchi');
+  await mkdir(scope, { recursive: true });
+  await symlink(join(source, '@mizchi/mutator'), join(scope, 'mutator'));
 }
 
 export const installedFixtureWithModules: typeof fixture = (initialFiles, body) =>
