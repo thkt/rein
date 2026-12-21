@@ -1829,3 +1829,94 @@ exec "${realGit}" "$@"
     expect(afterBash(f)).toEqual(noChecks);
   });
 });
+
+for (const host of ['claude', 'agy']) {
+  test(`呼び出しIDなしで子に移動した後も子の失敗を通知する ${host}`, async () => {
+    await nestedFixture(async (home, app) => {
+      const command = 'cd repos/app && ./release.sh';
+      function invoke(f: Fixture, event: string) {
+        if (host === 'claude') {
+          return runHook(f, command, { session: firstSession, event, exit: 1 });
+        }
+        const input = agyInput(f, command, { event, result: agyResult });
+        return spawnHook(
+          f,
+          { ...input, toolCall: { ...input.toolCall, id: undefined } },
+          { exit: 1 },
+        );
+      }
+      expect(invoke(home, 'PreToolUse')).toEqual(noChecks);
+      const sha = commitChange(app);
+      const result = invoke(app, 'PostToolUse');
+      expect(result.ran).toEqual([app.repo]);
+      expect(result.stdout).toContain(failureHeadline(app, [sha]));
+    });
+  });
+}
+
+for (const action of ['./release.sh', 'git commit']) {
+  test(`開始記録なしでHomeに届いた事後から追跡済みの子を検査する ${action}`, async () => {
+    await nestedFixture(async (home, app) => {
+      beforeBash(home);
+      beforeBash(app);
+      const sha = commitChange(app);
+      const result = runHook(home, `cd repos/app && ${action}`, {
+        session: firstSession,
+        call: 'missing',
+        event: 'PostToolUse',
+        exit: 1,
+      });
+      expect(result.ran).toEqual([app.repo]);
+      expect(blockReason(result.stdout)).toContain(failureHeadline(app, [sha]));
+    });
+  });
+}
+
+test('開始位置がなければ同名の孫を検査せず移動先の曖昧さを案内する', async () => {
+  await nestedFixture(async (_home, app) => {
+    const nested = { ...app, repo: join(app.repo, 'repos/app') };
+    git(app.repo, 'clone', '--quiet', '.', nested.repo);
+    beforeBash(nested);
+    beforeBash(app);
+    const other = commitChange(nested);
+    const sha = commitChange(app);
+    const result = runHook(app, 'cd repos/app && ./release.sh', {
+      session: firstSession,
+      event: 'PostToolUse',
+      exit: 1,
+    });
+    expect(result.ran).toEqual([app.repo]);
+    expect(result.stdout).toContain(sha.slice(0, 7));
+    expect(result.stdout).not.toContain(other.slice(0, 7));
+    expect(systemMessageOf(result.stdout)).toContain('check:feedback');
+    expect(afterBash(nested).ran).toEqual([nested.repo]);
+  });
+});
+
+test('開始位置がなく移動先を解決できなければ手動検査を案内し、移動だけなら通知しない', async () => {
+  await nestedFixture(async (home, app) => {
+    beforeBash(home);
+    const post = { session: firstSession, call: 'missing', event: 'PostToolUse' };
+    const result = runHook(home, 'cd missing && ./release.sh', post);
+    expect(result.ran).toEqual([]);
+    expect(systemMessageOf(result.stdout)).toContain('check:feedback');
+    expect(runHook(app, 'cd repos/app', post)).toEqual(noChecks);
+    expect(runHook(home, 'cd missing', post)).toEqual(noChecks);
+    expect(runHook(home, 'cd missing', { ...post, cwd: home.signalsOutsideRepo })).toEqual(
+      noChecks,
+    );
+  });
+});
+
+test('呼び出しIDなしで子に移動して直接commitした同じ内容は事後に再検査しない', async () => {
+  await nestedFixture(async (home, app) => {
+    await change(app);
+    git(app.repo, 'add', '-A');
+    const command = 'cd repos/app && git commit -m x';
+    expect(beforeBash(home, command).ran).toEqual([app.repo]);
+    git(app.repo, 'commit', '-m', 'x');
+    expect(runHook(app, command, { session: firstSession, event: 'PostToolUse', exit: 1 })).toEqual(
+      noChecks,
+    );
+  });
+});

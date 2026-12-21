@@ -1,5 +1,5 @@
 import { type Entry, entriesAfter, isCommitEntry } from './reflog.ts';
-import { commitTarget } from './commit-target.ts';
+import { commitTarget, unpairedMove } from './commit-target.ts';
 import { spawnSync } from 'node:child_process';
 import { createHash, randomUUID } from 'node:crypto';
 import {
@@ -541,7 +541,7 @@ function unresolved(top: string, layer: HookInput['layer']): AfterFindings {
     notices: [
       layer === 'front'
         ? 'rein commit hook: commit先を特定できないため事前は未検査です。対象のリポジトリでcheck:feedbackを手動で実行してください'
-        : 'rein commit hook: コマンドからcommit先を特定できません。通知に含まれない対象はcheck:feedbackを手動で実行してください',
+        : 'rein commit hook: コマンドからcommit先を特定できず、検査が漏れた可能性があります。対象のパッケージでcheck:feedbackを手動で実行してください',
     ],
   };
 }
@@ -573,28 +573,39 @@ function observedWorktrees(selected: string | undefined, origin: string | undefi
   return tops;
 }
 
-function inspectLocations(
-  hook: HookInput,
-  origin: string,
-  cwd: string,
-  paired: boolean,
-  followMoves: boolean,
-) {
-  const target = commitTarget(
-    origin,
-    typeof hook.command === 'string' ? hook.command : '',
-    followMoves,
-  );
-  const selected = target && worktreeOf(target.directory);
-  const results: AfterFindings[] = [];
-  if (!target || (selected === undefined && target.direct && target.directory !== origin)) {
-    results.push(unresolved(origin, hook.layer));
+function resolveTarget(hook: HookInput, origin: string, missingStart: boolean) {
+  const command = typeof hook.command === 'string' ? hook.command : '';
+  const move = missingStart ? unpairedMove(origin, command) : undefined;
+  if (move === 'only') {
+    return undefined;
   }
-  const direct = hook.layer === 'front' && target?.direct === true;
+  if (move === 'arrived' || move === 'uncertain') {
+    const selected = worktreeOf(origin);
+    return { selected, direct: false, uncertain: move === 'uncertain' || selected === undefined };
+  }
+  const target = commitTarget(origin, command);
+  const selected = target && worktreeOf(target.directory);
+  const uncertain =
+    !target ||
+    (selected === undefined &&
+      (move === 'resolve' || (target.direct && target.directory !== origin)));
+  return { selected, direct: hook.layer === 'front' && target?.direct === true, uncertain };
+}
+
+function inspectLocations(hook: HookInput, cwd: string, start: string | undefined) {
+  const origin = start ?? cwd;
+  const missingStart = hook.layer === 'back' && hook.session !== undefined && start === undefined;
+  const target = resolveTarget(hook, origin, missingStart);
+  if (!target) {
+    return [];
+  }
+  const { selected, direct, uncertain } = target;
+  const results = uncertain ? [unresolved(origin, hook.layer)] : [];
   if (hook.session === undefined && !direct) {
     return results;
   }
-  const tops = observedWorktrees(selected, paired ? origin : undefined, cwd);
+  const includeOrigin = hook.call !== undefined || (missingStart && uncertain);
+  const tops = observedWorktrees(selected, includeOrigin ? origin : undefined, cwd);
   for (const top of tops) {
     if (top === undefined) {
       continue;
@@ -611,8 +622,7 @@ function inspectHook(hook: HookInput) {
   const path = callFile(hook);
   const cwd = hook.cwd ?? process.cwd();
   const start = hook.layer === 'back' ? takeStart(path) : undefined;
-  const missingStart = hook.layer === 'back' && path !== undefined && start === undefined;
-  const results = inspectLocations(hook, start ?? cwd, cwd, path !== undefined, !missingStart);
+  const results = inspectLocations(hook, cwd, start);
   const first = results[0];
   if (
     hook.layer === 'front' &&
