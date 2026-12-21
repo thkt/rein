@@ -141,16 +141,16 @@ function outsideRoot(prefix: string, paths: string[]) {
     .map((path) => posix.relative(prefix, path));
 }
 
-async function trackedChanges(root: string, base: DiffBase, mode: 'all' | 'existing' | 'status') {
+async function trackedChanges(root: string, base: DiffBase, mode: 'all' | 'existing') {
   const [merged, untracked, prefix] = await Promise.all([
     mergeBase(root, base),
-    untrackedPaths(root, mode === 'status' ? wholeTree : ['-z']),
+    untrackedPaths(root, ['-z']),
     prefixOf(root),
   ]);
   const mergeBaseCommit = merged.trim();
   const fields = await git(root, [
     'diff',
-    mode === 'status' ? '--name-status' : '--name-only',
+    '--name-only',
     '--no-renames',
     '--no-relative',
     ...(mode === 'existing' ? ['--diff-filter=d'] : []),
@@ -182,15 +182,4 @@ export async function untrackedOutsideRoot(root: string, top: string): Promise<s
     return [];
   }
   return outsideRoot(posix.relative(top, root) + '/', await untrackedPaths(root, wholeTree));
-}
-
-export async function changesWithStatus(root: string, base: DiffBase) {
-  const { fields, untracked, prefix } = await trackedChanges(root, base, 'status');
-  const fromRoot = (path: string) => posix.relative(prefix, path);
-  return [
-    ...fields.flatMap((status, index) =>
-      index % 2 === 0 ? [{ status, path: fromRoot(fields[index + 1] ?? '') }] : [],
-    ),
-    ...untracked.map((path) => ({ status: 'A', path: fromRoot(path) })),
-  ];
 }

@@ -105,31 +105,6 @@ theorem kept_iff (check unchanged zero canRestore : Bool) :
 
 theorem failed_check_need_not_restore : finish false false false false = .conflict := by decide
 
-inductive Remote where
-  | absent | same | different
-  deriving DecidableEq
-
-inductive Action where
-  | stop | push | reuse
-  deriving DecidableEq
-
-def publish (matchesRequest matchesTree validIndex validCommit clean : Bool) (remote : Remote) :=
-  if !(matchesRequest && matchesTree && validIndex && validCommit && clean) then Action.stop
-  else match remote with
-    | .absent => .push
-    | .same => .reuse
-    | .different => .stop
-
-theorem publish_iff (request tree index commit clean : Bool) (remote : Remote) :
-    publish request tree index commit clean remote ≠ .stop ↔
-    request ∧ tree ∧ index ∧ commit ∧ clean ∧ remote ≠ .different := by
-  cases remote <;> simp [publish, and_assoc]
-
-theorem retry_does_not_push (r t i c clean : Bool) :
-    publish r t i c clean .same ≠ .push := by
-  unfold publish
-  split <;> decide
-
 end RuntimeContracts
 
 namespace RecordsInput

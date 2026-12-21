@@ -22,17 +22,12 @@ function detectionEvidence(
   item: Verification,
   known: Map<string, Set<string>>,
 ): Evidence {
-  const { snapshot, paths, digests } = entry;
-  if (entry.edited === true && isStringArray(paths)) {
-    return paths.map((path, i) => [
-      path,
-      isRecord(snapshot)
-        ? text(snapshot[path])
-        : text(Array.isArray(digests) ? digests[i] : undefined),
-    ]);
-  }
+  const { snapshot, paths } = entry;
   if (!isRecord(snapshot)) {
     return [];
+  }
+  if (entry.edited === true && isStringArray(paths)) {
+    return paths.map((path) => [path, text(snapshot[path])]);
   }
   const preserved: Evidence = [];
   for (const [path, version] of item.evidence) {

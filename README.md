@@ -4,7 +4,7 @@ rein は JavaScript / TypeScript プロジェクト向けの CLI と、Claude Co
 
 `check:feedback` は静的検査と、Git の差分に関係するテストを実行します。CI では全テストを実行します。
 
-[導入](#導入する) · [使い方](#変更を確かめる) · [定期実行](#改善を定期実行する) · [更新](#更新する) · [変更履歴](CHANGELOG.md)
+[導入](#導入する) · [使い方](#変更を確かめる) · [移行](#旧版からの移行) · [更新](#更新する) · [変更履歴](CHANGELOG.md)
 
 ## 導入する
 
@@ -147,7 +147,7 @@ rein improve local tests --session "$session"
 
 `complete` は編集に対する機械検査の成否です。`result` に実測、`delta` に変化、`evidence` に通常変異の根拠が入ります。追加故障の番号は 1 始まりです。`decisions` にある仕様や範囲、失敗理由を確認して報告します。対象未指定の `rein improve local tests` で手順を確認できます。個別調査用の `verify` と `body tests` は別の記録を使います。[CLI が確認する条件と担当者の判断](docs/improve.md)を参照してください。
 
-規則の検証には Claude Code で `/rein:improve-lint`、Codex で `$improve-lint` を使います。`rein improve local lint` の手順に沿って、採用された指摘の集計（`count` の出力）と、根拠となる各 PR の修正前後を読める資料を渡してください。収集結果と指摘があれば `rein improve count <収集結果> --items <指摘> --local` で定期実行の記録を変えずに集計できます。異なる PR が 2 件に満たない場合や、修正前後と独立した許容例を検証できない場合は保留します。見逃しや誤検出があれば適用しません。自動検証は導入済みの ast-grep の単一 TypeScript 規則に対応します。`sgconfig.yml` に `languageGlobs` があると、例と既存ファイルの解析言語が異なる可能性があるため、提案と適用を保留します。`local lint --count <集計> --items <例> --edits <差分>` で検証し、利用者が適用を希望した案だけに `--approve <approval>` を付けて再実行します。規則の検査や `check:feedback` に失敗したらその編集だけを戻します。競合は上書きしません。
+規則の検証には Claude Code で `/rein:improve-lint`、Codex で `$improve-lint` を使います。`rein improve local lint` の手順に沿って、採用された指摘の集計（`count` の出力）と、根拠となる各 PR の修正前後を読める資料を渡してください。収集結果と指摘があれば `rein improve count <収集結果> --items <指摘> --local` で集計できます。異なる PR が 2 件に満たない場合や、修正前後と独立した許容例を検証できない場合は保留します。見逃しや誤検出があれば適用しません。自動検証は導入済みの ast-grep の単一 TypeScript 規則に対応します。`sgconfig.yml` に `languageGlobs` があると、例と既存ファイルの解析言語が異なる可能性があるため、提案と適用を保留します。`local lint --count <集計> --items <例> --edits <差分>` で検証し、利用者が適用を希望した案だけに `--approve <approval>` を付けて再実行します。規則の検査や `check:feedback` に失敗したらその編集だけを戻します。競合は上書きしません。
 
 Bun テストで `mutation` を有効にしている場合、`/rein:improve-tests speed` はローカルでテストの実行時間を短縮できる箇所を調べます。commit や PR は作成しません。対象を絞るには `/rein:improve-tests speed test/run-history-interface.test.ts` のように指定します。
 
@@ -452,17 +452,46 @@ agy では、同じスクリプトが`run_command`の前の`PreToolUse`と後の
 
 hook を切るには、`.rein.json`に`"commitHook": false`を書きます。repo に commit されるので、チームの全員で揃います。手で置いた hook があれば外します。手動hookからの移行は[エージェントへの指示と引き継ぎ](skills/setup-rein/SKILL.md#エージェントへの指示と引き継ぎ)に従います。
 
-## 改善を定期実行する
+## 旧版からの移行
 
-以下の例はエージェントが確認なしで既定ブランチに切り替え、commit、push、draft PR の作成まで行える設定です。全履歴を取得した専用の checkout で、同時に 1 件だけ実行してください。エージェントと `gh` の認証を済ませ、Git と PR への書き込み権限を用意します。作成した PR で CI を起動するには GitHub App などのトークンを使います。
+rein は手元で検証します。担当の起動、GitHub の履歴収集、Issue と Draft PR の公開は [tack の implement](https://github.com/thkt/tack/blob/d984ff1431b5db8a0837fa127412a68dfb97af1d/skills/implement/SKILL.md) が担当します。廃止したコマンドは終了 1 で止まり、投稿や記録の削除は行いません。
 
-対象の package 直下で、目的とエージェントに合わせて次のうち 1 行を実行します。`tests` は mutation を接続してから、対象と除外を Git の pathspec で指定します。`lint` は単独で使えます。
+### 切り替える前に
+
+1. 定期実行の新規起動を止めます。実行中のジョブは中断せず、使っている rein・tack の完全なコミット SHA、Bun の版、コマンドと作業場所を控えます。旧版を別の場所に固定し、既存の実装や公開が終わるまで残します。
+2. CI の専用 checkout を含め、各リポジトリで `git worktree list` を確認し、各作業場所で次を実行します。記録が空でも、未コミットの差分、ジョブのログ、公開先の Issue・PR と照合します。
 
 ```sh
-rein improve run tests --module 'src/*.ts' --module ':!*.test.ts' -- claude -p --permission-mode bypassPermissions
-rein improve run tests --module 'src/*.ts' --module ':!*.test.ts' -- codex exec --sandbox danger-full-access
-rein improve run lint -- claude -p --permission-mode bypassPermissions
+git status --short --branch
+git branch -a --list '*rein/improve-*'
+dir=$(git rev-parse --absolute-git-dir)
+ls -la "$dir/rein" "$dir/agent-gate"
 ```
+
+3. ディレクトリがあれば保護された checkout 外にコピーし、元と照合します。特に `agent-gate/launch.json`、`rein/pending-pr.json`、`improve-result.json`、`improve-{tests,lint}.jsonl`、`local-*`、外部の本文・計画・差分・未追跡ファイルを保管します。Git の clone だけでは残りません。保存済みの受容記録や作業中の worktree は消しません。
+4. 未完了なら更新を待ちます。tack は開始した版の `bun <implementの場所>/scripts/launch.ts resume <元のworktree> --inspect local` で確認し、同じ版で案内に従います。旧 rein の担当が実行中ならその担当が元の手順で検証し、旧版の `improve finish tests --exit <0か1>` または `improve finish lint --exit <0か1> --body-file <報告>` で終了します。結果だけを作ったり、ログを初期化する start や run をやり直したりしません。
+5. `pending-pr.json` がある場合は branch、commit、差分、送信先と、閉じたものを含む既存 PR の head・base・SHA を確認します。応答消失時は再投稿しません。一致する Draft があれば URL を照合し、開始時の版に既存 Draft の再利用機能があると確認できた場合だけ、同じ checkout で同じ `improve pr`（種類、題、本文、パスも同一）を再開します。未作成と確定した場合も元の公開許可の範囲で同じ旧版から再開します。検索失敗、不一致、重複の疑いは人が確認するまで止めます。
+6. 完了結果と URL を退避し、必要な検証資料を移したら切り替えます。旧ログは元の版で参照します。新しい session への流用や一括変換は行いません。
+
+### コマンドと CI の移行表
+
+| 以前の手順 | 切り替え後 |
+| --- | --- |
+| `improve start tests`、`run tests` | 担当に `rein improve local tests --module src/input.ts` を依頼。単独の CLI は担当を起動しません |
+| `improve start lint`、`run lint`、`findings`、`review` | `rein improve local lint` に手元の資料を用意。履歴収集と再発の確認は [tack の実装完了時の手順](https://github.com/thkt/tack/blob/d984ff1431b5db8a0837fa127412a68dfb97af1d/skills/implement/recurrence.md) に従います |
+| `improve finish tests`、`finish lint`、末尾の exit 行や結果ファイルを読む CI | 定期ジョブを外し、CI は対象の `bun run check` などで全件検査。改善結果は担当が報告し、計画表示や `complete: false` を成功に数えません |
+| `improve pr tests`、`pr lint` | 公開が必要なら対象と権限を確認して tack に依頼。新規は `launch.ts start <Issue番号>`、中断時は同じ worktree で resume。重複確認前に新しく起動しません |
+| 暗黙の改善ログ | `rein improve local tests` が返す ID を個別検証の `verify` と `body tests` に `--session` で指定。指定なしでは記録しません。`count` は `--local` の有無によらず集計だけを返します |
+
+`start speed`、`measure`、`speed`、`probe`、`faults`、`scan`、`accept`、`diagnose`、`apply lint` とローカルの報告用雛形も引き続き使えます。
+
+### 再インストールと版の固定
+
+[CLI の導入](#cli-を用意する)に従い、別の共有 checkout または開発依存に新しい完全な SHA を指定します。開発依存では lockfile を更新し、CI では同じ lockfile から再インストールします。tack も確認した SHA に固定し、`git submodule update --init --recursive` でその版が指定する rein を使います。単独版を更新しても tack 同梱版は変わりません。
+
+例えば tack の `d984ff1431b5db8a0837fa127412a68dfb97af1d` は rein の `0cb96d2587f5140f589a93358322e7018d480e68` を指定しています。この同梱版には `improve local` がありません。tack では `git rev-parse :rein` と `git -C rein rev-parse HEAD` の一致を確認し、単独の改善には別途固定した新しい CLI を使います。同梱版だけを手で置き換えると tack の `bin/rein` は停止します。
+
+プラグインは旧版を無効化してから[導入手順](#導入する)で追加し直すか、[更新手順](#更新する)で置き換えます。対象 package で `command -v rein`、`rein setup inspect --repo "$PWD"` と `rein setup verify --repo "$PWD"` を確認します。CI でも同じ版を確認し、旧コピーや古いジョブへの参照、hook の二重登録がないことを確かめます。
 
 ## 更新する
 
@@ -496,8 +525,6 @@ agy plugin install ./rein
 [CLI の導入方法](#cli-を用意する)に合わせて、開発依存のコミット指定と lockfile、または共有 checkout を更新します。プラグインの更新は別に行います。
 
 旧版から移行するときは、対象 package で `rein setup apply --update --repo "$PWD"` を実行し、表示された差分に従って scripts を変更します。`apply --update` はファイルを変更しません。`bun scripts/rein/runtime.mjs affected` などは `rein affected` に替えます。CI・定期実行も確認し、プロジェクトの Node.js 指定は維持します。旧 `scripts/rein/` は手編集の有無と参照が残っていないことを確認してから削除してください。
-
-0.6.4 以前の`mutation.md`の例に沿って、エージェントの出力の`improve-tests: exit`か`improve-lint: exit`の行を読む shell で CI を組んだ対象 repo は、更新の後、その CI が常に非ゼロで終わります。改善の手順は、終わり方を最後の行に書かず、`improve finish`で渡すようになったためです。CI のコマンドを、[定期実行の手順](#改善を定期実行する)の`improve run`の形へ替えます。
 
 ## 開発
 
