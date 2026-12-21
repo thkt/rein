@@ -131,6 +131,11 @@ test('廃止した改善手順は未完了の記録を変更せず、起動・�
       for (const args of [
         ['run', 'tests', '--module', 'src/*.ts', ...agent],
         ['run', 'lint', ...agent],
+        ['--module', 'src/*.ts', 'run', 'tests', ...agent],
+        ['--exit', '0', 'finish', 'tests'],
+        ['--title', 'title', 'pr', 'tests', '--body-file', 'body'],
+        ['--path', 'rules.yml', '--title=title', '--body-file', 'body', 'pr', 'lint'],
+        ['--items', 'items', 'review', 'history'],
         ['start', 'tests'],
         ['start', 'lint'],
         ['findings'],
@@ -140,7 +145,8 @@ test('廃止した改善手順は未完了の記録を変更せず、起動・�
         ...['tests', 'lint'].map((kind) => ['pr', kind, '--title', 'title', '--body-file', 'body']),
       ]) {
         const result = expectFailure(improve(f, args, gh.env));
-        expect(result.stderr).toContain('旧版で完了');
+        expect(result.stderr, args.join(' ')).toContain('旧版で完了');
+        expect(result.stderr).toContain('旧版からの移行');
         expect(result.stdout).toBe('');
       }
       expectSuccess(improve(f, ['local', 'lint'], gh.env));
@@ -190,6 +196,50 @@ function startSession(f: Fixture) {
   assert(typeof session === 'string');
   return ['--session', session];
 }
+
+test('末尾に空白があるGit管理ディレクトリにlocal testsのsessionを保存する', async () => {
+  await configuredFixture(async (f) => {
+    const dir = join(f.signalsOutsideRepo, 'admin ');
+    git(f.repo, 'init', '--separate-git-dir', dir);
+    const [, session] = startSession(f);
+    const file = 'local-' + session + '.jsonl';
+    expect(await readFile(join(dir, 'rein', file), 'utf8')).toBe('');
+    expect(existsSync(join(f.signalsOutsideRepo, 'admin', 'rein', file))).toBe(false);
+  });
+});
+
+test('末尾に空白がある作業ツリー内の差分をimprove apply lintが拒否する', async () => {
+  await configuredFixture(async (f) => {
+    const repo = f.repo + ' ';
+    git(f.repo, 'worktree', 'add', '--detach', repo);
+    await writeFile(join(repo, 'edits.json'), '[]');
+    const result = expectFailure(
+      improve({ ...f, repo }, ['apply', 'lint', '--items', 'edits.json', '--', 'true'], {}),
+    );
+    expect(result.stderr).toContain('--itemsはcheckoutの外に置いてください: edits.json');
+  });
+});
+
+test('オプション値や -- 以降の旧コマンド名を廃止した手順と誤認しない', async () => {
+  await configuredFixture(async (f) => {
+    await setScript(f, 'check:feedback', 'echo ok');
+    await writeFile(join(f.repo, 'run'), '[]');
+    await writeFile(join(f.repo, 'history'), JSON.stringify({ pullRequests: [], reverts: [] }));
+    const count = expectSuccess(improve(f, ['--items', 'run', 'count', 'history', '--local'], {}));
+    expect(parsed(count.stdout)).toEqual({ rules: [], candidates: [] });
+    const plan = join(f.signalsOutsideRepo, 'edits.json');
+    await writeFile(plan, JSON.stringify([{ path: '.oxlintrc.json', before: null, after: '{}' }]));
+    const PATH = await fakeCommand(
+      f,
+      'review',
+      "process.exit(process.argv[2] === 'finish' ? 0 : 1)",
+    );
+    const result = expectSuccess(
+      improve(f, ['--items', plan, 'apply', 'lint', '--', 'review', 'finish'], { PATH }),
+    );
+    expect(parsed(result.stdout)).toEqual({ applied: true });
+  });
+});
 
 const managers = [
   ['bun', ['add', '--dev', '--exact', '--trust']],

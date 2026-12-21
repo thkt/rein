@@ -549,8 +549,14 @@ async function verifyMutation(
 
 const isKind = (kind: string | undefined): kind is Kind => kind === 'tests' || kind === 'lint';
 
-function rejectRetired(args: string[]) {
-  const [operation, target] = args;
+const retiredOptions = {
+  title: { type: 'string' },
+  'body-file': { type: 'string' },
+  path: { type: 'string', multiple: true },
+  exit: { type: 'string' },
+} as const;
+
+function rejectRetired([operation, target]: string[]) {
   if (
     operation !== undefined &&
     (['run', 'finish', 'pr', 'findings', 'review'].includes(operation) ||
@@ -563,13 +569,13 @@ function rejectRetired(args: string[]) {
 }
 
 export function improve(root: string, args: string[], targetManager: () => PackageManager) {
-  rejectRetired(args);
   const separator = args.indexOf('--');
   const command = separator === -1 ? [] : args.slice(separator + 1);
   const { values: options, positionals } = parseArgs({
     args: separator === -1 ? args : args.slice(0, separator),
     allowPositionals: true,
     options: {
+      ...retiredOptions,
       local: { type: 'boolean' },
       session: { type: 'string' },
       at: { type: 'string' },
@@ -589,6 +595,7 @@ export function improve(root: string, args: string[], targetManager: () => Packa
       module: { type: 'string', multiple: true },
     },
   });
+  rejectRetired(positionals);
   const [action = '', kind, ...rest] = positionals;
   const help = usage(action, kind);
   const takesCommand = action === 'apply' || action === 'probe';
