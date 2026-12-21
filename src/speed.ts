@@ -102,6 +102,34 @@ function mutationResult(stdout: string, module: string) {
   return { killed, survived, uncovered, comparison: report.comparison };
 }
 
+function keys(items: unknown[]) {
+  return new Set(
+    items.map((item) => {
+      assert(isRecord(item) && nonblank(item.key), '変異の鍵がありません');
+      return item.key;
+    }),
+  );
+}
+
+function comparisonSource(root: string, module: string, detected: Set<string>) {
+  const raw = readObject(join(root, recordsDirectoryName, 'mutator/report/mutation.json'));
+  assertObject(raw.files);
+  const entry = raw.files[module];
+  assertObject(entry);
+  assert(Array.isArray(entry.mutants), '比較元の変異がありません');
+  const remaining = new Set(detected);
+  entry.mutants = entry.mutants.filter((row: unknown) => {
+    assertObject(row);
+    if (row.status !== 'Killed' || !nonblank(row.id) || !detected.has(row.id)) {
+      return false;
+    }
+    assert(remaining.delete(row.id), '比較元の変異の鍵が重複しています');
+    return true;
+  });
+  assert(!remaining.size, '比較元に検出済みの鍵がありません');
+  return JSON.stringify(raw);
+}
+
 function faster(samples: Sample[]) {
   const old = samples.filter((r) => r.version === 'before').map((r) => r.ms);
   const current = samples.filter((r) => r.version === 'after').map((r) => r.ms);
@@ -141,7 +169,7 @@ async function review(
   const baseline = await speedBaseline(root, path, saved('before'));
   events.push({ baseline, conditions });
   const detections = new Set<string>();
-  const compare = new Map<string, number>();
+  const compare = new Map<string, Set<string>>();
   const errors: string[] = [];
   async function attempt(label: string, run: () => Promise<void>) {
     try {
@@ -164,23 +192,22 @@ async function review(
     await Array.fromAsync(modules, async (module, i) => {
       await attempt(phase + ' ' + module, async () => {
         const name = 'mutation' + i;
-        const args = compare.has(module) ? [module, '--compare', saved(name)] : [module];
+        const previous = compare.get(module);
+        const args = previous ? [module, '--compare', saved(name)] : [module];
         const { code, stdout } = await scan(args);
         const report = mutationResult(stdout, module);
         stable();
         events.push({ phase, module, report });
         if (first) {
-          save(
-            name,
-            readFileSync(join(root, recordsDirectoryName, 'mutator/report/mutation.json')),
-          );
           if (report.killed.length) {
-            compare.set(module, report.killed.length);
+            const detected = keys(report.killed);
+            save(name, comparisonSource(root, module, detected));
+            compare.set(module, detected);
             detections.add(module);
           } else {
             assert(!report.survived.length, '未到達以外の変異で検出0件です');
           }
-        } else if (compare.has(module)) {
+        } else if (previous) {
           const c = report.comparison;
           assertObject(c);
           assert(
@@ -189,8 +216,14 @@ async function review(
               typeof c.retained === 'number' &&
               Number.isSafeInteger(c.retained) &&
               c.retained >= 0 &&
-              c.retained + c.lost.length + c.uncertain.length === compare.get(module),
+              c.retained + c.lost.length + c.uncertain.length === previous.size,
             '変異の比較件数が一致しません',
+          );
+          const retained = keys(report.killed).intersection(previous);
+          const accounted = retained.union(keys(c.lost)).union(keys(c.uncertain));
+          assert(
+            retained.size === c.retained && isDeepStrictEqual(accounted, previous),
+            '型検査後の変異の鍵が一致しません',
           );
           summary.mutations.push({
             module,
