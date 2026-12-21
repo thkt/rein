@@ -8,7 +8,7 @@ import { matchesAny, readConfig, repoPath } from './config.ts';
 import { bunTestCopies } from './mutation-copy.ts';
 import { assertRepoRelativePath } from './values.ts';
 
-export async function measure(root: string, file: string, before: string) {
+function sampler(root: string, file: string, before: string) {
   const config = readConfig(root);
   assert(config.runner === 'bun' && process.versions.bun, 'measureはBun専用です');
   assertRepoRelativePath(file);
@@ -25,10 +25,8 @@ export async function measure(root: string, file: string, before: string) {
   const run = commandRunner('improve measure');
   const withCopy = bunTestCopies(root);
 
-  let tests: string[] | undefined;
-  const order = ['before', 'after', 'after', 'before', 'before', 'after'] as const;
-  const runs = await Array.fromAsync(order, async (version) => {
-    const result = await withCopy(async (copy) => {
+  return (version: 'before' | 'after') =>
+    withCopy(async (copy) => {
       const path = join(copy.root, file);
       assert(
         realpathSync(path) === path && readFileSync(path).equals(source.after),
@@ -47,6 +45,27 @@ export async function measure(root: string, file: string, before: string) {
       const xml = readFileSync(copy.report, 'utf8');
       return { ms, tests: probeCases(xml, copy.root, file, 'measure').tests };
     });
+}
+
+export function speedBaseline(root: string, file: string, before: string) {
+  return sampler(root, file, before)('before');
+}
+
+export type Sample = { version: 'before' | 'after'; ms: number };
+
+export async function measure(
+  root: string,
+  file: string,
+  before: string,
+  samples?: Sample[],
+  expected?: string[],
+) {
+  const sample = sampler(root, file, before);
+  let tests = expected;
+  const order = ['before', 'after', 'after', 'before', 'before', 'after'] as const;
+  const runs = await Array.fromAsync(order, async (version) => {
+    const result = await sample(version);
+    samples?.push({ version, ms: result.ms });
     tests ??= result.tests;
     assert(isDeepStrictEqual(tests, result.tests), '実行したテスト名が一致しません');
     return { version, ms: result.ms };

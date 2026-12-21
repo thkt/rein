@@ -337,7 +337,7 @@ function parentLinkCheck(root: string) {
   };
 }
 
-function reviewConditions(root: string, files: string[], fixtures: string[]) {
+export function reviewConditions(root: string, files: string[], fixtures: string[]) {
   const ignored = new Set([...files, ...fixtures].map((path) => resolve(root, path)));
   const checkParents = parentLinkCheck(root);
   const paths = gitText(root, ['ls-files', '-z', '-co', '--exclude-standard']).split('\0');
