@@ -10,7 +10,7 @@ import { useDefaultTimeout } from './support/default-timeout.ts';
 
 useDefaultTimeout();
 
-test('提案と見送りの両雛形で検証記録を案内し、診断で保留理由を返す', async () => {
+test('診断で保留理由を返す', async () => {
   await installedFixture(files, async (f) => {
     const gh = await fakeGh(f);
     const cli = (...args: string[]) =>
@@ -27,26 +27,6 @@ test('提案と見送りの両雛形で検証記録を案内し、診断で保�
     await writeFile(items, JSON.stringify(input.prs.map(({ pr }) => ({ issue: input.issue, pr }))));
     const counted = expectSuccess(cli('count', source, '--items', items)).stdout;
     await writeFile(source, counted);
-    const body = (kind: string) => expectSuccess(cli('body', kind)).stdout;
-    for (const kind of ['lint', 'report']) {
-      const template = body(kind);
-      for (const word of [
-        '候補ごと',
-        '提案',
-        '保留',
-        '理由',
-        '出典',
-        '版',
-        '位置',
-        'コマンド',
-        '期待',
-        '実際',
-        '取得',
-        '実行',
-      ]) {
-        expect(template).toContain(word);
-      }
-    }
     await writeFile(
       items,
       JSON.stringify({

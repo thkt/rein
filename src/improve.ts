@@ -58,7 +58,7 @@ const forms = {
   scan: 'scan --module <モジュール> [--timeout-ms <ミリ秒>]',
   count: 'count <収集結果> --items <指摘>',
   'ast-grep-init': 'ast-grep-init',
-  body: 'body <tests|lint|review|report>（tests は --session <ID> も可）',
+  body: 'body tests --session <ID>',
 };
 
 function usage(choices: string[]) {
@@ -66,48 +66,6 @@ function usage(choices: string[]) {
 }
 
 const allUsage = usage(Object.values(forms));
-
-const diagnosisGuide =
-  '候補ごとに提案・保留の理由を記し、各PRの修正前後と各許容例の出典、版、ファイルと位置の範囲、コマンド、期待と実際の結果を示す。取得・特定・実行できなかった項目は理由を記す';
-
-const bodySections = {
-  tests: {
-    埋めた壊し方:
-      '鍵、パスと行、規則、置換前後、追加テスト、--keyのverdict。Bunの追加故障は鍵なしでテスト位置、期待の根拠、置換、確認範囲、改善前後の正常版と故障版の結果',
-    記録へ足した壊し方: '鍵、パスと行、置換前後、動作が変わらない理由',
-    埋めていない壊し方:
-      '鍵、パスと行、置換前後、見送った理由。Bunの追加故障は鍵なしでテスト位置、期待の根拠、置換、確認範囲、検出したテスト名か未確認の理由',
-    飛ばしたモジュール: 'パス、失敗または時間切れの理由。errorsは鍵、パスと行、reason',
-  },
-  lint: {
-    足した規則: '規則名、linterかast-grep、強さ、既存コードでの件数',
-    元になった指摘: '規則ごとのPR番号、コメントURLかrevertのcommit',
-    規則を確かめた結果: diagnosisGuide,
-    閾値に届かない候補: '指摘とPR番号',
-    表せなかった指摘: '指摘、PR番号、規則にしなかった理由',
-  },
-  review: {
-    見直した規則: '規則名と追加したPR番号',
-    判断と理由: '規則ごとの維持・限定・修正・撤回・保留の理由、参照PR、同じ指摘、抑制理由',
-    変える前と後の診断の件数: '規則ごとに違反例、許容例、既存コードを比較',
-    利用者に尋ねたいこと: '保留した規則の確認事項',
-  },
-  report: {
-    見直した規則: '規則名、判断、理由、保留時の確認事項。未集計ならその理由',
-    候補: '閾値に届かない指摘とPR番号。' + diagnosisGuide + '。未集計ならその理由',
-    採らなかった指摘:
-      'PR本文で未修正・不採用とされた指摘とPR番号。採用は利用者が判断。未集計ならその理由',
-  },
-};
-
-function bodyTemplate(kind: keyof typeof bodySections, filled = new Map<string, string[]>()) {
-  return Object.entries(bodySections[kind])
-    .map(([heading, guide]) => {
-      const content = filled.get(heading)?.join('\n') ?? `<${guide}。該当がなければ「なし」>`;
-      return `## ${heading}\n\n${content}`;
-    })
-    .join('\n\n');
-}
 
 function records(value: unknown, message = '収集結果が配列ではありません') {
   assert(Array.isArray(value), message);
@@ -392,7 +350,7 @@ const reasons = {
   unknown: '変更前の検出状況は未確認',
 };
 
-function verificationSections(entries: Record<string, unknown>[], tests: Map<string, Buffer>) {
+function verificationBody(entries: Record<string, unknown>[], tests: Map<string, Buffer>) {
   const filled = new Map<string, string[]>();
   const results = evaluateVerifications(entries, (path, version) =>
     retainedEvidence(tests.get(path), version),
@@ -411,7 +369,20 @@ function verificationSections(entries: Record<string, unknown>[], tests: Map<str
     ];
     filled.getOrInsertComputed(heading, () => []).push(line.filter(Boolean).join('、'));
   }
-  return filled;
+  const bodySections = {
+    埋めた壊し方:
+      '鍵、パスと行、規則、置換前後、追加テスト、--keyのverdict。Bunの追加故障は鍵なしでテスト位置、期待の根拠、置換、確認範囲、改善前後の正常版と故障版の結果',
+    記録へ足した壊し方: '鍵、パスと行、置換前後、動作が変わらない理由',
+    埋めていない壊し方:
+      '鍵、パスと行、置換前後、見送った理由。Bunの追加故障は鍵なしでテスト位置、期待の根拠、置換、確認範囲、検出したテスト名か未確認の理由',
+    飛ばしたモジュール: 'パス、失敗または時間切れの理由。errorsは鍵、パスと行、reason',
+  };
+  return Object.entries(bodySections)
+    .map(([heading, guide]) => {
+      const content = filled.get(heading)?.join('\n') ?? `<${guide}。該当がなければ「なし」>`;
+      return `## ${heading}\n\n${content}`;
+    })
+    .join('\n\n');
 }
 
 function applyLint(
@@ -527,7 +498,6 @@ export function improve(root: string, args: string[], targetManager: () => Packa
     args: separator === -1 ? args : args.slice(0, separator),
     allowPositionals: true,
     options: {
-      local: { type: 'boolean' },
       session: { type: 'string' },
       at: { type: 'string' },
       filter: { type: 'string' },
@@ -641,7 +611,7 @@ export function improve(root: string, args: string[], targetManager: () => Packa
       return scanModules(root, manager, modules, timeoutMs);
     },
     count() {
-      assert(nonblank(kind) && nonblank(options.items) && only('items', 'local'), help);
+      assert(nonblank(kind) && nonblank(options.items) && only('items'), help);
       return countFindings(readObject(kind), readJson(options.items));
     },
     'ast-grep-init'() {
@@ -649,12 +619,8 @@ export function improve(root: string, args: string[], targetManager: () => Packa
       return initAstGrep(root, manager);
     },
     body() {
-      assert(hasKey(bodySections, kind) && only('session'), help);
-      if (session === undefined) {
-        return bodyTemplate(kind);
-      }
-      const entries = evidenceEntries(evidencePath(root, session));
-      return bodyTemplate(kind, verificationSections(entries, changedTests(root)));
+      assert(kind === 'tests' && only('session') && session !== undefined, help);
+      return verificationBody(evidenceEntries(evidencePath(root, session)), changedTests(root));
     },
     local() {
       assert(isKind(kind), help);

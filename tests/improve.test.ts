@@ -15,13 +15,7 @@ import {
 } from 'node:fs/promises';
 import { join } from 'node:path';
 
-import {
-  bodyHeadings,
-  diagnosticExamples,
-  fakeCommand,
-  fakeGh,
-  passingTest,
-} from './support/improve.ts';
+import { diagnosticExamples, fakeCommand, fakeGh, passingTest } from './support/improve.ts';
 import { expectFailure, expectSuccess } from './support/command-exit.ts';
 import { isRecord, isStringArray } from './support/json.ts';
 import {
@@ -120,6 +114,10 @@ test('引数不足や残った公開オプションで単独検証を開始し�
       ['finish', 'tests', '--exit', '0'],
       ['body'],
       ['body', 'both'],
+      ['body', 'lint'],
+      ['body', 'review'],
+      ['body', 'report'],
+      ['body', 'tests'],
       ['body', 'tests', '--title', 't'],
       ['ast-grep-init', 'lint'],
       ['ast-grep-init', '--title', 't'],
@@ -846,20 +844,16 @@ test('improve ast-grep-initは、package.jsonのscriptsにcheck:feedbackが無�
   });
 });
 
-test('improve bodyは4種類の雛形を指定順の見出しで出し、ghに接続しない', async () => {
+test('improve body testsは空の検証記録でも見出しを順に出し、ghに接続しない', async () => {
   await configuredFixture(async (f) => {
     const gh = await fakeGh(f);
-    for (const [kind, headings] of Object.entries(bodyHeadings)) {
-      const result = expectSuccess(improve(f, ['body', kind], gh.env));
-      expect(result.stdout.startsWith('## '), kind).toBe(true);
-      expect(
-        result.stdout
-          .split('\n')
-          .filter((line) => line.startsWith('## '))
-          .map((line) => line.slice(3)),
-        kind,
-      ).toEqual(headings);
-    }
+    const result = expectSuccess(improve(f, ['body', 'tests', ...startSession(f)], gh.env));
+    expect(result.stdout.match(/^## .+$/gm)).toEqual([
+      '## 埋めた壊し方',
+      '## 記録へ足した壊し方',
+      '## 埋めていない壊し方',
+      '## 飛ばしたモジュール',
+    ]);
     expect(await gh.calls()).toEqual([]);
   });
 });
@@ -882,6 +876,7 @@ test('improve countは同じPRの指摘をまとめ、revertも含め2つ以上�
       JSON.stringify([repeated, repeated, { issue: '色', pr: 8 }, { issue: '色', pr: 3 }]),
     );
     const first = expectSuccess(count());
+    expectFailure(improve(f, ['count', source, '--items', items, '--local'], {}));
     expect(parsed(first.stdout)).toEqual({
       rules: [{ issue: '色', prs: [3, 8] }],
       candidates: [{ issue: '余白', prs: [12] }],
