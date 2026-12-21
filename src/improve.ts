@@ -498,7 +498,6 @@ export function improve(root: string, args: string[], targetManager: () => Packa
     args: separator === -1 ? args : args.slice(0, separator),
     allowPositionals: true,
     options: {
-      local: { type: 'boolean' },
       session: { type: 'string' },
       at: { type: 'string' },
       filter: { type: 'string' },
@@ -612,7 +611,7 @@ export function improve(root: string, args: string[], targetManager: () => Packa
       return scanModules(root, manager, modules, timeoutMs);
     },
     count() {
-      assert(nonblank(kind) && nonblank(options.items) && only('items', 'local'), help);
+      assert(nonblank(kind) && nonblank(options.items) && only('items'), help);
       return countFindings(readObject(kind), readJson(options.items));
     },
     'ast-grep-init'() {

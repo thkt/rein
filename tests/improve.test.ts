@@ -876,6 +876,7 @@ test('improve countは同じPRの指摘をまとめ、revertも含め2つ以上�
       JSON.stringify([repeated, repeated, { issue: '色', pr: 8 }, { issue: '色', pr: 3 }]),
     );
     const first = expectSuccess(count());
+    expectFailure(improve(f, ['count', source, '--items', items, '--local'], {}));
     expect(parsed(first.stdout)).toEqual({
       rules: [{ issue: '色', prs: [3, 8] }],
       candidates: [{ issue: '余白', prs: [12] }],

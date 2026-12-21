@@ -4,6 +4,8 @@
 
 ## 未リリース
 
+- `improve count` の `--local` を廃止しました。フラグを外すと従来と同じく手元で集計できます。
+
 - 報告用の空の雛形（`improve body lint`、`review`、`report`、セッション指定なしの `improve body tests`）を廃止しました。検証記録の表示には `improve body tests --session <ID>` を使ってください。
 
 - 改善担当の起動と GitHub 操作を tack に移しました。更新前に[旧版の完了と CI の移行](README.md#旧版からの移行)を確認してください。
