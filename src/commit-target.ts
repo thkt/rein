@@ -36,6 +36,9 @@ function* splitCommands(command: string) {
 
 function* commands(command: string) {
   for (const { words, separator } of splitCommands(command)) {
+    if (!words.length) {
+      continue;
+    }
     const redirected = stripAssignments(words);
     stripCommand(words);
     yield { words, separator, redirected };
@@ -159,8 +162,15 @@ function isMove(words: string[]) {
   return /^\(*(?:cd|pushd|popd)$/.test(words[0] ?? '');
 }
 
+function beforeMove(cwd: string, path: string, suffix: string) {
+  if (path.split('/').includes('..')) {
+    return undefined;
+  }
+  return suffix === '/' ? cwd : resolve(cwd).slice(0, -suffix.length) || '/';
+}
+
 export function unpairedMove(cwd: string, command: string) {
-  const steps = [...commands(command)].filter(({ words }) => words.length > 0);
+  const steps = [...commands(command)];
   const moves = steps.filter(({ words }) => isMove(words));
   const [move] = moves;
   if (!move) {
@@ -180,15 +190,20 @@ export function unpairedMove(cwd: string, command: string) {
   const suffix = resolve('/', path);
   const candidate = tryRead(() => realpathSync(destination));
   if (suffix === '/' || resolve(cwd).endsWith(suffix)) {
-    return candidate === undefined || candidate === tryRead(() => realpathSync(cwd))
-      ? 'arrived'
-      : 'uncertain';
+    if (candidate !== undefined && candidate !== tryRead(() => realpathSync(cwd))) {
+      return 'uncertain';
+    }
+    return { before: beforeMove(cwd, path, suffix) };
   }
   return candidate === undefined ? 'uncertain' : 'resolve';
 }
 
-export function commitTarget(cwd: string, command: string, arrived = false) {
-  let current: string | undefined = cwd;
+export function commitTarget(
+  cwd: string,
+  command: string,
+  arrived?: { before: string | undefined },
+) {
+  let current = arrived ? arrived.before : cwd;
   let selected: string | undefined;
   let direct = false;
   for (const { words, separator, redirected } of commands(command)) {

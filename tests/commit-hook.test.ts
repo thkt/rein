@@ -1989,3 +1989,41 @@ test('移動済みでもgit -Cの対象を特定できなければ手動検査�
     expect(message).toContain('check:feedbackを手動で実行');
   });
 });
+
+for (const command of [
+  'cd repos/app && OUT=$(./release.sh)',
+  'cd repos/app && OUT="$(git commit -m p)"',
+  'git -C repos/app commit && cd repos/app',
+]) {
+  test(`開始位置なしで移動先のcommitだけを通知する ${command}`, async () => {
+    await nestedFixture(async (home, app) => {
+      beforeBash(app, 'pwd');
+      beforeBash(home, command);
+      const sha = commitChange(app);
+      const result = runHook(app, command, {
+        session: firstSession,
+        event: 'PostToolUse',
+        exit: 1,
+      });
+      expect(result.ran).toEqual([app.repo]);
+      expect(blockReason(result.stdout)).toContain(failureHeadline(app, [sha]));
+    });
+  });
+}
+
+test('IDなしで追跡済みの移動先とgit -Cの両方にcommitした場合は各1回検査する', async () => {
+  await nestedFixture(async (home, app) => {
+    const lib = { ...home, repo: join(home.repo, 'repos/lib') };
+    git(home.repo, 'clone', '--quiet', '.', lib.repo);
+    beforeBash(app, 'pwd');
+    const command = 'cd repos/app && ./release.sh && git -C ../lib commit';
+    beforeBash(home, command);
+    const headlines = [app, lib].map((f) => failureHeadline(f, [commitChange(f)]));
+    const result = runHook(app, command, { session: firstSession, event: 'PostToolUse', exit: 1 });
+    expect(result.ran.toSorted()).toEqual([app.repo, lib.repo]);
+    const reason = blockReason(result.stdout);
+    for (const headline of headlines) {
+      expect(reason).toContain(headline);
+    }
+  });
+});

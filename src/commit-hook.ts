@@ -563,11 +563,21 @@ function takeStart(path: string | undefined) {
   });
 }
 
-function observedWorktrees(selected: string | undefined, origin: string | undefined, cwd: string) {
+function observedWorktrees(
+  selected: string | undefined,
+  origin: string | undefined,
+  cwd: string,
+  trackedSession?: string,
+) {
   const tops = new Set([selected]);
   if (origin !== undefined) {
     for (const location of new Set([origin, cwd])) {
       tops.add(worktreeOf(location));
+    }
+  } else if (trackedSession !== undefined) {
+    const destination = worktreeOf(cwd);
+    if (destination !== undefined && existsSync(stateFile(trackedSession, destination, 'cursor'))) {
+      tops.add(destination);
     }
   }
   return tops;
@@ -583,13 +593,19 @@ function resolveTarget(hook: HookInput, origin: string, missingStart: boolean) {
     const selected = worktreeOf(origin);
     return { selected, direct: false, uncertain: true };
   }
-  const target = commitTarget(origin, command, move === 'arrived');
+  const arrived = typeof move === 'object' ? move : undefined;
+  const target = commitTarget(origin, command, arrived);
   const selected = target && worktreeOf(target.directory);
   const uncertain =
     !target ||
     (selected === undefined &&
       (move !== undefined || (target.direct && target.directory !== origin)));
-  return { selected, direct: hook.layer === 'front' && target?.direct === true, uncertain };
+  return {
+    selected,
+    trackedSession: arrived ? hook.session : undefined,
+    direct: hook.layer === 'front' && target?.direct === true,
+    uncertain,
+  };
 }
 
 function inspectLocations(hook: HookInput, cwd: string, start: string | undefined) {
@@ -605,7 +621,12 @@ function inspectLocations(hook: HookInput, cwd: string, start: string | undefine
     return results;
   }
   const includeOrigin = hook.call !== undefined || (missingStart && uncertain);
-  const tops = observedWorktrees(selected, includeOrigin ? origin : undefined, cwd);
+  const tops = observedWorktrees(
+    selected,
+    includeOrigin ? origin : undefined,
+    cwd,
+    target.trackedSession,
+  );
   for (const top of tops) {
     if (top === undefined) {
       continue;
