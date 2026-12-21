@@ -68,7 +68,7 @@ codex plugin add rein@rein
 
 `verify --codex` は対象プロジェクトの `hooks/list` から、`rein@rein` のプラグインが定義した commit 前後の hook を照合します。定義ファイルの場所を基準にコマンドを確認し、前後それぞれで対象が一つに定まり、有効かつ承認済みのときだけ hook の導入を完了とします。定義の読み取りエラーや識別情報の不足・矛盾は「取得不能」と表示します。対象が見つからない場合は `plugin/list` で未導入・無効・hook 未検出を区別します。
 
-対象プロジェクトで `$setup-rein` を呼びます。[導入後の動作確認](skills/setup-rein/SKILL.md#導入したブランチで動作を確かめる)
+対象プロジェクトで `$setup-rein` を呼びます。導入後は `rein setup verify --repo "$PWD" --codex` でプロジェクトの検査と hook の承認状態を確認します。
 
 ### agy へ導入する
 
@@ -145,7 +145,7 @@ rein improve local tests --session "$session"
 
 復元や全取消でテスト差分がなくなった場合、再検査では `REIN_FULL=1` を付けて `check:feedback` を実行します。標準の `rein affected` は全 quality を検査します。全 quality の実行記録がない場合は終了 0 でも未確認です。この再検査では `--audit` を併用できません。失敗した編集は復元後の検査が通っても未完了で、復元の確認結果は `confirmed` に入ります。全取消後の再検査が通ると、取り消した編集の根拠は `evidence` から外れます。
 
-`complete` は編集に対する機械検査の成否です。`result` に実測、`delta` に変化、`evidence` に通常変異の根拠が入ります。追加故障の番号は 1 始まりです。`decisions` にある仕様や範囲、失敗理由を確認して報告します。対象未指定の `rein improve local tests` で手順を確認できます。個別調査用の `verify` と `body tests` は別の記録を使います。[CLI が確認する条件と担当者の判断](docs/improve.md)を参照してください。
+`complete` は編集に対する機械検査の成否です。`result` に実測、`delta` に変化、`evidence` に通常変異の根拠が入ります。追加故障の番号は 1 始まりです。`decisions` にある仕様や範囲、失敗理由を確認して報告します。対象未指定の `rein improve local tests` で手順を確認できます。個別調査用の `verify` と `body tests` は別の記録を使います。
 
 規則の検証には Claude Code で `/rein:improve-lint`、Codex で `$improve-lint` を使います。`rein improve local lint` の手順に沿って、採用された指摘の集計（`count` の出力）と、根拠となる各 PR の修正前後を読める資料を渡してください。収集結果と指摘があれば `rein improve count <収集結果> --items <指摘> --local` で集計できます。異なる PR が 2 件に満たない場合や、修正前後と独立した許容例を検証できない場合は保留します。見逃しや誤検出があれば適用しません。自動検証は導入済みの ast-grep の単一 TypeScript 規則に対応します。`sgconfig.yml` に `languageGlobs` があると、例と既存ファイルの解析言語が異なる可能性があるため、提案と適用を保留します。`local lint --count <集計> --items <例> --edits <差分>` で検証し、利用者が適用を希望した案だけに `--approve <approval>` を付けて再実行します。規則の検査や `check:feedback` に失敗したらその編集だけを戻します。競合は上書きしません。
 
@@ -163,13 +163,13 @@ Bun テストで `mutation` を有効にしている場合、`/rein:improve-test
 
 `mutation` を使う場合、`apply` は [@mizchi/mutator](https://github.com/mizchi/mutator) を固定バージョンで `devDependencies` に追加します。
 
-導入時の`verify`は、対象の package で分類が完了し、`check:affected`と`check:feedback`の両方で全 quality が成功したことを確認します。たとえば`check:feedback`が`git diff --check`だけだと、終了コードが 0 でも検証に失敗します。独自のスクリプトから呼ぶ場合は、環境変数を引き継いでください。静的検査の抜けや、失敗が正しく伝わるかは、[導入手順](skills/setup-rein/SKILL.md#導入したブランチで動作を確かめる)のとおり、実際に違反を入れて確認します。
+導入時の`verify`は、対象の package で分類が完了し、`check:affected`と`check:feedback`の両方で全 quality が成功したことを確認します。たとえば`check:feedback`が`git diff --check`だけだと、終了コードが 0 でも検証に失敗します。独自のスクリプトから呼ぶ場合は、環境変数を引き継いでください。静的検査には既知の違反を一時的に入れ、`check:feedback` が失敗することを確認してから、その違反だけを戻します。
 
 ### worktree を足して作業する Bun テストの repo
 
 新しい worktree の`check:affected`は、同じ repo のほかの checkout から依存記録を探します。手元の記録が古い実行環境や設定で作られた場合も、今の条件に合う記録があればテストごとに使います。前回失敗したテストや、スキップで手元の記録が消えたテストは再実行します。使える記録がどこにもなければ、全 quality を実行します。
 
-Bun のテストが直接読んだファイルは、Git が無視していてもパスと内容のハッシュを手元の依存記録に残します。次に Git の差分からテストを選ぶとき、内容が違えば読んだテストを再実行します。読み込み時と保存時でファイルの状態が違う場合は、そのテストの記録を残しません。ディレクトリの一覧だけで見つかる除外ファイル、`node_modules` 内、Git のルート外を直接指定したファイル読み取りは対象外です。Git 内のリンク経由では外部の内容のハッシュが残り、import では外部の絶対パスも残る場合があります。[隣のパッケージ、外部リンクの参照先、Git が無視するファイル](docs/bun-dependencies.md)だけを変えたときは、`REIN_FULL=1 bun run check:affected` で全 quality を実行してください。
+Bun のテストが直接読んだファイルは、Git が無視していてもパスと内容のハッシュを手元の依存記録に残します。次に Git の差分からテストを選ぶとき、内容が違えば読んだテストを再実行します。読み込み時と保存時でファイルの状態が違う場合は、そのテストの記録を残しません。ディレクトリの一覧だけで見つかる除外ファイル、`node_modules` 内、Git のルート外を直接指定したファイル読み取りは対象外です。Git 内のリンク経由では外部の内容のハッシュが残り、import では外部の絶対パスも残る場合があります。隣のパッケージ、外部リンクの参照先、Git が無視するファイルだけを変えたときや、Git ルート外の直接読み取り先を変えたときは、`REIN_FULL=1 bun run check:affected` で全 quality を実行してください。
 
 Git ルート外のファイルを `readFileSync('../../ext/value.ts')` のように直接読むと、リンク経由の読み取りや import と違って依存記録に残りません。そのファイルを変えたときは、対象パッケージにも変更があるかどうかにかかわらず、`REIN_FULL=1 bun run check:affected` を実行してください。通常選択が成功しても、このテストが実行されない場合があります。
 
@@ -452,7 +452,7 @@ agy では、同じスクリプトが`run_command`の前の`PreToolUse`と後の
 
 以前の版の`apply`は、Git のルートの`AGENTS.md`へ`check:feedback`を実行する指示を書きました。今の`apply`と`apply --update`は、その指示の行を見つけると、パスと行番号を表示します。`AGENTS.md`は変えません。要らなければ、その行を消します。
 
-hook を切るには、`.rein.json`に`"commitHook": false`を書きます。repo に commit されるので、チームの全員で揃います。手で置いた hook があれば外します。手動hookからの移行は[エージェントへの指示と引き継ぎ](skills/setup-rein/SKILL.md#エージェントへの指示と引き継ぎ)に従います。
+hook を切るには、`.rein.json`に`"commitHook": false`を書きます。repo に commit されるので、チームの全員で揃います。手動 hook から移行する場合は、旧 `feedback-hook.sh` を呼ぶ設定を確認し、同梱 hook と二重に実行されないようにします。
 
 ## 旧版からの移行
 
@@ -541,45 +541,9 @@ bun install --frozen-lockfile --ignore-scripts
 bun run check
 ```
 
-このリポジトリの commit hook を使う場合は、上のシェルからエージェントを起動してください。Bun 1.5 をフルパスで起動しても、hook や子プロセスは `PATH` から Bun を探します。1.5.0 未満の Bun が先に見つかると `bun lint` が失敗します。
+子プロセスも PATH 上の Bun を使います。CI の検査は[ワークフロー](.github/workflows/ci.yml)、個別のコマンドは[package.json](package.json)を参照してください。
 
-`bun run lint` と `bun run typecheck` は Bun 組み込みの型情報付き lint と型検査を使います。Bun 1.5 の型検査は前回の結果を再利用します。全ファイルを検査し直すには `bun run typecheck --force` を実行します。`tsconfig.json` の `target` と `lib` は ESNext です。固定版の Bun は Oxlint の `typescript/no-unsafe-class-instance-assignment` に未対応です。
-
-導入先の検査対象を調べるテストでは、Oxlint と tsc の代わりに `bun lint` と `bun check` を使います。`tsc --showConfig` の出力はテスト用の tsconfig の内容で代用するため、実際の tsc による設定の展開は検証しません。
-
-組み込みの `bun lint` には Bun 1.5 が必要です。CI では固定版で全検査を実行し、最新安定版でも型検査、テストの分類と実行を確認します。
-
-### 検証の分担
-
-| 検証方法 | 担当する範囲 | 手元で実行するコマンド |
-| --- | --- | --- |
-| Lean | 任意の集合や履歴に対する定理。テスト選択64通りと検出履歴160通りは Lean が出した期待値と実装を照合する | `bun run check:proofs`（elan が必要） |
-| Z3 | 依存記録の統合と変更検出の論理式を検査し、[契約の索引](docs/invariants.md) と実装ファイルの対応も照合する | `sh scripts/check-contracts.sh`（Z3 が必要） |
-| TLA-ts | 本番の判定関数を有限の入力で探索する。テストの選択と補完、失敗後の再試行、worktree 間の記録再利用、実行中の変更など | `bun run check:tla` |
-| TLA-ts の故障検出 | 全25モデルで実装に計67通りの故障を入れ、指定した不変条件がそれぞれの誤りを検出するか確認する | `bun run check:tla:mutation` |
-| Quint | 依存記録の規則を最大12ステップ、計20,000例で検査する。固定の履歴は Git と Bun で再生する | `bun run check:quint` |
-| fast-check | 変更ファイル、依存関係、全件成功の記録を組み合わせて実装の性質を調べる | `bun test ./tests/selection-properties.test.ts` |
-| Bun Test | 実ファイル、Git、子プロセスを使い、判定関数の呼び出し方や CLI の結果を確認する | `bun run test` |
-| ミューテーションテスト | 指定した実装に故障を入れ、テストが検出できるか調べる | `bun run mutation <モジュール>` |
-
-固定版の CI と同じ検査を手元で行うには、`bun run check`、`bun run check:tla`、`bun run check:tla:mutation`、`bun run check:proofs`、`sh scripts/check-contracts.sh` を実行します。`check` は静的検査、分類と全テストを実行し、Quint と fast-check も含みます。通常の `bun run mutation` は必要なときに個別に実行します。[モデルの仮定・保証と検査の分担](docs/proofs.md)も参照してください。
-
-| 置き場所 | 内容 |
-| --- | --- |
-| `src/` | CLI と実行部の正本 |
-| `proofs/` | Lean の証明と実装照合用の期待値の生成 |
-| `models/` | Quint の依存記録モデルと、実装の判定関数を呼び出す TLA-ts のモデル。[検査範囲](docs/proofs.md) |
-| `tests/` | テスト。直下に`<対象>.test.ts`を置く |
-| `bin/rein` | Home Repo と単独利用で共通の CLI |
-| `hooks/` と `skills/` | プラグインの hook 定義とスキル |
-
-`bun run check` で検査します。リリース時は同じ PR で `package.json` と `.claude-plugin/plugin.json` の `version` と[変更履歴](CHANGELOG.md)を更新します。
-
-テストを個別に実行するには `bun test ./tests/<ファイル名>` を使います。
-
-`bun run mutation <モジュール>` の一覧は直接 import したテストで判定します。`childProcess: true` の項目は `bun run mutation <モジュール> --key '<鍵>'` で 1 件ずつ確かめます。各回に全テスト 1 回分の時間がかかります。
-
-Bun のバージョンは`package.json`の`packageManager`で固定しています。Node.js は`.node-version`で`latest`を指定しています。CI も同じファイルを読みますが、更新のタイミングによってはローカルと CI で Node.js のメジャーバージョンが異なることがあります。`~/.bun`へ書き込めないサンドボックスでは、`bun install --frozen-lockfile --ignore-scripts --cache-dir=<書ける場所>`で依存を導入します。
+[契約の索引](docs/invariants.md)と[モデルの適用範囲](docs/proofs.md)を参照してください。Lean の証明はモデルの仮定に依存します。[有限モデル](models/)や[実装テスト](tests/)で調べていない入力、外部ツールの挙動や並行実行までは保証しません。
 
 thkt/dotagents の`5d572fc36408`から移しました。それ以前の履歴は thkt/dotagents にあります。
 

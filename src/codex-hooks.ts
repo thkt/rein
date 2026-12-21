@@ -129,7 +129,11 @@ function missingReason(result: Metadata, project: ReturnType<typeof projectHooks
     : unavailable;
 }
 
-function hookStatus(matches: Candidate[], when: string, missing: string) {
+type HookStatus =
+  | { ready: true; enabled: true; trustStatus: 'trusted'; message: '有効・承認済み' }
+  | { ready: false; enabled: boolean | null; trustStatus: string | null; message: string };
+
+function hookStatus(matches: Candidate[], when: string, missing: string): HookStatus {
   const [hook] = matches;
   if (hook === undefined || hook === 'unknown' || matches.length !== 1) {
     return {
@@ -141,13 +145,10 @@ function hookStatus(matches: Candidate[], when: string, missing: string) {
   }
   const enabled = typeof hook.enabled === 'boolean' ? hook.enabled : null;
   const trustStatus = typeof hook.trustStatus === 'string' ? hook.trustStatus : null;
-  const ready = enabled === true && trustStatus === 'trusted';
-  return {
-    enabled,
-    trustStatus,
-    ready,
-    message: ready ? '有効・承認済み' : guidance(enabled, trustStatus, when),
-  };
+  if (enabled === true && trustStatus === 'trusted') {
+    return { ready: true, enabled, trustStatus, message: '有効・承認済み' };
+  }
+  return { ready: false, enabled, trustStatus, message: guidance(enabled, trustStatus, when) };
 }
 
 function guidance(enabled: boolean | null, trustStatus: string | null, when: string) {

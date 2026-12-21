@@ -155,6 +155,11 @@ test('excluded', () => {
 
       await appendFile(join(f.repo, 'node_modules/reader-lib/own.txt'), 'changed\n');
       await appendFile(join(f.repo, '..', 'outside.txt'), 'changed\n');
+      const full = run(f, ['run', 'check:affected'], { REIN_FULL: '1' }, 30000);
+      expect(expectSuccess(full).output).toContain('RAN_EXCLUDED');
+      expect(full.output).toContain('RAN_OTHER');
+      await appendFile(join(f.repo, '..', 'outside.txt'), 'changed again\n');
+      await appendFile(join(f.repo, 'node_modules/reader-lib/own.txt'), 'changed again\n');
       await writeFile(join(f.repo, 'src/other.ts'), 'export const other = 2;\n');
       const unrecorded = affected(f);
       expectOnly(unrecorded, ['RAN_OTHER'], ['RAN_EXCLUDED']);
