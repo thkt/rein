@@ -121,7 +121,10 @@ function reflogEntries(top: string) {
     'HEAD',
     '--',
   ]);
-  if (listed === undefined || listed === '') {
+  if (listed === '') {
+    return [];
+  }
+  if (listed === undefined) {
     return gitOutput(top, ['rev-parse', '--verify', 'HEAD']) === undefined &&
       gitOutput(top, ['symbolic-ref', '-q', 'HEAD']) !== undefined
       ? []
@@ -294,11 +297,26 @@ function unavailableReflog(session: string, top: string) {
   return undefined;
 }
 
+function followsSavedCommit(top: string, saved: Entry, entries: Entry[]) {
+  const [only] = entries;
+  return (
+    entries.length === 1 &&
+    only !== undefined &&
+    isCommitEntry(only) &&
+    gitOutput(top, ['rev-parse', '--verify', 'HEAD']) === only.sha &&
+    gitOutput(top, ['rev-parse', '--verify', 'HEAD^1']) === saved.sha
+  );
+}
+
 function newCommits(session: string, top: string) {
   const path = stateFile(session, top, 'cursor');
   const cursor = readCursor(path);
   const entries = reflogEntries(top);
   if (entries === undefined) {
+    return unavailableReflog(session, top);
+  }
+  if (entries.length === 0 && gitOutput(top, ['rev-parse', '--verify', 'HEAD']) !== undefined) {
+    writeState(path, cursorText(entries), true);
     return unavailableReflog(session, top);
   }
   rmSync(stateFile(session, top, 'unavailable'), { force: true });
@@ -311,6 +329,13 @@ function newCommits(session: string, top: string) {
     return [];
   }
   writeState(path, cursorText(entries), true);
+  if (
+    cursor.entry !== null &&
+    added.length === entries.length &&
+    !followsSavedCommit(top, cursor.entry, entries)
+  ) {
+    return undefined;
+  }
   return added.filter(isCommitEntry);
 }
 

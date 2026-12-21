@@ -1768,3 +1768,64 @@ test('移動後に検査したcommitを未検査と断定しない', async () =>
     expect(result.stdout).not.toContain('未検査');
   });
 });
+
+test('事前に空と確認したreflogの最初のcommitを一度だけ検査する', async () => {
+  await fixture(feedbackPackage(''), async (f) => {
+    git(f.repo, 'reflog', 'expire', '--expire=now', '--all');
+    expect(git(f.repo, 'reflog', 'show', 'HEAD')).toBe('');
+    const command = './release.sh';
+    const options = { session: firstSession, call: 'empty' };
+    expect(runHook(f, command, options)).toEqual(noChecks);
+    const sha = commitChange(f);
+    const post = { ...options, event: 'PostToolUse', exit: 1 };
+    const result = runHook(f, command, post);
+    expect(result.ran).toEqual([f.repo]);
+    expect(blockReason(result.stdout)).toContain(failureHeadline(f, [sha]));
+    expect(runHook(f, command, post)).toEqual(noChecks);
+  });
+});
+
+test('比較元だけが消えたら過去のcommitで拒否せず次の追跡を再開する', async () => {
+  await fixture(feedbackPackage(''), async (f) => {
+    const old = commitChange(f);
+    commitChange(f);
+    beforeBash(f);
+    git(f.repo, 'reflog', 'delete', 'HEAD@{0}');
+    const result = afterBash(f, { exit: 1 });
+    expect(result.ran).toEqual([]);
+    expect(systemMessageOf(result.stdout)).toContain(f.repo);
+    expect(result.stdout).toContain('判定できません');
+    expect(result.stdout).toContain('check:feedback');
+    expect(result.stdout).not.toContain(old.slice(0, 7));
+    expect(afterBash(f)).toEqual(noChecks);
+    beforeBash(f);
+    const sha = commitChange(f);
+    const next = afterBash(f, { exit: 1 });
+    expect(next.ran).toEqual([f.repo]);
+    expect(blockReason(next.stdout)).toContain(failureHeadline(f, [sha]));
+    expect(next.stdout).not.toContain(old.slice(0, 7));
+  });
+});
+
+test('reflogの読取失敗を空の比較元にせず、復旧後に古いcommitを検査しない', async () => {
+  await fixture(feedbackPackage(''), async (f) => {
+    const realGit = execFileSync('which', ['git'], { encoding: 'utf8' }).trim();
+    writeFileSync(
+      join(f.signalsOutsideRepo, 'git'),
+      `#!/bin/sh
+if [ "$1" = reflog ]; then exit 1; fi
+exec "${realGit}" "$@"
+`,
+      { mode: 0o755 },
+    );
+    const path = f.signalsOutsideRepo + ':' + process.env.PATH;
+    beforeBash(f, unreadCommit, { path });
+    const first = afterBash(f, { path });
+    expect(first.stdout).toContain('判定できません');
+    expect(afterBash(f, { path })).toEqual(noChecks);
+    const recovered = afterBash(f, { exit: 1 });
+    expect(recovered.ran).toEqual([]);
+    expect(recovered.stdout).toContain('判定できません');
+    expect(afterBash(f)).toEqual(noChecks);
+  });
+});
