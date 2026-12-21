@@ -579,16 +579,16 @@ function resolveTarget(hook: HookInput, origin: string, missingStart: boolean) {
   if (move === 'only') {
     return undefined;
   }
-  if (move === 'arrived' || move === 'uncertain') {
+  if (move === 'uncertain') {
     const selected = worktreeOf(origin);
-    return { selected, direct: false, uncertain: move === 'uncertain' || selected === undefined };
+    return { selected, direct: false, uncertain: true };
   }
-  const target = commitTarget(origin, command);
+  const target = commitTarget(origin, command, move === 'arrived');
   const selected = target && worktreeOf(target.directory);
   const uncertain =
     !target ||
     (selected === undefined &&
-      (move === 'resolve' || (target.direct && target.directory !== origin)));
+      (move !== undefined || (target.direct && target.directory !== origin)));
   return { selected, direct: hook.layer === 'front' && target?.direct === true, uncertain };
 }
 

@@ -20,7 +20,7 @@ function withoutHereDocs(command: string) {
   return lines.join('\n');
 }
 
-function* commands(command: string) {
+function* splitCommands(command: string) {
   const tokens = /&&|\|\||[;&|\n]|#[^\n]*|(?:'[^']*'|"(?:\\.|[^"\\])*"|\\.|[^\s;&|'"\\])+/g;
   let words: string[] = [];
   for (const [word] of withoutHereDocs(command).matchAll(tokens)) {
@@ -32,6 +32,14 @@ function* commands(command: string) {
     }
   }
   yield { words, separator: '' };
+}
+
+function* commands(command: string) {
+  for (const { words, separator } of splitCommands(command)) {
+    const redirected = stripAssignments(words);
+    stripCommand(words);
+    yield { words, separator, redirected };
+  }
 }
 
 function literal(word: string | undefined) {
@@ -179,15 +187,13 @@ export function unpairedMove(cwd: string, command: string) {
   return candidate === undefined ? 'uncertain' : 'resolve';
 }
 
-export function commitTarget(cwd: string, command: string) {
+export function commitTarget(cwd: string, command: string, arrived = false) {
   let current: string | undefined = cwd;
   let selected: string | undefined;
   let direct = false;
-  for (const { words, separator } of commands(command)) {
-    const redirected = stripAssignments(words);
-    stripCommand(words);
+  for (const { words, separator, redirected } of commands(command)) {
     if (isMove(words)) {
-      current = changeDirectory(current, words, separator);
+      current = arrived ? cwd : changeDirectory(current, words, separator);
       continue;
     }
     const target = commandTarget(redirected ? undefined : current, words);
