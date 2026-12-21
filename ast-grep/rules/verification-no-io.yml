@@ -1,0 +1,77 @@
+id: verification-no-io
+language: TypeScript
+severity: error
+message: 検出の判定には呼び出し側で読み取った値を渡す
+files:
+  - src/verification.ts
+utils:
+  type-import:
+    regex: '^import\s+type\s'
+  inline-type:
+    kind: import_specifier
+    regex: '^type\s'
+  inline-types-only:
+    has:
+      kind: import_clause
+      has:
+        kind: named_imports
+        has:
+          matches: inline-type
+        not:
+          has:
+            kind: import_specifier
+            not:
+              matches: inline-type
+      not:
+        has:
+          kind: identifier
+rule:
+  any:
+    - kind: import_specifier
+      not:
+        matches: inline-type
+      has:
+        field: name
+        regex: '^(file|write|spawn|spawnSync|\$)$'
+      inside:
+        stopBy: end
+        kind: import_statement
+        not:
+          matches: type-import
+        has:
+          field: source
+          regex: '^.bun.$'
+    - kind: import_specifier
+      not:
+        matches: inline-type
+      has:
+        field: name
+        regex: '^(existingText|readJson|readObject|optionalObject|nearestFile|dependencyRange|dependencyManifest)$'
+      inside:
+        stopBy: end
+        kind: import_statement
+        not:
+          matches: type-import
+        has:
+          field: source
+          regex: '^.\./values\.ts.$'
+    - kind: string_fragment
+      regex: '^(node:)?(fs(/promises)?|child_process)$|^\./command(\.ts)?$'
+      inside:
+        kind: string
+        inside:
+          any:
+            - kind: import_statement
+              not:
+                any:
+                  - matches: type-import
+                  - matches: inline-types-only
+            - kind: export_statement
+            - kind: arguments
+              inside:
+                kind: call_expression
+                has:
+                  field: function
+                  regex: '^(import|require)$'
+    - pattern: Bun.$METHOD
+      regex: '^Bun\.(file|write|spawn|spawnSync|\$)$'
