@@ -52,7 +52,7 @@ function changeDirectory(cwd: string | undefined, words: string[], separator: st
     path === undefined ||
     path.startsWith('-') ||
     words.length !== 2 ||
-    separator !== '&&'
+    (separator !== '&&' && separator !== '')
   ) {
     return undefined;
   }
@@ -147,6 +147,38 @@ function stripAssignments(words: string[]) {
   return redirected;
 }
 
+function isMove(words: string[]) {
+  return /^\(*(?:cd|pushd|popd)$/.test(words[0] ?? '');
+}
+
+export function unpairedMove(cwd: string, command: string) {
+  const steps = [...commands(command)].filter(({ words }) => words.length > 0);
+  const moves = steps.filter(({ words }) => isMove(words));
+  const [move] = moves;
+  if (!move) {
+    return undefined;
+  }
+  if (steps.length === moves.length) {
+    return 'only';
+  }
+  const path = literal(move.words[1]);
+  const destination = changeDirectory(cwd, move.words, move.separator);
+  if (moves.length !== 1 || destination === undefined || path === undefined) {
+    return 'uncertain';
+  }
+  if (isAbsolute(path)) {
+    return 'resolve';
+  }
+  const suffix = resolve('/', path);
+  const candidate = tryRead(() => realpathSync(destination));
+  if (suffix === '/' || resolve(cwd).endsWith(suffix)) {
+    return candidate === undefined || candidate === tryRead(() => realpathSync(cwd))
+      ? 'arrived'
+      : 'uncertain';
+  }
+  return candidate === undefined ? 'uncertain' : 'resolve';
+}
+
 export function commitTarget(cwd: string, command: string) {
   let current: string | undefined = cwd;
   let selected: string | undefined;
@@ -154,7 +186,7 @@ export function commitTarget(cwd: string, command: string) {
   for (const { words, separator } of commands(command)) {
     const redirected = stripAssignments(words);
     stripCommand(words);
-    if (/^\(*(?:cd|pushd|popd)$/.test(words[0] ?? '')) {
+    if (isMove(words)) {
       current = changeDirectory(current, words, separator);
       continue;
     }

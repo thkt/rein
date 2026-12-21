@@ -1,5 +1,5 @@
 import { type Entry, entriesAfter, isCommitEntry } from './reflog.ts';
-import { commitTarget } from './commit-target.ts';
+import { commitTarget, unpairedMove } from './commit-target.ts';
 import { spawnSync } from 'node:child_process';
 import { createHash, randomUUID } from 'node:crypto';
 import {
@@ -21,7 +21,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { gitOutput, gitText } from './git.ts';
 import { detectPackageManager, packageScripts } from './inspect.ts';
-import { optionalObject, errorMessage, isRecord, readJson, tryRead } from './values.ts';
+import { optionalObject, errorMessage, isRecord, readJson, tryRead, nonblank } from './values.ts';
 
 const configName = '.rein.json';
 const outputLimit = 64 * 1024 * 1024;
@@ -112,7 +112,7 @@ function isEntry(value: unknown): value is Entry {
   );
 }
 
-function reflogEntries(top: string): Entry[] {
+function reflogEntries(top: string) {
   const listed = gitOutput(top, [
     'reflog',
     'show',
@@ -121,8 +121,14 @@ function reflogEntries(top: string): Entry[] {
     'HEAD',
     '--',
   ]);
-  if (listed === undefined || listed === '') {
+  if (listed === '') {
     return [];
+  }
+  if (listed === undefined) {
+    return gitOutput(top, ['rev-parse', '--verify', 'HEAD']) === undefined &&
+      gitOutput(top, ['symbolic-ref', '-q', 'HEAD']) !== undefined
+      ? []
+      : undefined;
   }
   return listed
     .split('\n')
@@ -189,7 +195,11 @@ function prepareCursor(session: string, top: string, notices: string[]) {
     if (existsSync(path)) {
       return true;
     }
-    writeState(path, cursorText(reflogEntries(top)), false);
+    const entries = reflogEntries(top);
+    if (entries === undefined) {
+      return false;
+    }
+    writeState(path, cursorText(entries), false);
     return true;
   });
   return prepared === true;
@@ -275,19 +285,57 @@ function denyReason({ failures, notices }: Findings) {
   return [...failures, ...(notices.length ? [notices.join('\n')] : [])].join('\n\n');
 }
 
+function unavailableReflog(session: string, top: string) {
+  const head = gitOutput(top, ['rev-parse', '--verify', 'HEAD']);
+  const path = stateFile(session, top, 'unavailable');
+  if (head !== undefined) {
+    if (tryRead(() => readFileSync(path, 'utf8')) === head) {
+      return 'reported';
+    }
+    writeState(path, head, true);
+  }
+  return undefined;
+}
+
+function followsSavedCommit(top: string, saved: Entry, entries: Entry[]) {
+  const [only] = entries;
+  return (
+    entries.length === 1 &&
+    only !== undefined &&
+    isCommitEntry(only) &&
+    gitOutput(top, ['rev-parse', '--verify', 'HEAD']) === only.sha &&
+    gitOutput(top, ['rev-parse', '--verify', 'HEAD^1']) === saved.sha
+  );
+}
+
 function newCommits(session: string, top: string) {
   const path = stateFile(session, top, 'cursor');
   const cursor = readCursor(path);
   const entries = reflogEntries(top);
+  if (entries === undefined) {
+    return unavailableReflog(session, top);
+  }
+  if (entries.length === 0 && gitOutput(top, ['rev-parse', '--verify', 'HEAD']) !== undefined) {
+    writeState(path, cursorText(entries), true);
+    return unavailableReflog(session, top);
+  }
+  rmSync(stateFile(session, top, 'unavailable'), { force: true });
   if (cursor === undefined) {
     writeState(path, cursorText(entries), existsSync(path));
-    return [];
+    return undefined;
   }
   const added = entriesAfter(cursor.entry, entries);
   if (added.length === 0) {
     return [];
   }
   writeState(path, cursorText(entries), true);
+  if (
+    cursor.entry !== null &&
+    added.length === entries.length &&
+    !followsSavedCommit(top, cursor.entry, entries)
+  ) {
+    return undefined;
+  }
   return added.filter(isCommitEntry);
 }
 
@@ -393,17 +441,18 @@ interface AfterFindings extends Findings {
   commits: Entry[];
 }
 
-function blockReason({ top, commits, failures, notices }: AfterFindings) {
+function blockReason({ top, commits, failures }: AfterFindings) {
   const shas = [...new Set(commits.map((commit) => commit.sha.slice(0, 7)))].join(',');
   const headline = `rein commit hook: 次のcommitの後の作業ディレクトリで、check:feedbackが失敗しました: ${shas}（${top}）`;
-  const reason = [
-    `${headline}\n${failures.join('\n\n')}`,
-    ...(notices.length ? [notices.join('\n')] : []),
-  ];
-  return reason.join('\n\n');
+  return `${headline}\n${failures.join('\n\n')}`;
 }
 
-type Location = { command: unknown; session: string | undefined; cwd: string | undefined };
+type Location = {
+  call: string | undefined;
+  command: unknown;
+  session: string | undefined;
+  cwd: string | undefined;
+};
 
 interface FrontInput extends Location {
   host: 'claude' | 'agy';
@@ -421,30 +470,33 @@ interface AgyBackInput extends Location {
 type BackInput = ClaudeBackInput | AgyBackInput;
 type HookInput = FrontInput | BackInput;
 
+function identifier(value: unknown) {
+  return nonblank(value) ? value : undefined;
+}
+
 function readInput(input: Record<string, unknown>): HookInput {
   const cwd = typeof input.cwd === 'string' ? input.cwd : undefined;
   if (isRecord(input.toolCall)) {
+    const call = identifier(input.toolCall.id);
     const command = isRecord(input.toolCall.args) ? input.toolCall.args.CommandLine : undefined;
-    const session = typeof input.conversationId === 'string' ? input.conversationId : undefined;
+    const session = identifier(input.conversationId);
     if (input.hookEventName === 'PostToolUse') {
       const result = typeof input.result === 'string' ? input.result : undefined;
-      return { host: 'agy', layer: 'back', command, session, cwd, result };
+      return { host: 'agy', layer: 'back', call, command, session, cwd, result };
     }
-    return { host: 'agy', layer: 'front', command, session, cwd };
+    return { host: 'agy', layer: 'front', call, command, session, cwd };
   }
+  const call = identifier(input.tool_use_id);
   const command = isRecord(input.tool_input) ? input.tool_input.command : undefined;
-  const session = typeof input.session_id === 'string' ? input.session_id : undefined;
+  const session = identifier(input.session_id);
   const event = input.hook_event_name;
   if (event === 'PostToolUse' || event === 'PostToolUseFailure') {
-    return { host: 'claude', layer: 'back', command, session, cwd };
+    return { host: 'claude', layer: 'back', call, command, session, cwd };
   }
-  return { host: 'claude', layer: 'front', command, session, cwd };
+  return { host: 'claude', layer: 'front', call, command, session, cwd };
 }
 
-function frontOutput(host: HookInput['host'], found: Findings | undefined) {
-  if (!found) {
-    return undefined;
-  }
+function frontOutput(host: HookInput['host'], found: Findings) {
   const failed = found.failures.length > 0;
   if (host === 'agy') {
     return failed ? { decision: 'deny', reason: denyReason(found) } : undefined;
@@ -462,9 +514,11 @@ function frontOutput(host: HookInput['host'], found: Findings | undefined) {
   };
 }
 
-function backOutput(hook: BackInput, found: AfterFindings | undefined) {
-  const reason = found && found.failures.length ? blockReason(found) : undefined;
-  const notice = found && found.notices.length ? found.notices.join('\n') : undefined;
+function backOutput(hook: BackInput, results: AfterFindings[]) {
+  const failures = results.filter((found) => found.failures.length).map(blockReason);
+  const notices = results.flatMap((found) => found.notices);
+  const notice = notices.length ? notices.join('\n') : undefined;
+  const reason = failures.length ? denyReason({ failures, notices }) : undefined;
   if (hook.host === 'claude') {
     if (reason !== undefined) {
       return { decision: 'block', reason, systemMessage: notice };
@@ -479,45 +533,127 @@ function backOutput(hook: BackInput, found: AfterFindings | undefined) {
   return { overwriteResult: `${result}\n\n${message}` };
 }
 
-function unresolved(top: string): AfterFindings {
+function unresolved(top: string, layer: HookInput['layer']): AfterFindings {
   return {
     top,
     commits: [],
     failures: [],
     notices: [
-      'rein commit hook: commit先を特定できないため未検査です。対象のリポジトリでcheck:feedbackを手動で実行してください',
+      layer === 'front'
+        ? 'rein commit hook: commit先を特定できないため事前は未検査です。対象のリポジトリでcheck:feedbackを手動で実行してください'
+        : 'rein commit hook: コマンドからcommit先を特定できず、検査が漏れた可能性があります。対象のパッケージでcheck:feedbackを手動で実行してください',
     ],
   };
 }
 
-function inspectHook(hook: HookInput): AfterFindings | undefined {
-  const { session } = hook;
-  const cwd = hook.cwd ?? process.cwd();
-  const target = commitTarget(cwd, typeof hook.command === 'string' ? hook.command : '');
-  if (target === undefined) {
-    return unresolved(cwd);
-  }
-  const direct = hook.layer === 'front' && target.direct;
-  if (!direct && session === undefined) {
+function callFile({ session, call, host }: HookInput) {
+  return session !== undefined && call !== undefined
+    ? stateFile(session, call, `start:${host}`)
+    : undefined;
+}
+
+function takeStart(path: string | undefined) {
+  if (path === undefined) {
     return undefined;
   }
-  const top = worktreeOf(target.directory);
-  if (top === undefined) {
-    return target.directory === cwd ? undefined : unresolved(cwd);
+  return tryRead(() => {
+    const start = readFileSync(path, 'utf8');
+    rmSync(path);
+    return start;
+  });
+}
+
+function observedWorktrees(selected: string | undefined, origin: string | undefined, cwd: string) {
+  const tops = new Set([selected]);
+  if (origin !== undefined) {
+    for (const location of new Set([origin, cwd])) {
+      tops.add(worktreeOf(location));
+    }
   }
-  return inspectWorktree(hook, top, direct);
+  return tops;
+}
+
+function resolveTarget(hook: HookInput, origin: string, missingStart: boolean) {
+  const command = typeof hook.command === 'string' ? hook.command : '';
+  const move = missingStart ? unpairedMove(origin, command) : undefined;
+  if (move === 'only') {
+    return undefined;
+  }
+  if (move === 'arrived' || move === 'uncertain') {
+    const selected = worktreeOf(origin);
+    return { selected, direct: false, uncertain: move === 'uncertain' || selected === undefined };
+  }
+  const target = commitTarget(origin, command);
+  const selected = target && worktreeOf(target.directory);
+  const uncertain =
+    !target ||
+    (selected === undefined &&
+      (move === 'resolve' || (target.direct && target.directory !== origin)));
+  return { selected, direct: hook.layer === 'front' && target?.direct === true, uncertain };
+}
+
+function inspectLocations(hook: HookInput, cwd: string, start: string | undefined) {
+  const origin = start ?? cwd;
+  const missingStart = hook.layer === 'back' && hook.session !== undefined && start === undefined;
+  const target = resolveTarget(hook, origin, missingStart);
+  if (!target) {
+    return [];
+  }
+  const { selected, direct, uncertain } = target;
+  const results = uncertain ? [unresolved(origin, hook.layer)] : [];
+  if (hook.session === undefined && !direct) {
+    return results;
+  }
+  const includeOrigin = hook.call !== undefined || (missingStart && uncertain);
+  const tops = observedWorktrees(selected, includeOrigin ? origin : undefined, cwd);
+  for (const top of tops) {
+    if (top === undefined) {
+      continue;
+    }
+    const found = inspectWorktree(hook, top, direct && top === selected);
+    if (found) {
+      results.push(found);
+    }
+  }
+  return results;
+}
+
+function inspectHook(hook: HookInput) {
+  const path = callFile(hook);
+  const cwd = hook.cwd ?? process.cwd();
+  const start = hook.layer === 'back' ? takeStart(path) : undefined;
+  const results = inspectLocations(hook, cwd, start);
+  const first = results[0];
+  if (
+    hook.layer === 'front' &&
+    path !== undefined &&
+    first &&
+    results.every((r) => !r.failures.length)
+  ) {
+    guarded(first.notices, () => writeState(path, cwd, true));
+  }
+  return results;
 }
 
 function inspectWorktree(hook: HookInput, top: string, direct: boolean): AfterFindings | undefined {
   const { session } = hook;
   const directories = targetDirectories(top);
-  if (!directories.length) {
+  if (!directories.some((directory) => hookEnabled(top, directory))) {
     return undefined;
   }
   const notices: string[] = [];
   const failures: string[] = [];
   if (hook.layer === 'back' && session !== undefined) {
-    const commits = guarded(notices, () => newCommits(session, top)) ?? [];
+    const commits = guarded(notices, () => newCommits(session, top));
+    if (commits === 'reported') {
+      return undefined;
+    }
+    if (!commits) {
+      notices.push(
+        `rein commit hook: ${top} のreflogを比較できず、commitの有無を判定できません。対象のパッケージでcheck:feedbackを手動で実行してください`,
+      );
+      return { top, commits: [], failures, notices };
+    }
     if (commits.length) {
       checkAfterCommit(session, top, directories, commits, failures, notices);
     }
@@ -537,7 +673,13 @@ function main() {
   }
   const hook = readInput(input);
   const found = inspectHook(hook);
-  const output = hook.layer === 'front' ? frontOutput(hook.host, found) : backOutput(hook, found);
+  const output =
+    hook.layer === 'front'
+      ? frontOutput(hook.host, {
+          failures: found.flatMap((result) => result.failures),
+          notices: found.flatMap((result) => result.notices),
+        })
+      : backOutput(hook, found);
   if (output !== undefined) {
     process.stdout.write(`${JSON.stringify(output)}\n`);
   }
