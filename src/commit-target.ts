@@ -147,7 +147,7 @@ function stripAssignments(words: string[]) {
   return redirected;
 }
 
-export function commitTarget(cwd: string, command: string) {
+export function commitTarget(cwd: string, command: string, followMoves = true) {
   let current: string | undefined = cwd;
   let selected: string | undefined;
   let direct = false;
@@ -155,6 +155,9 @@ export function commitTarget(cwd: string, command: string) {
     const redirected = stripAssignments(words);
     stripCommand(words);
     if (/^\(*(?:cd|pushd|popd)$/.test(words[0] ?? '')) {
+      if (!followMoves) {
+        return { directory: cwd, direct: false };
+      }
       current = changeDirectory(current, words, separator);
       continue;
     }

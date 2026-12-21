@@ -282,13 +282,26 @@ function denyReason({ failures, notices }: Findings) {
   return [...failures, ...(notices.length ? [notices.join('\n')] : [])].join('\n\n');
 }
 
+function unavailableReflog(session: string, top: string) {
+  const head = gitOutput(top, ['rev-parse', '--verify', 'HEAD']);
+  const path = stateFile(session, top, 'unavailable');
+  if (head !== undefined) {
+    if (tryRead(() => readFileSync(path, 'utf8')) === head) {
+      return 'reported';
+    }
+    writeState(path, head, true);
+  }
+  return undefined;
+}
+
 function newCommits(session: string, top: string) {
   const path = stateFile(session, top, 'cursor');
   const cursor = readCursor(path);
   const entries = reflogEntries(top);
   if (entries === undefined) {
-    return undefined;
+    return unavailableReflog(session, top);
   }
+  rmSync(stateFile(session, top, 'unavailable'), { force: true });
   if (cursor === undefined) {
     writeState(path, cursorText(entries), existsSync(path));
     return undefined;
@@ -495,13 +508,15 @@ function backOutput(hook: BackInput, results: AfterFindings[]) {
   return { overwriteResult: `${result}\n\n${message}` };
 }
 
-function unresolved(top: string): AfterFindings {
+function unresolved(top: string, layer: HookInput['layer']): AfterFindings {
   return {
     top,
     commits: [],
     failures: [],
     notices: [
-      'rein commit hook: commit先を特定できないため未検査です。対象のリポジトリでcheck:feedbackを手動で実行してください',
+      layer === 'front'
+        ? 'rein commit hook: commit先を特定できないため事前は未検査です。対象のリポジトリでcheck:feedbackを手動で実行してください'
+        : 'rein commit hook: コマンドからcommit先を特定できません。通知に含まれない対象はcheck:feedbackを手動で実行してください',
     ],
   };
 }
@@ -533,12 +548,22 @@ function observedWorktrees(selected: string | undefined, origin: string | undefi
   return tops;
 }
 
-function inspectLocations(hook: HookInput, origin: string, cwd: string, paired: boolean) {
-  const target = commitTarget(origin, typeof hook.command === 'string' ? hook.command : '');
+function inspectLocations(
+  hook: HookInput,
+  origin: string,
+  cwd: string,
+  paired: boolean,
+  followMoves: boolean,
+) {
+  const target = commitTarget(
+    origin,
+    typeof hook.command === 'string' ? hook.command : '',
+    followMoves,
+  );
   const selected = target && worktreeOf(target.directory);
   const results: AfterFindings[] = [];
-  if (!target || (selected === undefined && target.directory !== origin)) {
-    results.push(unresolved(origin));
+  if (!target || (selected === undefined && target.direct && target.directory !== origin)) {
+    results.push(unresolved(origin, hook.layer));
   }
   const direct = hook.layer === 'front' && target?.direct === true;
   if (hook.session === undefined && !direct) {
@@ -562,12 +587,7 @@ function inspectHook(hook: HookInput) {
   const cwd = hook.cwd ?? process.cwd();
   const start = hook.layer === 'back' ? takeStart(path) : undefined;
   const missingStart = hook.layer === 'back' && path !== undefined && start === undefined;
-  const results = inspectLocations(
-    missingStart ? { ...hook, command: '' } : hook,
-    start ?? cwd,
-    cwd,
-    path !== undefined,
-  );
+  const results = inspectLocations(hook, start ?? cwd, cwd, path !== undefined, !missingStart);
   const first = results[0];
   if (
     hook.layer === 'front' &&
@@ -590,6 +610,9 @@ function inspectWorktree(hook: HookInput, top: string, direct: boolean): AfterFi
   const failures: string[] = [];
   if (hook.layer === 'back' && session !== undefined) {
     const commits = guarded(notices, () => newCommits(session, top));
+    if (commits === 'reported') {
+      return undefined;
+    }
     if (!commits) {
       notices.push(
         `rein commit hook: ${top} のreflogを比較できず、commitの有無を判定できません。対象のパッケージでcheck:feedbackを手動で実行してください`,

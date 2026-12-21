@@ -1715,3 +1715,56 @@ test('agyの結果に移動前の失敗と初見の子の案内を一度ずつ�
     expect(message.split(app.repo)).toHaveLength(2);
   });
 });
+
+test('Git管理外への移動だけでcommitの未検査を通知しない', async () => {
+  await fixture(feedbackPackage(''), async (f) => {
+    const options = { session: firstSession, call: 'outside' };
+    const command = `cd "${f.signalsOutsideRepo}"`;
+    expect(runHook(f, command, options)).toEqual(noChecks);
+    expect(
+      runHook(f, command, { ...options, cwd: f.signalsOutsideRepo, event: 'PostToolUse' }),
+    ).toEqual(noChecks);
+  });
+});
+
+test('reflogなしの通知は同じHEADで繰り返さず、HEADが変われば再通知する', async () => {
+  await fixture(feedbackPackage(''), async (f) => {
+    git(f.repo, 'config', 'core.logAllRefUpdates', 'false');
+    rmSync(join(f.repo, '.git/logs'), { recursive: true });
+    const options = { session: firstSession, call: 'list' };
+    runHook(f, 'ls', options);
+    expect(afterBash(f, options).stdout).toContain('判定できません');
+    runHook(f, 'ls', options);
+    expect(afterBash(f, options)).toEqual(noChecks);
+    commitChange(f);
+    expect(afterBash(f, options).stdout).toContain('判定できません');
+  });
+});
+
+test('開始記録がなくてもgit -Cの子を事後検査する', async () => {
+  await nestedFixture(async (home, app) => {
+    beforeBash(app);
+    const sha = commitChange(app);
+    const result = runHook(home, 'git -C repos/app commit', {
+      event: 'PostToolUse',
+      session: firstSession,
+      call: 'missing',
+      exit: 1,
+    });
+    expect(result.ran).toEqual([app.repo]);
+    expect(result.stdout).toContain(sha.slice(0, 7));
+  });
+});
+
+test('移動後に検査したcommitを未検査と断定しない', async () => {
+  await nestedFixture(async (home, app) => {
+    beforeBash(app);
+    const command = 'cd repos/app; git commit';
+    const options = { session: firstSession, call: 'uncertain' };
+    runHook(home, command, options);
+    commitChange(app);
+    const result = runHook(app, command, { ...options, event: 'PostToolUse' });
+    expect(result.ran).toEqual([app.repo]);
+    expect(result.stdout).not.toContain('未検査');
+  });
+});
