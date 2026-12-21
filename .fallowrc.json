@@ -3,6 +3,7 @@
   "entry": [
     "scripts/lint/fallow.ts",
     "scripts/check-selection.ts",
+    "scripts/check-verification.ts",
     "src/setup.ts",
     "src/runtime.ts",
     "src/mutation-preload.ts",

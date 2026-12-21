@@ -20,7 +20,7 @@
     "check": "ast-grep test --skip-snapshot-tests && bun run check:static && bun run check:classification && bun run test",
     "check:feedback": "bun run check:static && bun run check:affected",
     "check:affected": "bin/rein affected",
-    "check:proofs": "bash scripts/check-proofs.sh",
+    "check:proofs": "bun scripts/check-proofs.ts",
     "check:quint": "bun test ./tests/records-model.test.ts ./tests/records-history.test.ts",
     "check:tla:mutation": "bun scripts/check-tla-mutation.ts",
     "check:tla": "tla \"models/*.tla.ts\"",

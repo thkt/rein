@@ -140,7 +140,7 @@ a778897、Bun 1.5.0 で次の3件を同時に選んだ。正常時は全件成�
 
 ## 再検査
 
-CI と同じ検査には elan を用意し、`bun run check:proofs` を実行する。[実行スクリプト](../scripts/check-proofs.sh) は Lean 4.36.0 で各ファイルを一度ずつ検査し、Selection と Verification は `--run` の出力を TypeScript と照合する。次のループは証明だけを検査する。依存公理は同じファイルの末尾に照会を加えた入力で確認できる。
+CI と同じ検査には elan を用意し、`bun run check:proofs` を実行する。[実行スクリプト](../scripts/check-proofs.ts) は Lean 4.36.0 で各ファイルを一度ずつ検査し、Selection と Verification は `--run` の出力を TypeScript と照合する。次のループは証明だけを検査する。依存公理は同じファイルの末尾に照会を加えた入力で確認できる。
 
 ```sh
 for file in proofs/*.lean; do
