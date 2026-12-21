@@ -1,3 +1,11 @@
+import {
+  compareDetections,
+  mutationOutcome,
+  type Item,
+  type Verdict,
+  type Judged,
+  type Comparison,
+} from './mutation-comparison.ts';
 import assert from 'node:assert/strict';
 import type { MteReport } from '@mizchi/mutator';
 import {
@@ -40,25 +48,6 @@ export type MutationRequest = {
   withAssurance: boolean;
 } & ({ key: string | undefined; compare?: never } | { compare: string; key?: never });
 
-type Item = {
-  key: string;
-  path: string;
-  line: number;
-  rule: string;
-  original: string;
-  replacement: string;
-  childProcess?: true;
-};
-type Verdict = 'killed' | 'survived' | 'timedOut' | 'uncovered';
-type Judged = {
-  item: Item;
-  range: { start: number; end: number };
-  source: string;
-  status: string;
-  outcome: Verdict | 'ignored' | 'uncompilable' | { reason: string };
-};
-type Uncertain = Item & { status: string };
-type Comparison = { retained: number; lost: Item[]; uncertain: Uncertain[] };
 export type MutationReport = {
   killed?: Item[];
   survived: Item[];
@@ -218,7 +207,7 @@ function readJudged(file: string, path: string): Judged[] {
       range,
       source,
       status: mutant.status,
-      outcome: verdicts.get(mutant.status) ?? {
+      outcome: mutationOutcome(mutant.status) ?? {
         reason: `mutatorが判定を返しませんでした（${mutant.status}${typeof mutant.statusReason === 'string' ? `: ${mutant.statusReason}` : ''}）`,
       },
     };
@@ -251,40 +240,6 @@ function previousDetections(root: string, path: string, file: string | undefined
   return before;
 }
 
-function compareDetections(before: Judged[], after: Judged[]): Comparison {
-  assert(
-    before[0]?.source === after[0]?.source,
-    `比較元と実装が異なります: ${before[0]?.item.path}`,
-  );
-  const current = new Map(after.map((entry) => [entry.item.key, entry]));
-  assert(current.size === after.length, '比較先の壊し方の鍵が重複しています');
-  const lost: Item[] = [];
-  const uncertain: Uncertain[] = [];
-  let retained = 0;
-  for (const { item, range } of before) {
-    const next = current.get(item.key);
-    assert(
-      next &&
-        next.range.start === range.start &&
-        next.range.end === range.end &&
-        next.item.replacement === item.replacement &&
-        next.item.rule === item.rule,
-      `比較先に同じ壊し方がありません: ${item.key}`,
-    );
-    if (next.status === 'Killed') {
-      retained++;
-    } else if (
-      !next.item.childProcess &&
-      (next.outcome === 'survived' || next.outcome === 'uncovered')
-    ) {
-      lost.push(next.item);
-    } else {
-      uncertain.push({ ...next.item, status: next.status });
-    }
-  }
-  return { retained, lost, uncertain };
-}
-
 function assertMteMutants(mutants: unknown[]): asserts mutants is MteMutant[] {
   for (const value of mutants) {
     assertObject(value);
@@ -306,18 +261,6 @@ function assertMteMutants(mutants: unknown[]): asserts mutants is MteMutant[] {
     );
   }
 }
-
-const verdicts = new Map(
-  Object.entries({
-    Killed: 'killed',
-    RuntimeError: 'killed',
-    Survived: 'survived',
-    NoCoverage: 'uncovered',
-    Timeout: 'timedOut',
-    Ignored: 'ignored',
-    CompileError: 'uncompilable',
-  } as const),
-);
 
 type Callable = (...args: unknown[]) => unknown;
 
@@ -580,7 +523,11 @@ async function mutationReport(
   const report: MutationReport = { survived: [], uncovered: [], timedOut: [], errors: [] };
   includeLocalDetections(report, judged, errors);
   if (before) {
-    report.comparison = compareDetections(before, judged);
+    const comparison = compareDetections(before, judged);
+    if (typeof comparison === 'string') {
+      assert.fail(comparison);
+    }
+    report.comparison = comparison;
   }
   for (const { item, outcome } of judged) {
     if (errors?.has(item.key) === true) {

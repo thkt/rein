@@ -593,3 +593,34 @@ test('linked', () => {
     },
   );
 }, 60000);
+
+for (const remove of [false, true]) {
+  test(`一覧を読んだ後に子ディレクトリごと${remove ? '削除' : '追加'}したら次回の失敗を拾う`, async () => {
+    await installedFixture(
+      {
+        ...base,
+        'data/keep.txt': 'keep',
+        ...(remove ? { 'data/nested/x.txt': 'old' } : {}),
+        'test/parent.test.ts': `${header}import { mkdirSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+test('parent', () => {
+  console.log('RAN_PARENT');
+  expect(readdirSync('data').includes('nested')).toBe(${remove});
+  if (${remove}) rmSync('data/nested', { recursive: true });
+  else {
+    mkdirSync('data/nested');
+    writeFileSync('data/nested/x.txt', 'new');
+  }
+});\n`,
+      },
+      async (f) => {
+        await recordEveryQuality(f, 'quality選択: 2件');
+        commitFixture(f.repo, '一覧の変化を取り込む');
+        await writeFile(join(f.repo, 'src/other.ts'), 'export const other = 2;\n');
+        const next = affected(f);
+        expect(next.code, next.output).toBe(1);
+        expect(next.output).toContain('RAN_PARENT');
+        expect(next.output).toContain('(fail) parent');
+      },
+    );
+  }, 60000);
+}

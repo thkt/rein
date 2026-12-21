@@ -752,6 +752,26 @@ test('共有版のverifyは対象のローカル版が代わりに起動した�
   });
 });
 
+test('verifyは同じ実行先でもfeedbackに別のBunの版の記録が混ざれば拒否する', async () => {
+  await fixture(files, async (f) => {
+    await writeFile(
+      join(f.repo, 'other-version.ts'),
+      `import { readdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { createHash } from 'node:crypto';
+import { join } from 'node:path';
+const key = createHash('sha256').update(process.cwd()).digest('hex');
+const dir = join(process.env.REIN_VERIFY_RUNTIME_DIR, key, 'affected');
+const actual = JSON.parse(readFileSync(join(dir, readdirSync(dir)[0]), 'utf8'));
+writeFileSync(join(dir, 'other'), JSON.stringify({ ...actual, bunVersion: 'different' }));`,
+    );
+    expectSuccess(applyFeedback(f, 'bun run check:affected && bun other-version.ts'));
+    const result = expectFailure(run(f, [setup, 'verify', '--repo', f.repo]));
+    expect(result.stderr).toContain('check:feedback');
+    expect(result.stderr).toContain('different');
+    expect(result.stdout).toBe('');
+  });
+});
+
 test('verifyはfeedbackで旧版と共有版のaffectedが混在しても旧版を検出する', async () => {
   await fixture(files, async (f) => {
     await writeFile(

@@ -1,3 +1,4 @@
+import { mutationResult, controlResult } from './mutation-judgment.ts';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import {
@@ -461,20 +462,20 @@ export async function judgeInCopy(request: CopyRequest): Promise<CopyJudgment> {
       const target = join(copy.root, request.path);
       writeFileSync(target, request.mutated);
       const mutated = await runTests(copy, request.tests, limitMs);
-      if (mutated.timedOut) {
+      const failed = mutationResult(mutated, () => failedFiles(copy));
+      if (failed === 'timeout') {
         throw new Unobserved(`壊したコードのテストが${overLimit}`);
       }
-      if (mutated.code === 0) {
+      if (failed === 'unchanged') {
         return 'unchanged';
       }
-      if (mutated.signal !== null) {
+      if (failed === 'signal') {
         throw new Unobserved(`壊したコードのテストが${mutated.signal}で終わりました`);
       }
-      const failed = failedFiles(copy);
-      if (failed === undefined) {
+      if (failed === 'unreadable') {
         throw new Unobserved(`壊したコードのテストの${runner.report.label}の報告を読めません`);
       }
-      if (failed.length === 0) {
+      if (failed === 'empty') {
         throw new Unobserved(
           `壊したコードのテストが${mutated.code}で終わりましたが、${runner.report.label}の報告に落ちたテストファイルがありません`,
         );
@@ -482,15 +483,16 @@ export async function judgeInCopy(request: CopyRequest): Promise<CopyJudgment> {
       const { source } = request;
       writeFileSync(target, `${source}${source.endsWith('\n') ? '' : '\n'}// rein\n`);
       const confirmed = await runTests(copy, failed, limitMs);
-      if (confirmed.timedOut) {
+      const verdict = controlResult(confirmed);
+      if (verdict === 'timeout') {
         throw new Unobserved(`壊す前のコードでの確かめが${overLimit}${listedFiles(failed)}`);
       }
-      if (confirmed.code !== 0) {
+      if (verdict === 'failed') {
         throw new Unobserved(
           `壊す前のコードに1行のコメントを足しただけでも落ちるテストがあります${listedFiles(failedFiles(copy) ?? failed)}`,
         );
       }
-      return 'killed';
+      return verdict;
     });
     await signalsArrivedDuringSyncWorkDelivered();
     assertNotCancelled();

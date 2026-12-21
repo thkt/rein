@@ -44,21 +44,17 @@ jobs:
         if: matrix.name == 'checks'
       - run: bun run typecheck && bun run check:classification && bun run test
         if: matrix.name == 'checks-latest'
+      - name: Check TLA-ts models
+        if: matrix.name == 'checks'
+        run: bun run check:tla
+      - name: Check TLA-ts mutation detection
+        if: matrix.name == 'checks'
+        run: bun run check:tla:mutation
       - name: Check Lean proofs
         if: matrix.name == 'checks'
         run: |
           sudo apt-get update && sudo apt-get install -y elan
-          set -o pipefail
-          lean=(lean +leanprover/lean4:v4.36.0 -DwarningAsError=true)
-          for file in proofs/*.lean; do
-            if [[ "$file" == proofs/Selection.lean ]]; then
-              "${lean[@]}" --run "$file" | bun scripts/check-selection.ts
-            elif [[ "$file" == proofs/Verification.lean ]]; then
-              "${lean[@]}" --run "$file" | bun scripts/check-verification.ts
-            else
-              "${lean[@]}" "$file"
-            fi
-          done
+          bun run check:proofs
 
   verify:
     name: verify

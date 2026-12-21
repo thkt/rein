@@ -1,3 +1,5 @@
+import { mergeTargets, assuranceReached, alwaysRun } from './vitest-reach.ts';
+import { completedRun, passStatus, fileStatus } from './vitest-policy.ts';
 import assert from 'node:assert/strict';
 import type { parseCLI, Vitest } from 'vitest/node';
 import { dirname, join } from 'node:path';
@@ -62,21 +64,22 @@ async function reachByImportGraphAndRecords(
   const testsWithoutRecords = new Set(
     recordsEnabled ? await query([fileNoTestImports], 'records') : [],
   );
-  const unrecordedQuality = quality.filter((file) => testsWithoutRecords.has(file));
   const targetsFor = async (paths: string[], insidePath?: string) => {
     const graph = await query(paths, 'importGraph');
-    const saved = recordsEnabled
-      ? (await query(paths, 'records')).filter((file) => !testsWithoutRecords.has(file))
-      : [];
-    const evidence = new Set([...graph, ...saved]);
-    const targets = quality.filter((file) => evidence.has(file));
+    const records = recordsEnabled ? await query(paths, 'records') : [];
+    const { targets, hasEvidence, fromRecords } = mergeTargets(
+      quality,
+      graph,
+      records,
+      testsWithoutRecords,
+    );
     if (
       insidePath !== undefined &&
       !targets.length &&
-      evidence.size &&
+      hasEvidence &&
       !isAssurance(insidePath, config)
     ) {
-      assuranceOnly.set(insidePath, saved.length ? 'reachedByRecords' : graph);
+      assuranceOnly.set(insidePath, fromRecords ? 'reachedByRecords' : graph);
     }
     return targets;
   };
@@ -89,18 +92,13 @@ async function reachByImportGraphAndRecords(
   );
   const reachingOnlyAssurance = new Set(
     [...assuranceOnly]
-      .filter(
-        ([, evidence]) =>
-          evidence === 'reachedByRecords' ||
-          evidence.some((file) => !appearingInGraphForAnyInput.has(file)),
-      )
+      .filter(([, evidence]) => assuranceReached(evidence, appearingInGraphForAnyInput))
       .map(([path]) => path),
   );
   const outsideTargets = outside.length ? await targetsFor(outside) : [];
   return {
     reached: Object.fromEntries(reached),
-    alwaysSelected: [...unrecordedQuality, ...outsideTargets],
-    unrecorded: unrecordedQuality,
+    ...alwaysRun(quality, testsWithoutRecords, outsideTargets),
     reachingOnlyAssurance: [...reachingOnlyAssurance],
   };
 }
@@ -271,22 +269,13 @@ export async function runVitestTests(ctx: QualityRunInput) {
       const result: unknown = JSON.parse(await readFile(report, 'utf8'));
       assertObject(result);
       assert(
-        result.success === true &&
-          typeof result.numTotalTests === 'number' &&
-          result.numTotalTests > 0,
+        completedRun(result.success, result.numTotalTests),
         'Vitestが完了していません。候補0件または結果欠落',
       );
       assert(Array.isArray(result.testResults), 'Vitestのファイル結果がありません');
-      assert(
-        typeof result.numPassedTests === 'number' && result.numPassedTests > 0,
-        '未実行: Vitestで成功したテストがありません',
-      );
-      if (!config.allowSkipped) {
-        assert(
-          result.numPassedTests === result.numTotalTests,
-          '未実行: Vitestにskipまたはtodoがあります',
-        );
-      }
+      const passed = passStatus(result.numPassedTests, result.numTotalTests, config.allowSkipped);
+      assert(passed !== 'empty', '未実行: Vitestで成功したテストがありません');
+      assert(passed !== 'skipped', '未実行: Vitestにskipまたはtodoがあります');
       const completed = new Set(
         result.testResults.map((item: unknown) => {
           assertObject(item);
@@ -294,14 +283,9 @@ export async function runVitestTests(ctx: QualityRunInput) {
           return repoPath(root, item.name);
         }),
       );
-      assert(
-        completed.size > 0 && completed.isSubsetOf(new Set(quality)),
-        'Vitestの実行結果がquality集合と一致しません',
-      );
-      assert(
-        ready.files.every((file) => completed.has(file)),
-        'Vitestの選択したテストの結果が欠落しています',
-      );
+      const status = fileStatus(quality, ready.files, completed);
+      assert(status !== 'outside', 'Vitestの実行結果がquality集合と一致しません');
+      assert(status !== 'missing', 'Vitestの選択したテストの結果が欠落しています');
       console.log(`quality選択: ${completed.size}件（Vitestの実行結果）`);
     } finally {
       await rm(dir, { recursive: true, force: true });

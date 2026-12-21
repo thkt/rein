@@ -1,3 +1,4 @@
+import { forcesFullRun, needsAll, unreachedReason } from './selection-policy.ts';
 import { lockfileNames } from './lockfiles.ts';
 import { existsSync } from 'node:fs';
 import { join } from 'node:path';
@@ -84,9 +85,13 @@ async function classifyInputs(ctx: SelectionInput, source: Source) {
     const test = tests.has(path);
     const global = changes.changedAncestorLockfiles.includes(path) || matchesAny(path, globals);
     const declared = !global && !test && !mapped.length && (ignored || path === mutantsRecordFile);
-    const full =
-      !verified.has(path) &&
-      (global || (!declared && config.runner === 'vitest' && !existsSync(join(root, path))));
+    const full = forcesFullRun(
+      verified.has(path),
+      global,
+      declared,
+      config.runner === 'vitest',
+      () => existsSync(join(root, path)),
+    );
     if (full) {
       (global ? inputs : deleted).push(path);
     }
@@ -135,21 +140,18 @@ export async function selectQuality(ctx: SelectionInput, source: Source): Promis
   const ignoredButUsed: string[] = [];
   const untracked = new Set(affected.untracked);
   const reasonOf = ({ path, rules, declared }: (typeof requests)[number]) => {
-    if (!rules.length && isAssurance(path, config)) {
-      return exemptWhenUnreached.assurance;
-    }
-    if (declared) {
-      return path === mutantsRecordFile
-        ? exemptWhenUnreached.mutantsRecord
-        : exemptWhenUnreached.ignored;
-    }
-    if (!rules.length && reachingOnlyAssurance?.has(path) === true) {
-      return exemptWhenUnreached.assuranceReach;
-    }
-    if (verified.has(path)) {
-      return exemptWhenUnreached.verified;
-    }
-    return untracked.has(path) ? reasons.untracked : reasons.unreached;
+    const reason = unreachedReason({
+      mapped: rules.length > 0,
+      assurance: !rules.length && isAssurance(path, config),
+      declared,
+      mutantsRecord: path === mutantsRecordFile,
+      onlyAssurance: reachingOnlyAssurance?.has(path) === true,
+      verified: verified.has(path),
+      untracked: untracked.has(path),
+    });
+    return reason === 'untracked' || reason === 'unreached'
+      ? reasons[reason]
+      : exemptWhenUnreached[reason];
   };
   for (const request of requests) {
     const { path, targets, ignored, full } = request;
@@ -165,9 +167,12 @@ export async function selectQuality(ctx: SelectionInput, source: Source): Promis
   const { assuranceReach, verified: unchanged } = exemptWhenUnreached;
   const details = { assuranceReach, verified: unchanged, ignoredButUsed };
   if (
-    fullRun ||
-    reasons.unreached.length + reasons.untracked.length > 0 ||
-    reasons.record !== undefined
+    needsAll(
+      fullRun,
+      reasons.unreached.length,
+      reasons.untracked.length,
+      reasons.record !== undefined,
+    )
   ) {
     return { kind: 'all', reasons, files: quality, ...details };
   }

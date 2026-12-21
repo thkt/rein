@@ -1,8 +1,8 @@
+import { type Evidence, existingDetection, retainedFiles } from './verification-policy.ts';
 import { isRecord, isStringArray, nonblank } from './values.ts';
 
 const text = (value: unknown) => (typeof value === 'string' ? value : '');
 
-type Evidence = [string, string][];
 type Verification = {
   module: string;
   key: string;
@@ -115,7 +115,7 @@ function verificationResult(
   if (entry.edited === true) {
     rememberVersions(known, evidence, entry.preserved);
   }
-  if (item.existing || (known.size === 0 && !item.missed)) {
+  if (existingDetection(item.existing, known.size, item.missed !== undefined)) {
     item.existing = true;
     return { verdict: 'killed', reason: 'existing' };
   }
@@ -143,8 +143,8 @@ export function evaluateVerifications(
     }));
     item.history.push(verificationResult(entry, item, known));
   }
-  return Array.from(attempts.values(), ({ evidence, ...attempt }) => {
-    const valid = evidence.every(([path, version]) => retained(path, version));
-    return { ...attempt, valid, files: valid ? evidence.map(([path]) => path) : [] };
-  });
+  return Array.from(attempts.values(), ({ evidence, ...attempt }) => ({
+    ...attempt,
+    ...retainedFiles(evidence, retained),
+  }));
 }
