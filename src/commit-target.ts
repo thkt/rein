@@ -204,11 +204,13 @@ export function commitTarget(
   arrived?: { before: string | undefined },
 ) {
   let current = arrived ? arrived.before : cwd;
+  let destination: string | undefined;
   let selected: string | undefined;
   let direct = false;
   for (const { words, separator, redirected } of commands(command)) {
     if (isMove(words)) {
       current = arrived ? cwd : changeDirectory(current, words, separator);
+      destination = current;
       continue;
     }
     const target = commandTarget(redirected ? undefined : current, words);
@@ -221,5 +223,5 @@ export function commitTarget(
     selected = target.directory;
     direct ||= target.direct;
   }
-  return { directory: selected ?? current ?? cwd, direct };
+  return { directory: selected ?? current ?? cwd, direct, destination };
 }

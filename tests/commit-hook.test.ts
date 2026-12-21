@@ -2011,19 +2011,48 @@ for (const command of [
   });
 }
 
-test('IDなしで追跡済みの移動先とgit -Cの両方にcommitした場合は各1回検査する', async () => {
+for (const scenario of ['追跡済みで両方', '初見で両方', '初見でlibのみ']) {
+  test(`IDなしで移動先とgit -Cのうちcommitした対象だけを各1回検査する ${scenario}`, async () => {
+    await nestedFixture(async (home, app) => {
+      const lib = { ...home, repo: join(home.repo, 'repos/lib') };
+      git(home.repo, 'clone', '--quiet', '.', lib.repo);
+      if (scenario === '追跡済みで両方') {
+        beforeBash(app, 'pwd');
+      }
+      beforeBash(home, 'pwd');
+      beforeBash(lib, 'pwd');
+      const command = 'cd repos/app && ./release.sh && git -C ../lib commit';
+      expect(beforeBash(home, command).ran).not.toContain(app.repo);
+      const targets = scenario === '初見でlibのみ' ? [lib] : [app, lib];
+      const headlines = targets.map((f) => failureHeadline(f, [commitChange(f)]));
+      const result = runHook(app, command, {
+        session: firstSession,
+        event: 'PostToolUse',
+        exit: 1,
+      });
+      expect(result.ran.toSorted()).toEqual(targets.map((f) => f.repo));
+      const reason = blockReason(result.stdout);
+      for (const headline of headlines) {
+        expect(reason).toContain(headline);
+      }
+    });
+  });
+}
+
+test('事後だけで移動先が初見ならgit -Cの検査に加えて移動先の手動検査を案内する', async () => {
   await nestedFixture(async (home, app) => {
     const lib = { ...home, repo: join(home.repo, 'repos/lib') };
     git(home.repo, 'clone', '--quiet', '.', lib.repo);
-    beforeBash(app, 'pwd');
-    const command = 'cd repos/app && ./release.sh && git -C ../lib commit';
-    beforeBash(home, command);
-    const headlines = [app, lib].map((f) => failureHeadline(f, [commitChange(f)]));
-    const result = runHook(app, command, { session: firstSession, event: 'PostToolUse', exit: 1 });
-    expect(result.ran.toSorted()).toEqual([app.repo, lib.repo]);
-    const reason = blockReason(result.stdout);
-    for (const headline of headlines) {
-      expect(reason).toContain(headline);
-    }
+    beforeBash(lib, 'pwd');
+    commitChange(app);
+    commitChange(lib);
+    const result = runHook(app, 'cd repos/app && ./release.sh && git -C ../lib commit', {
+      session: firstSession,
+      event: 'PostToolUse',
+    });
+    expect(result.ran).toEqual([lib.repo]);
+    const message = systemMessageOf(result.stdout);
+    expect(message).toContain(app.repo);
+    expect(message).toContain('check:feedbackを手動で実行');
   });
 });

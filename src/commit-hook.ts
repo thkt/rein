@@ -567,18 +567,16 @@ function observedWorktrees(
   selected: string | undefined,
   origin: string | undefined,
   cwd: string,
-  trackedSession?: string,
+  destination?: string,
 ) {
   const tops = new Set([selected]);
   if (origin !== undefined) {
     for (const location of new Set([origin, cwd])) {
       tops.add(worktreeOf(location));
     }
-  } else if (trackedSession !== undefined) {
-    const destination = worktreeOf(cwd);
-    if (destination !== undefined && existsSync(stateFile(trackedSession, destination, 'cursor'))) {
-      tops.add(destination);
-    }
+  }
+  if (destination !== undefined) {
+    tops.add(worktreeOf(destination));
   }
   return tops;
 }
@@ -602,7 +600,7 @@ function resolveTarget(hook: HookInput, origin: string, missingStart: boolean) {
       (move !== undefined || (target.direct && target.directory !== origin)));
   return {
     selected,
-    trackedSession: arrived ? hook.session : undefined,
+    destination: target?.directory === target?.destination ? undefined : target?.destination,
     direct: hook.layer === 'front' && target?.direct === true,
     uncertain,
   };
@@ -625,7 +623,7 @@ function inspectLocations(hook: HookInput, cwd: string, start: string | undefine
     selected,
     includeOrigin ? origin : undefined,
     cwd,
-    target.trackedSession,
+    target.destination,
   );
   for (const top of tops) {
     if (top === undefined) {
