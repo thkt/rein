@@ -7,10 +7,10 @@
   "packageManager": "bun@1.5.0",
   "scripts": {
     "test": "bun test --parallel=4 ./tests",
-    "lint": "bun lint --no-script --type-aware --max-warnings=0 scripts src tests",
+    "lint": "bun lint --no-script --type-aware --max-warnings=0 models scripts src tests",
     "typecheck": "bun check --no-script --incremental",
-    "format": "bun fmt scripts src tests",
-    "format:check": "bun fmt --check scripts src tests",
+    "format": "bun fmt models scripts src tests",
+    "format:check": "bun fmt --check models scripts src tests",
     "complexity": "bun scripts/lint/fallow.ts health",
     "check:unused": "bun scripts/lint/fallow.ts dead-code",
     "check:cycles": "bun scripts/lint/fallow.ts architecture",
@@ -20,6 +20,10 @@
     "check": "ast-grep test --skip-snapshot-tests && bun run check:static && bun run check:classification && bun run test",
     "check:feedback": "bun run check:static && bun run check:affected",
     "check:affected": "bin/rein affected",
+    "check:proofs": "bash scripts/check-proofs.sh",
+    "check:quint": "bun test ./tests/records-model.test.ts ./tests/records-history.test.ts",
+    "check:tla:mutation": "bun scripts/check-tla-mutation.ts",
+    "check:tla": "tla \"models/*.tla.ts\"",
     "check:classification": "bin/rein classification",
     "mutation": "bin/rein mutation"
   },
@@ -30,6 +34,7 @@
     "@types/bun": "1.5.0",
     "fallow": "3.59.1",
     "fast-check": "5.0.1",
+    "tla": "0.0.21",
     "vitest": "5.1.2"
   },
   "trustedDependencies": [

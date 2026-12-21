@@ -1,3 +1,4 @@
+import { type Entry, entriesAfter, isCommitEntry } from './reflog.ts';
 import { commitTarget } from './commit-target.ts';
 import { spawnSync } from 'node:child_process';
 import { createHash, randomUUID } from 'node:crypto';
@@ -102,8 +103,6 @@ function checkDirectory(top: string, directory: string, failures: string[], noti
   return false;
 }
 
-type Entry = { sha: string; selector: string; action: string };
-
 function isEntry(value: unknown): value is Entry {
   return (
     isRecord(value) &&
@@ -133,23 +132,6 @@ function reflogEntries(top: string): Entry[] {
       return { sha, selector, action };
     })
     .toReversed();
-}
-
-function entriesAfter(remembered: Entry | null, entries: Entry[]) {
-  const index =
-    remembered === null
-      ? -1
-      : entries.findIndex(
-          (entry) =>
-            entry.sha === remembered.sha &&
-            entry.selector === remembered.selector &&
-            entry.action === remembered.action,
-        );
-  return entries.slice(index + 1);
-}
-
-function isCommitEntry(entry: Entry) {
-  return entry.action.startsWith('commit:') || entry.action.startsWith('commit (');
 }
 
 function stateFile(session: string, top: string, kind: string) {

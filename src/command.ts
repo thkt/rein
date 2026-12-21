@@ -1,3 +1,8 @@
+import {
+  cancellationSignals,
+  commandDisposition,
+  reportedFailureExitCode,
+} from './command-policy.ts';
 import assert from 'node:assert/strict';
 import { spawn, spawnSync, type SpawnOptions } from 'node:child_process';
 import { constants } from 'node:os';
@@ -64,14 +69,6 @@ interface CommandResult extends ExitStatus {
 export type Run = (argv: string[], options?: Partial<CommandOptions>) => Promise<CommandResult>;
 
 export class FailureAlreadyReported extends Error {}
-
-const reportedFailureExitCode = 79;
-
-const cancellationSignals = [
-  'SIGINT',
-  'SIGTERM',
-  'SIGHUP',
-] as const satisfies readonly NodeJS.Signals[];
 
 const sigkillAfterCancelMs = 1000;
 
@@ -173,26 +170,32 @@ function commandResult(
   if ('error' in result) {
     throw result.error;
   }
-  if (failure !== undefined) {
-    assert.fail(`子プロセスの終了を確認できません: ${String(failure.error)}`);
+  const disposition = commandDisposition({
+    code: result.code,
+    signal: result.signal,
+    monitorFailed: failure !== undefined,
+    timedOut,
+    cancelled: cancelledBy !== undefined,
+    allowFailure,
+    childReports,
+  });
+  if (disposition === 'monitorFailure') {
+    assert.fail(`子プロセスの終了を確認できません: ${String(failure?.error)}`);
   }
-  if (timedOut && cancelledBy === undefined) {
+  if (disposition === 'timeout') {
     return { ...output, code: null, signal: null, timedOut };
   }
-  const failed = allowFailure
-    ? cancellationSignals.some((signal) => signal === result.signal)
-    : result.code !== 0;
-  if (cancelledBy !== undefined || failed) {
-    if (childReports && result.code === reportedFailureExitCode) {
-      throw new FailureAlreadyReported('監視プロセスが診断を表示しました');
-    }
+  if (disposition === 'diagnosed') {
+    throw new FailureAlreadyReported('監視プロセスが診断を表示しました');
+  }
+  if (disposition === 'failed') {
     const reason = cancelledBy ?? result.signal ?? result.code;
     assert.fail(`検査失敗または取消: ${reason}`);
   }
   if (result.signal !== null) {
     console.error(`コマンドが${result.signal}で終わりました`);
   }
-  if (!childReports) {
+  if (disposition === 'direct') {
     return { ...output, code: result.code, signal: result.signal, timedOut };
   }
   assert(reported, '監視プロセスからコマンドの終わり方が届きません');

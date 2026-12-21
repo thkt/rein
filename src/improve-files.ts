@@ -1,3 +1,4 @@
+import { canReplace, keepEdits, reverseEdit } from './edit-policy.ts';
 import assert from 'node:assert/strict';
 import {
   realpathSync,
@@ -52,7 +53,7 @@ export function replace(
         fchmodSync(fd, originalMode & 0o777);
       }
     }
-    assert(contents(path) === before, `実行中にファイルが変わりました: ${path}`);
+    assert(canReplace(contents(path), before), `実行中にファイルが変わりました: ${path}`);
     if (expectedMode !== undefined) {
       assert(
         lstatSync(path).mode === expectedMode,
@@ -164,7 +165,8 @@ function restore(edits: Applied[]) {
   for (const { target, before, after, mode, appliedMode } of edits.reverse()) {
     try {
       checkLocation(target);
-      replace(target, after, before, mode, appliedMode);
+      const { expected, replacement } = reverseEdit(before, after);
+      replace(target, expected, replacement, mode, appliedMode);
     } catch (error) {
       conflicts.push(errorMessage(error));
     }
@@ -192,7 +194,7 @@ export async function withEdits<T>(
     }
     const result = await check(applied);
     checkApplied(applied);
-    keep = process.exitCode === undefined || process.exitCode === 0;
+    keep = keepEdits(process.exitCode);
     return result;
   } finally {
     if (!keep) {

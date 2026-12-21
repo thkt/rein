@@ -3,3 +3,5 @@ node_modules/
 /tsconfig.bun-check.tsbuildinfo
 .fallow/
 .claude/worktrees/
+/models/Program_TTrace_*.tla
+/models/Program_TTrace_*.bin

@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { type Dirent, lstatSync, readdirSync, statSync } from 'node:fs';
 import { join } from 'node:path';
+import { classifyTests } from './classification-policy.ts';
 import { matchesAny } from './config.ts';
 import type { FeedbackConfig } from './config.ts';
 import type { Run } from './command.ts';
@@ -156,7 +157,6 @@ export async function classification(root: string, config: FeedbackConfig, run: 
     })
     .flatMap((prefix) => filesUnder(root, prefix, builtin ? 'builtin' : 'collect'));
   const expected = files.filter((path) => matchesAny(path, config.testGlobs)).sort();
-  const inExpected = new Set(expected);
   const collected = async () => {
     if (collect !== undefined) {
       return collectedTests(root, collect, run);
@@ -166,20 +166,12 @@ export async function classification(root: string, config: FeedbackConfig, run: 
     return listed;
   };
   const actual = builtin ? files.filter((file) => bunTestPattern.test(file)) : await collected();
-  const sameSet = actual.length === expected.length && actual.every((path) => inExpected.has(path));
-  if (!sameSet) {
+  const result = classifyTests(expected, actual, config.assurance, config.dependencies);
+  if (result === 'mismatch') {
     assert.fail(mismatchDiagnostic(root, config, actual, expected));
   }
-  const assurance = new Set(config.assurance);
-  assert(assurance.size === config.assurance.length, 'assurance指定が重複しています');
-  assert(assurance.isSubsetOf(inExpected), 'assuranceに存在しないテストか集合外の指定があります');
-  assert(
-    config.dependencies.every((item) => item.tests.every((path) => inExpected.has(path))),
-    '依存対応に集合外のテストがあります',
-  );
-  return {
-    all: expected,
-    quality: [...inExpected.difference(assurance)],
-    assurance: [...assurance],
-  };
+  if (typeof result === 'string') {
+    assert.fail(result);
+  }
+  return result;
 }

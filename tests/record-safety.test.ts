@@ -1,12 +1,12 @@
 import { expect, test } from 'bun:test';
 import { createHash } from 'node:crypto';
 import { assertObject, readObject, sha256 } from '../src/values.ts';
-import { chmod, stat, utimes, writeFile } from 'node:fs/promises';
+import { chmod, readFile, rm, stat, symlink, utimes, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import { openRecords, openVerified } from '../src/records.ts';
+import { openRecords, openVerified, verifiedPath } from '../src/records.ts';
 import { commitFixture, fixture, git, internalRecordFile } from './support/runner-affected.ts';
 import { files, header, installedFixture, run, type Fixture } from './support/rein-batch.ts';
-import { expectSuccess } from './support/command-exit.ts';
+import { expectFailure, expectSuccess } from './support/command-exit.ts';
 import { useDefaultTimeout } from './support/default-timeout.ts';
 
 useDefaultTimeout();
@@ -39,6 +39,34 @@ function expectBothRanAndBoundedFailed(result: ReturnType<typeof run>) {
   expect(result.output).toContain('B_RAN');
   expect(result.code, result.output).toBe(1);
 }
+
+test('全件成功の照合は削除済みと読取不能を区別し、同じ内容のファイルだけを免除する', async () => {
+  await fixture({ 'same.txt': 'same', 'edit.txt': 'old', 'gone.txt': 'old' }, async (f) => {
+    const changes = {
+      gitRootPath: f.repo,
+      mergeBaseCommit: git(f.repo, 'rev-parse', 'HEAD'),
+      changedInRootAndAncestorLockfiles: ['same.txt', 'edit.txt', 'gone.txt', 'loop'],
+      otherChangedOutsideRoot: [],
+      untracked: [],
+      changedAncestorLockfiles: [],
+      existingAncestorLockfiles: [],
+    };
+    const open = () => openVerified(f.repo, 'bun', changes);
+    await rm(join(f.repo, 'gone.txt'));
+    await symlink('loop', join(f.repo, 'loop'));
+    open().save();
+    const saved = readObject(verifiedPath(f.repo));
+    assertObject(saved.files);
+    expect(saved.files['gone.txt']).toBe('missing');
+    expect(Object.hasOwn(saved.files, 'loop')).toBe(false);
+    await write(f, 'edit.txt', 'new');
+    expect([...open().unchanged]).toEqual(['same.txt', 'gone.txt']);
+    await write(f, 'gone.txt', 'restored');
+    await rm(join(f.repo, 'same.txt'));
+    await symlink('same.txt', join(f.repo, 'same.txt'));
+    expect(open().unchanged.size).toBe(0);
+  });
+});
 
 test('Bunの全件確認と依存記録の開始処理の間に変化した入力は保存しない', async () => {
   await fixture({ 'pkg/input.txt': 'base', '.gitignore': 'bunfig.toml\n' }, async (top) => {
@@ -73,6 +101,33 @@ test('Bunの全件確認と依存記録の開始処理の間に変化した入�
     expect(tests['ignored.test.ts']).toMatchObject({
       inputs: { 'bunfig.toml': sha256('# added') },
     });
+  });
+});
+
+test('部分実行・全件のaudit・全件失敗は直前の全件成功記録を置き換えない', async () => {
+  await installedFixture(files, async (f) => {
+    const full = () => run(f, ['run', 'check:affected'], { REIN_FULL: '1' });
+    const saved = () => readFile(verifiedPath(f.repo), 'utf8');
+    await write(f, 'src/input.ts', 'export const value = 2;\n');
+    expectSuccess(full());
+    const initial = await saved();
+
+    await write(f, 'src/input.ts', 'export const value = 3;\n');
+    expect(expectSuccess(affected(f)).output).toContain('quality選択: 1件');
+    expect(await saved()).toBe(initial);
+
+    await write(f, 'scripts/collect.ts', files['scripts/collect.ts'] + '\n');
+    const audit = expectSuccess(run(f, ['run', 'check:affected', '--audit']));
+    expect(audit.output).toContain('quality全件の理由:');
+    expect(await saved()).toBe(initial);
+
+    await write(f, 'src/input.ts', 'export const value = 0;\n');
+    expect(expectFailure(full()).output).toContain('(fail) a');
+    expect(await saved()).toBe(initial);
+
+    await write(f, 'src/input.ts', 'export const value = 4;\n');
+    expectSuccess(full());
+    expect(await saved()).not.toBe(initial);
   });
 });
 
@@ -320,3 +375,34 @@ for (const { version, body } of [
     });
   }, 60000);
 }
+
+test('パッケージ内の追加は外側の祖先の再帰一覧を無効にする', async () => {
+  await fixture({ 'pkg/base.txt': 'base' }, async (top) => {
+    const root = join(top.repo, 'pkg');
+    const records = await openRecords(
+      root,
+      {
+        gitRootPath: top.repo,
+        mergeBaseCommit: git(root, 'rev-parse', 'HEAD'),
+        changedInRootAndAncestorLockfiles: [],
+        otherChangedOutsideRoot: [],
+        untracked: [],
+        changedAncestorLockfiles: [],
+        existingAncestorLockfiles: [],
+      },
+      [],
+      undefined,
+    );
+    await writeFile(join(root, 'new.txt'), 'new');
+    await records.save(
+      new Map([
+        ['ancestor.test.ts', { inputs: new Set([top.repo + '\0tree']), failed: false }],
+        ['other.test.ts', { inputs: new Set(['base.txt']), failed: false }],
+      ]),
+      true,
+    );
+    const { tests } = readObject(internalRecordFile(root));
+    assertObject(tests);
+    expect(Object.keys(tests)).toEqual(['other.test.ts']);
+  });
+});

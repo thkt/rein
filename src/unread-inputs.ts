@@ -8,7 +8,6 @@ import type { Run } from './command.ts';
 import { matchesAny, mutantsRecordFile, readConfig } from './config.ts';
 import { gitText } from './git.ts';
 import { lockfileNames } from './lockfiles.ts';
-import { recordedInputs } from './records.ts';
 import { assertObject, errorMessage, existingText } from './values.ts';
 import { vitestPackage } from './vitest.ts';
 
@@ -37,6 +36,7 @@ export async function unreadInputs(root: string, run: Run) {
     .filter((path) => path !== '' && !settled.has(path) && !matchesAny(path, configured))
     .sort();
   if (config.runner === 'bun') {
+    const { recordedInputs } = await import('./records.ts');
     const read = recordedInputs(root);
     assert(read, '依存記録がありません。先にcheck:affectedで全qualityを成功させてください');
     return candidates.filter((path) => !read.has(path));

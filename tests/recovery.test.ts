@@ -237,6 +237,34 @@ for (const warm of [false, true]) {
   });
 }
 
+test('変更を戻した後の再実行が全件skipで終わっても、次の実行で失敗したqualityを再検査する', async () => {
+  await installedFixture(
+    {
+      ...files,
+      'test/a.test.ts':
+        header +
+        "import { value } from '../src/input.ts'; test.skipIf(process.env.SKIP_RETRY === '1')('a', () => expect(value).toBeGreaterThan(0));\n",
+    },
+    async (f) => {
+      const args = ['run', 'check:affected'];
+      await writeFile(join(f.repo, 'src/input.ts'), 'export const value = 0;\n');
+      expect(expectFailure(run(f, args)).output).toContain(bunFailedLine('a'));
+      await writeFile(join(f.repo, 'src/input.ts'), files['src/input.ts']);
+      const before = await readFile(internalRecordFile(f.repo), 'utf8');
+      const skipped = expectFailure(run(f, args, { SKIP_RETRY: '1' }));
+      expect(skipped.output).toContain('skip');
+      expect(await readFile(internalRecordFile(f.repo), 'utf8')).toBe(before);
+      expectPartialQuality(
+        expectSuccess(run(f, args)),
+        1,
+        [bunPassedLine('a')],
+        [bunPassedLine('b')],
+      );
+      expect(expectFailure(run(f, args)).output).toContain('変更なし: テストを実行しません');
+    },
+  );
+});
+
 test('失敗したqualityは比較元に取り込まれても変更なし・除外対象・別テストの変更で再実行し、成功後は選択から外す', async () => {
   await seededFixture(
     {

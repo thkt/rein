@@ -9,8 +9,10 @@
     "src/commit-hook.ts",
     "src/vitest-graph.ts", "bin/rein", "src/record-modules.ts"
   ],
+  "supportEntry": ["models/*.tla.ts", "scripts/check-tla-mutation.ts"],
   "includeEntryExports": true,
   "ignorePatterns": ["skills/**"],
+  "ignoreExports": [{ "file": "models/*.tla.ts", "exports": ["*"] }],
   "ignoreDependencies": ["vitest", "@mizchi/mutator"],
   "rules": {
     "complexity-crap": "off",

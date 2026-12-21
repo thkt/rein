@@ -1,3 +1,4 @@
+import { verificationAction } from './verified.ts';
 import { changesSince } from './git.ts';
 import { detectPackageManager, gitRoot as findGitRoot, packageScripts } from './inspect.ts';
 import assert from 'node:assert/strict';
@@ -279,7 +280,7 @@ async function runAffected(root: string, args: string[]) {
       `assuranceのテストファイルは、このコマンドの実行対象に選びません。全体checkとCIで実行します: ${assurance.join(', ')}`,
     );
   }
-  const verified = openVerified(root, config.runner, changes);
+  const verified = openVerified(root, config.runner, changes, flags.audit);
   const ctx = {
     root,
     config,
@@ -291,16 +292,17 @@ async function runAffected(root: string, args: string[]) {
   };
   const outcome = await runTests(ctx, { retry, ...flags }, verified.start);
   assert(outcome.kind !== 'none', '変更なし: テストを実行しません');
+  const action = verificationAction(outcome, flags.audit, full);
+  if (action !== 'skip') {
+    verified.save();
+    if (action === 'saveAndConfirm') {
+      confirmVerification(root, 'affected');
+    }
+  }
   if (flags.audit) {
     return;
   }
   if (outcome.kind === 'ran') {
-    if (outcome.full) {
-      verified.save();
-      if (full) {
-        confirmVerification(root, 'affected');
-      }
-    }
     console.log('選択したqualityが成功しました。全体checkの成功ではありません');
     return;
   }

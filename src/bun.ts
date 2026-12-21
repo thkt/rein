@@ -5,6 +5,9 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { stripVTControlCharacters } from 'node:util';
+import { batchStatus, noAffectedTests } from './batch-policy.ts';
+import { auditFiles, firstBatch, remainingTests } from './bun-execution.ts';
+import { fileUpdate, type FileUpdate, shouldSaveRecords } from './record-update.ts';
 import { matchingGlobs } from './config.ts';
 import { withTemporaryDirectory } from './mutation-copy.ts';
 import {
@@ -16,7 +19,7 @@ import {
   type Selection,
   type SelectionInput,
 } from './selection.ts';
-import { openRecords, type StartSnapshot, type FileUpdate } from './records.ts';
+import { openRecords, type StartSnapshot } from './records.ts';
 import { durationMs, readBunReport, type BunFileResult } from './bun-report.ts';
 import { assertObject } from './values.ts';
 import type * as Recorder from './record-modules.ts';
@@ -49,49 +52,42 @@ function batchRecorder(
         ? new Map(report.entries().filter(([, result]) => !result.unhandled))
         : report;
     };
-    const bunFoundNoAffectedTests =
-      code === 0 &&
-      partial &&
-      !existsSync(path) &&
-      recorded.size === 0 &&
-      /^--changed: (?:\d+ changed files?, but no test files are affected|no changed files, nothing to run)\r?$/m.test(
-        stripVTControlCharacters(stderr),
-      );
+    const bunFoundNoAffectedTests = noAffectedTests(
+      code === 0,
+      partial,
+      recorded.size,
+      () => existsSync(path),
+      () =>
+        /^--changed: (?:\d+ changed files?, but no test files are affected|no changed files, nothing to run)\r?$/m.test(
+          stripVTControlCharacters(stderr),
+        ),
+    );
     const results = bunFoundNoAffectedTests
       ? new Map<string, BunFileResult>()
       : await (code === 0 ? read(allowSkipped) : read().catch(() => undefined));
     if (results === undefined) {
       return undefined;
     }
-    const loaded = results.keys().every((file) => recorded.has(file));
-    const complete = partial || results.size === candidates.size;
-    if (code === 0) {
-      assert(
-        loaded && recorded.size === results.size,
-        '読み込んだテストとJUnitのファイル集合が一致しません',
-      );
-      assert(complete, '指定したテストの結果が欠落しています');
-    } else if (!loaded || !complete || !results.values().some((result) => result.failed)) {
+    const status = batchStatus({
+      success: code === 0,
+      partial,
+      candidates: candidates.size,
+      recorded: recorded.size,
+      reported: [...results.keys()],
+      loaded: (file) => recorded.has(file),
+      hasFailure: () => results.values().some((result) => result.failed),
+    });
+    assert(status !== 'mismatch', '読み込んだテストとJUnitのファイル集合が一致しません');
+    assert(status !== 'missing', '指定したテストの結果が欠落しています');
+    if (status === 'unusable') {
       return undefined;
     }
-    const update = (file: string): FileUpdate => {
-      const modules = recorded.get(file);
-      if (modules === undefined) {
-        return 'keepPrevious';
-      }
-      const result = results.get(file);
-      if (!result || result.failed) {
-        const inputs = previous.get(file)?.union(modules);
-        if (inputs === undefined && result?.failed !== true) {
-          return 'dropRecord';
-        }
-        return { inputs: inputs ?? modules, failed: true };
-      }
-      return result.passed > 0 && (allowSkipped || result.skipped === 0)
-        ? { inputs: modules, failed: false }
-        : 'dropRecord';
-    };
-    candidates.forEach((file) => states.set(file, update(file)));
+    for (const file of candidates) {
+      states.set(
+        file,
+        fileUpdate(recorded.get(file), previous.get(file), results.get(file), allowSkipped),
+      );
+    }
     return results;
   }
   return { states, apply };
@@ -219,9 +215,7 @@ async function auditOutside(
   states: Map<string, FileUpdate>,
   runBatch: (files: string[], batch: 'audit') => Promise<void>,
 ) {
-  const outside = quality.filter(
-    (file) => !states.has(file) || states.get(file) === 'keepPrevious',
-  );
+  const outside = auditFiles(quality, states);
   console.log(
     `通常選択: ${quality.length - outside.length}ファイル、選択外: ${outside.length}ファイル`,
   );
@@ -312,15 +306,15 @@ export async function runBunTests(
       failed ||= code !== 0;
     };
     try {
-      const partial = !retry && ready.files.length > 0 && ready.files.length < quality.length;
-      if (partial) {
-        await runBatch(quality, 'changed');
-        const remaining = ready.files.filter((file) => states.get(file) === 'keepPrevious');
+      const first = firstBatch(quality, ready.files, retry);
+      if (first) {
+        await runBatch(first.files, first.batch);
+      }
+      if (first?.batch === 'changed') {
+        const remaining = remainingTests(ready.files, states);
         if (remaining.length > 0) {
           await runBatch(remaining, 'selected');
         }
-      } else if (ready.files.length > 0) {
-        await runBatch(retry ?? quality, 'selected');
       }
       const executed = [...states.values()].filter((update) => update !== 'keepPrevious');
       if (audit) {
@@ -337,7 +331,7 @@ export async function runBunTests(
       settled = true;
     } finally {
       try {
-        if (!audit && (!retry || settled)) {
+        if (shouldSaveRecords(audit, retry !== undefined, settled)) {
           await records.save(states, settled);
         }
       } finally {

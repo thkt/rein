@@ -1,3 +1,4 @@
+import { receiptStatus } from './setup-verification.ts';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import {
@@ -293,22 +294,24 @@ async function verifyProject(repo: string) {
       assert(code === 0, `${script}が失敗しました\n${stdout}`);
       const expected =
         operation === 'classification' ? '分類' : 'check:affectedによる全qualityの実行';
+      const receipts = verificationPath(runtimeDir, repo, operation);
+      const status = receiptStatus(
+        existsSync(verificationPath(directory, repo, operation)),
+        () => (existsSync(receipts) ? readdirSync(receipts) : []),
+        (file) => readObject(join(receipts, file)),
+        runtime,
+      );
       assert(
-        !existsSync(verificationPath(directory, repo, operation)),
+        status !== 'legacy',
         `${script}で実行先を照合できません。旧版のReinまたは環境変数の引き継ぎ漏れがないか、対象とworkspaceのnode_modules/.bin、PATH、scriptsを確認してください`,
       );
-      const receipts = verificationPath(runtimeDir, repo, operation);
-      const files = existsSync(receipts) ? readdirSync(receipts) : [];
       assert(
-        files.length > 0,
+        status !== 'missing',
         `${script}は終了0でしたが、このpackageで${expected}を確認できません。package.jsonのscriptsと環境変数の引き継ぎを確認してください。reinの導入とPATHを確認してください`,
       );
-      for (const file of files) {
-        const actual = readObject(join(receipts, file));
-        assert.deepEqual(
-          actual,
-          runtime,
-          `${script}で起動したReinまたはBunがsetupと異なります。対象のnode_modules/.binとPATHを確認してください。実行先: ${JSON.stringify(actual)}、期待: ${JSON.stringify(runtime)}`,
+      if (status !== 'verified') {
+        assert.fail(
+          `${script}で起動したReinまたはBunがsetupと異なります。対象のnode_modules/.binとPATHを確認してください。実行先: ${JSON.stringify(status.mismatch)}、期待: ${JSON.stringify(runtime)}`,
         );
       }
     } finally {
