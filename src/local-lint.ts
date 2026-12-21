@@ -1,13 +1,14 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { readFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { readFileSync, readdirSync } from 'node:fs';
+import { join, resolve } from 'node:path';
 import { gitText, resolveCommit } from './git.ts';
 import { diagnose, targetOf } from './improve-diagnose.ts';
 import {
   assertObject,
   existingText,
   isRecord,
+  isStringArray,
   nonblank,
   readJson,
   readObject,
@@ -39,6 +40,29 @@ function candidate(file: string) {
 }
 
 type Rule = ReturnType<typeof candidate>;
+
+function matchesRuleId(doc: unknown, id: string) {
+  if (!isRecord(doc) || !Object.hasOwn(doc, 'id')) {
+    return false;
+  }
+  return typeof doc.id === 'string' ? doc.id === id : Object.is(doc.id, Bun.YAML.parse(id));
+}
+
+function checkOtherRules(directory: string, target: string, id: string) {
+  for (const entry of readdirSync(directory, { recursive: true, withFileTypes: true })) {
+    if (!entry.isFile() || !/\.ya?ml$/.test(entry.name)) {
+      continue;
+    }
+    const file = join(entry.parentPath, entry.name);
+    if (file === target) {
+      continue;
+    }
+    const data = Bun.YAML.parse(readFileSync(file, 'utf8'));
+    for (const doc of Array.isArray(data) ? data : [data]) {
+      assert(!matchesRuleId(doc, id), '規則ID ' + id + ' が別のファイルにもあります: ' + file);
+    }
+  }
+}
 
 function checkScanOutput(stderr: string, project: boolean, errors: number) {
   const lines = stderr.trim().split(/\r?\n/).filter(Boolean);
@@ -181,12 +205,18 @@ function example(root: string, rule: Rule, value: unknown, valid = false) {
   };
 }
 
-export function localLint(root: string, count: string, items: string, file: string) {
+export function localLint(
+  root: string,
+  count: string,
+  items: string,
+  file: string,
+  approve?: string,
+) {
   const config = readFileSync(join(root, 'sgconfig.yml'), 'utf8');
   const project = Bun.YAML.parse(config);
   assert(
     isRecord(project) &&
-      Array.isArray(project.ruleDirs) &&
+      isStringArray(project.ruleDirs) &&
       project.ruleDirs.includes('ast-grep/rules'),
     'ast-grep/rulesが未接続です',
   );
@@ -241,6 +271,12 @@ export function localLint(root: string, count: string, items: string, file: stri
       approval: undefined,
       change: rule.edits,
     };
+  }
+  if (result.severity && approve !== undefined) {
+    assert(approve === approval, '検証結果が変わりました。適用を保留します');
+    for (const dir of project.ruleDirs) {
+      checkOtherRules(resolve(root, dir), join(root, rule.path), rule.id);
+    }
   }
   return {
     ...result,
