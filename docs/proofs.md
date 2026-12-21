@@ -60,7 +60,7 @@ Lean は版の包含と先頭一致を記号で定義する。TypeScript 側は�
 - [body](../src/improve.ts) は報告を作る時に履歴を読み、Git 差分と未追跡のテストから最終内容を一度収集する。判定には履歴と、収集済みのバイト列に対して版を照合する関数を渡す。表示も呼び出し側が担う。[local tests](../src/local-tests.ts) は渡された snapshot の版と照合する。
 - [evaluateVerifications](../src/verification.ts) は履歴順に、鍵ごとの見逃しと検出根拠、鍵をまたいで引き継げる版を組み立てる。最後に根拠の全ファイルを照合する。照合関数がディスクを読み直さないことは呼び出し側の責任。
 
-[ast-grep の規則](../ast-grep/rules/verification-no-io.yml) はこの判定ファイルだけに適用する。改名や移動時は対象パスも更新する。対象は fs、child_process、./command の読み込み、./values.ts から名前を指定して取り込む既知の読み取り関数、Bun のファイル・プロセス操作の直接参照。[許容例と違反例](../ast-grep/rule-tests/verification-no-io-test.yml) は `bun run check` で検査する。間接呼び出し全般、別名にした Bun、計算したモジュール名、渡された関数の中身までは判別しない。
+[ast-grep の規則](../ast-grep/rules/verification-no-io.yml) はこの判定ファイルだけに適用する。改名や移動時は対象パスも更新する。対象は fs、child_process、./command の読み込み、./values.ts から名前を指定して取り込む既知の読み取り関数、Bun の file、write、spawn、spawnSync、$ の直接参照と bun からの名前付き import。型だけの import や bun の hash は許可し、型と一緒に読み込む操作も検査する。[許容例と違反例](../ast-grep/rule-tests/verification-no-io-test.yml) は `bun run check` で検査する。間接呼び出し全般、別名にした Bun、計算したモジュール名、渡された関数の中身までは判別しない。
 
 a778897 の一時コピーで、最後の retained(path, version) の前に次の条件を一つずつ && で加え、必要な import を足して整形した。既存の `bun run check:static` は無変更、existsSync(path)、spawnSync('true').status === 0、existingText(path) !== undefined の4通りで成功した。追加後の `ast-grep scan src/verification.ts` は無変更で終了0、各変更で verification-no-io が1件ずつ出て終了1。同じ fs の読み取りを src/improve.ts に置いた対照は終了0だった。
 

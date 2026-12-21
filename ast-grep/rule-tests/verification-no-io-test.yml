@@ -1,6 +1,15 @@
 id: verification-no-io
 valid:
   - |
+    import { type Stats } from 'node:fs';
+  - |
+    import { type Stats, type Dirent } from 'node:fs';
+  - |
+    import { hash, type BunFile } from 'bun';
+    hash(contents);
+  - |
+    import type { spawnSync } from 'bun';
+  - |
     import type { Stats } from "node:fs";
   - |
     import { nonblank } from './values.ts';
@@ -10,6 +19,28 @@ valid:
   - |
     const path = 'fs';
 invalid:
+  - |
+    import { type BunFile, file } from 'bun';
+  - |
+    import { type Stats, readFileSync } from 'node:fs';
+  - |
+    import fs, { type Stats } from 'node:fs';
+  - |
+    import { spawnSync as run } from 'bun';
+  - |
+    import { file } from 'bun';
+  - |
+    import { $ } from 'bun';
+  - |
+    import { write } from 'bun';
+  - |
+    import { spawn } from 'bun';
+  - |
+    Bun.write(path, contents);
+  - |
+    Bun.spawn(['true']);
+  - |
+    Bun.$`true`;
   - |
     import { existingText as read } from "./values.ts";
     read(path);
