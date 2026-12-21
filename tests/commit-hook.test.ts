@@ -1920,3 +1920,139 @@ test('呼び出しIDなしで子に移動して直接commitした同じ内容は
     );
   });
 });
+
+for (const call of [undefined, 'missing', 'paired']) {
+  for (const path of ['repos/app', '../lib', 'absolute']) {
+    test(`移動後のgit -Cで指定した対象だけを検査する ${path} ${call}`, async () => {
+      await nestedFixture(async (home, app) => {
+        const sibling = path !== 'repos/app';
+        const target = sibling ? { ...home, repo: join(home.repo, 'repos/lib') } : app;
+        if (sibling) {
+          git(home.repo, 'clone', '--quiet', '.', target.repo);
+        }
+        beforeBash(home, 'pwd');
+        beforeBash(app, 'pwd');
+        const move = sibling ? 'cd repos/app && ./gen.sh' : 'cd .';
+        const command = `${move} && git -C ${path === 'absolute' ? JSON.stringify(target.repo) : path} commit -m probe`;
+        await change(target);
+        git(target.repo, 'add', '-A');
+        const pre = beforeBash(home, command, call === 'paired' ? { call } : {});
+        expect(pre.ran).toEqual([target.repo]);
+        const sha = commitChange(target);
+        const post = { session: firstSession, call, event: 'PostToolUse', exit: 1 };
+        const result = runHook(sibling ? app : home, command, post);
+        expect(result.ran).toEqual([target.repo]);
+        expect(blockReason(result.stdout)).toContain(failureHeadline(target, [sha]));
+      });
+    });
+  }
+}
+
+test('command cd の移動先を事後に検査し、移動だけなら通知しない', async () => {
+  await nestedFixture(async (home, app) => {
+    beforeBash(home, 'pwd');
+    const command = 'command cd repos/app && ./release.sh';
+    expect(beforeBash(home, command)).toEqual(noChecks);
+    const sha = commitChange(app);
+    const post = { session: firstSession, event: 'PostToolUse', exit: 1 };
+    expect(runHook(app, 'command cd repos/app', post)).toEqual(noChecks);
+    const result = runHook(app, command, post);
+    expect(result.ran).toEqual([app.repo]);
+    expect(blockReason(result.stdout)).toContain(failureHeadline(app, [sha]));
+  });
+});
+
+test('cd . とgit -Cで事前合格した内容は事後に再検査しない', async () => {
+  await nestedFixture(async (home, app) => {
+    beforeBash(home, 'pwd');
+    await change(app);
+    git(app.repo, 'add', '-A');
+    const command = 'cd . && git -C repos/app commit -m probe';
+    expect(beforeBash(home, command).ran).toEqual([app.repo]);
+    git(app.repo, 'commit', '-m', 'probe');
+    expect(
+      runHook(home, command, { session: firstSession, event: 'PostToolUse', exit: 1 }),
+    ).toEqual(noChecks);
+  });
+});
+
+test('移動済みでもgit -Cの対象を特定できなければ手動検査を案内する', async () => {
+  await nestedFixture(async (_home, app) => {
+    beforeBash(app, 'pwd');
+    const result = runHook(app, 'cd repos/app && git -C "$TARGET" commit', {
+      session: firstSession,
+      event: 'PostToolUse',
+    });
+    expect(result.ran).toEqual([]);
+    const message = systemMessageOf(result.stdout);
+    expect(message).toContain('検査が漏れた可能性');
+    expect(message).toContain('check:feedbackを手動で実行');
+  });
+});
+
+for (const command of [
+  'cd repos/app && OUT=$(./release.sh)',
+  'cd repos/app && OUT="$(git commit -m p)"',
+  'git -C repos/app commit && cd repos/app',
+]) {
+  test(`開始位置なしで移動先のcommitだけを通知する ${command}`, async () => {
+    await nestedFixture(async (home, app) => {
+      beforeBash(app, 'pwd');
+      beforeBash(home, command);
+      const sha = commitChange(app);
+      const result = runHook(app, command, {
+        session: firstSession,
+        event: 'PostToolUse',
+        exit: 1,
+      });
+      expect(result.ran).toEqual([app.repo]);
+      expect(blockReason(result.stdout)).toContain(failureHeadline(app, [sha]));
+    });
+  });
+}
+
+for (const scenario of ['追跡済みで両方', '初見で両方', '初見でlibのみ']) {
+  test(`IDなしで移動先とgit -Cのうちcommitした対象だけを各1回検査する ${scenario}`, async () => {
+    await nestedFixture(async (home, app) => {
+      const lib = { ...home, repo: join(home.repo, 'repos/lib') };
+      git(home.repo, 'clone', '--quiet', '.', lib.repo);
+      if (scenario === '追跡済みで両方') {
+        beforeBash(app, 'pwd');
+      }
+      beforeBash(home, 'pwd');
+      beforeBash(lib, 'pwd');
+      const command = 'cd repos/app && ./release.sh && git -C ../lib commit';
+      expect(beforeBash(home, command).ran).not.toContain(app.repo);
+      const targets = scenario === '初見でlibのみ' ? [lib] : [app, lib];
+      const headlines = targets.map((f) => failureHeadline(f, [commitChange(f)]));
+      const result = runHook(app, command, {
+        session: firstSession,
+        event: 'PostToolUse',
+        exit: 1,
+      });
+      expect(result.ran.toSorted()).toEqual(targets.map((f) => f.repo));
+      const reason = blockReason(result.stdout);
+      for (const headline of headlines) {
+        expect(reason).toContain(headline);
+      }
+    });
+  });
+}
+
+test('事後だけで移動先が初見ならgit -Cの検査に加えて移動先の手動検査を案内する', async () => {
+  await nestedFixture(async (home, app) => {
+    const lib = { ...home, repo: join(home.repo, 'repos/lib') };
+    git(home.repo, 'clone', '--quiet', '.', lib.repo);
+    beforeBash(lib, 'pwd');
+    commitChange(app);
+    commitChange(lib);
+    const result = runHook(app, 'cd repos/app && ./release.sh && git -C ../lib commit', {
+      session: firstSession,
+      event: 'PostToolUse',
+    });
+    expect(result.ran).toEqual([lib.repo]);
+    const message = systemMessageOf(result.stdout);
+    expect(message).toContain(app.repo);
+    expect(message).toContain('check:feedbackを手動で実行');
+  });
+});

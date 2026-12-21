@@ -20,7 +20,7 @@ function withoutHereDocs(command: string) {
   return lines.join('\n');
 }
 
-function* commands(command: string) {
+function* splitCommands(command: string) {
   const tokens = /&&|\|\||[;&|\n]|#[^\n]*|(?:'[^']*'|"(?:\\.|[^"\\])*"|\\.|[^\s;&|'"\\])+/g;
   let words: string[] = [];
   for (const [word] of withoutHereDocs(command).matchAll(tokens)) {
@@ -32,6 +32,17 @@ function* commands(command: string) {
     }
   }
   yield { words, separator: '' };
+}
+
+function* commands(command: string) {
+  for (const { words, separator } of splitCommands(command)) {
+    if (!words.length) {
+      continue;
+    }
+    const redirected = stripAssignments(words);
+    stripCommand(words);
+    yield { words, separator, redirected };
+  }
 }
 
 function literal(word: string | undefined) {
@@ -151,8 +162,15 @@ function isMove(words: string[]) {
   return /^\(*(?:cd|pushd|popd)$/.test(words[0] ?? '');
 }
 
+function beforeMove(cwd: string, path: string, suffix: string) {
+  if (path.split('/').includes('..')) {
+    return undefined;
+  }
+  return suffix === '/' ? cwd : resolve(cwd).slice(0, -suffix.length) || '/';
+}
+
 export function unpairedMove(cwd: string, command: string) {
-  const steps = [...commands(command)].filter(({ words }) => words.length > 0);
+  const steps = [...commands(command)];
   const moves = steps.filter(({ words }) => isMove(words));
   const [move] = moves;
   if (!move) {
@@ -172,22 +190,27 @@ export function unpairedMove(cwd: string, command: string) {
   const suffix = resolve('/', path);
   const candidate = tryRead(() => realpathSync(destination));
   if (suffix === '/' || resolve(cwd).endsWith(suffix)) {
-    return candidate === undefined || candidate === tryRead(() => realpathSync(cwd))
-      ? 'arrived'
-      : 'uncertain';
+    if (candidate !== undefined && candidate !== tryRead(() => realpathSync(cwd))) {
+      return 'uncertain';
+    }
+    return { before: beforeMove(cwd, path, suffix) };
   }
   return candidate === undefined ? 'uncertain' : 'resolve';
 }
 
-export function commitTarget(cwd: string, command: string) {
-  let current: string | undefined = cwd;
+export function commitTarget(
+  cwd: string,
+  command: string,
+  arrived?: { before: string | undefined },
+) {
+  let current = arrived ? arrived.before : cwd;
+  let destination: string | undefined;
   let selected: string | undefined;
   let direct = false;
-  for (const { words, separator } of commands(command)) {
-    const redirected = stripAssignments(words);
-    stripCommand(words);
+  for (const { words, separator, redirected } of commands(command)) {
     if (isMove(words)) {
-      current = changeDirectory(current, words, separator);
+      current = arrived ? cwd : changeDirectory(current, words, separator);
+      destination = current;
       continue;
     }
     const target = commandTarget(redirected ? undefined : current, words);
@@ -200,5 +223,5 @@ export function commitTarget(cwd: string, command: string) {
     selected = target.directory;
     direct ||= target.direct;
   }
-  return { directory: selected ?? current ?? cwd, direct };
+  return { directory: selected ?? current ?? cwd, direct, destination };
 }
