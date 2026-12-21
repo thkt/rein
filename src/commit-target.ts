@@ -52,7 +52,7 @@ function changeDirectory(cwd: string | undefined, words: string[], separator: st
     path === undefined ||
     path.startsWith('-') ||
     words.length !== 2 ||
-    separator !== '&&'
+    (separator !== '&&' && separator !== '')
   ) {
     return undefined;
   }
