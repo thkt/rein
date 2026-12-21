@@ -99,27 +99,6 @@ test('applyはpackageのscriptsだけを設定し、エージェントの指示�
   });
 });
 
-test('packageのディレクトリへのapplyは、Gitのルートの以前の版の指示の行を表示し、AGENTS.mdを変えない', async () => {
-  const agents =
-    '# Project\n\n`workspace/`のコードやテストを変更したら、commitする前と、作業を終える前に`cd workspace && bun run check:feedback`を実行する。\n';
-  await fixture({ ...underScriptlessGitRoot(cliFiles), 'AGENTS.md': agents }, async (f) => {
-    const result = expectSuccess(
-      run(f, [
-        setup,
-        'apply',
-        '--repo',
-        join(f.repo, 'workspace'),
-        '--feedback-command',
-        'bun run check:affected',
-      ]),
-    );
-    expect(result.stdout.split('\n')).toContain(
-      'reinはAGENTS.mdへ指示を書かなくなりました。以前の指示は変更しません。要らなければ消してください: ../AGENTS.md:3',
-    );
-    expect(await readFile(join(f.repo, 'AGENTS.md'), 'utf8')).toBe(agents);
-  });
-});
-
 test('packageのディレクトリの中の変更で関連qualityを選び、外だけの変更は変更なしと扱う', async () => {
   await fixture(underScriptlessGitRoot(cliFiles), async (f) => {
     const workspace = configuredWorkspace(f, 'bun');

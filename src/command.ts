@@ -8,7 +8,7 @@ import { spawn, spawnSync, type SpawnOptions } from 'node:child_process';
 import { constants } from 'node:os';
 
 import type { Readable } from 'node:stream';
-import { assertObject, assertStringRecord, errorMessage, hasErrorCode } from './values.ts';
+import { assertObject, assertStringRecord, errorMessage, hasErrorCode, hasKey } from './values.ts';
 
 type CommandOptions = {
   cwd: string;
@@ -34,16 +34,12 @@ type Child = ReturnType<typeof spawn>;
 
 type ExitStatus = { code: number | null; signal: NodeJS.Signals | null };
 
-function isSignal(value: unknown): value is NodeJS.Signals {
-  return typeof value === 'string' && Object.hasOwn(constants.signals, value);
-}
-
 function exitStatus(value: unknown): ExitStatus {
   assertObject(value);
   const { code, signal } = value;
   const invalid = '監視プロセスから届いたコマンドの終わり方が不正です';
   assert(code === null || (typeof code === 'number' && Number.isSafeInteger(code)), invalid);
-  assert(signal === null || isSignal(signal), invalid);
+  assert(signal === null || hasKey(constants.signals, signal), invalid);
   return { code, signal };
 }
 
@@ -69,6 +65,13 @@ interface CommandResult extends ExitStatus {
 export type Run = (argv: string[], options?: Partial<CommandOptions>) => Promise<CommandResult>;
 
 export class FailureAlreadyReported extends Error {}
+
+export function handleFailure(error: unknown, name: string, code: number) {
+  if (!(error instanceof FailureAlreadyReported)) {
+    console.error(`${name}未完了: ${errorMessage(error)}`);
+  }
+  process.exitCode = code;
+}
 
 const sigkillAfterCancelMs = 1000;
 
@@ -467,9 +470,6 @@ if (import.meta.main) {
   try {
     await runMonitor();
   } catch (error) {
-    if (!(error instanceof FailureAlreadyReported)) {
-      console.error(`rein未完了: ${errorMessage(error)}`);
-    }
-    process.exitCode = reportedFailureExitCode;
+    handleFailure(error, 'rein', reportedFailureExitCode);
   }
 }

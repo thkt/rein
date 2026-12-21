@@ -121,10 +121,6 @@ function nulSeparated(text: string): string[] {
   return text.split('\0').filter((path) => path !== '');
 }
 
-function prefixOf(root: string) {
-  return git(root, ['rev-parse', '--show-prefix']).then((prefix) => prefix.trimEnd());
-}
-
 const wholeTree = ['--full-name', '-z', '--', ':/'];
 
 function untrackedPaths(root: string, scope: string[]) {
@@ -145,7 +141,7 @@ async function trackedChanges(root: string, base: DiffBase, mode: 'all' | 'exist
   const [merged, untracked, prefix] = await Promise.all([
     mergeBase(root, base),
     untrackedPaths(root, ['-z']),
-    prefixOf(root),
+    git(root, ['rev-parse', '--show-prefix']),
   ]);
   const mergeBaseCommit = merged.trim();
   const fields = await git(root, [
@@ -157,7 +153,7 @@ async function trackedChanges(root: string, base: DiffBase, mode: 'all' | 'exist
     '-z',
     mergeBaseCommit,
   ]).then(nulSeparated);
-  return { fields, untracked, prefix, mergeBaseCommit };
+  return { fields, untracked, prefix: prefix.trimEnd(), mergeBaseCommit };
 }
 
 export async function changesSince(root: string, base: DiffBase, existingOnly = false) {

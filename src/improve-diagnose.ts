@@ -1,16 +1,12 @@
 import { posix, win32 } from 'node:path';
-import { isRecord, nonblank } from './values.ts';
+import { isPositiveInteger, isRecord, nonblank } from './values.ts';
 
 type Position = { line: number; column: number };
 type Target = { label: string; revision: string; path: string; start: Position; end: Position };
 type Check = { ok: boolean; line: string };
 
-function positive(value: unknown): value is number {
-  return typeof value === 'number' && Number.isSafeInteger(value) && value > 0;
-}
-
 function position(value: unknown): value is Position & Record<string, unknown> {
-  return isRecord(value) && positive(value.line) && positive(value.column);
+  return isRecord(value) && isPositiveInteger(value.line) && isPositiveInteger(value.column);
 }
 
 function precedes(a: Position, b: Position) {
@@ -152,7 +148,11 @@ function supportingPrs(source: Record<string, unknown>, issue: string) {
     return matches.length ? 'rulesにissueが複数一致' : 'rulesにissueが一致する候補なし';
   }
   const [candidate] = matches;
-  if (!isRecord(candidate) || !Array.isArray(candidate.prs) || !candidate.prs.every(positive)) {
+  if (
+    !isRecord(candidate) ||
+    !Array.isArray(candidate.prs) ||
+    !candidate.prs.every(isPositiveInteger)
+  ) {
     return 'rulesのprsには正の整数のPR番号が必要';
   }
   const prs: number[] = candidate.prs;
@@ -176,7 +176,7 @@ function pairs(expected: number[], values: unknown, checks: Check[]) {
     return byPr;
   }
   for (const item of values) {
-    if (!isRecord(item) || !positive(item.pr)) {
+    if (!isRecord(item) || !isPositiveInteger(item.pr)) {
       checks.push(failure('prsのprが不正'));
       continue;
     }
@@ -231,7 +231,7 @@ export function diagnose(source: Record<string, unknown>, items: unknown): Diagn
   const expected = supportingPrs(source, issue);
   const checks =
     typeof expected === 'string' ? [failure(expected)] : checkExamples(expected, items, rule);
-  const measured = existing === 0 || positive(existing);
+  const measured = existing === 0 || isPositiveInteger(existing);
   const passed = measured && checks.every((check) => check.ok);
   const severity = existing === 0 ? 'error' : 'warning';
   const decision = passed ? `提案（全例が期待どおり、${severity}）` : '保留（検証未達）';

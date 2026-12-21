@@ -21,7 +21,6 @@
     "check:feedback": "bun run check:static && bun run check:affected",
     "check:affected": "bin/rein affected",
     "check:proofs": "bun scripts/check-proofs.ts",
-    "check:quint": "bun test ./tests/records-model.test.ts ./tests/records-history.test.ts",
     "check:tla:mutation": "bun scripts/check-tla-mutation.ts",
     "check:tla": "tla \"models/*.tla.ts\"",
     "check:classification": "bin/rein classification",
@@ -29,7 +28,6 @@
   },
   "devDependencies": {
     "@ast-grep/cli": "0.51.4",
-    "@informalsystems/quint": "0.35.0",
     "@mizchi/mutator": "0.5.10",
     "@types/bun": "1.5.0",
     "fallow": "3.59.1",

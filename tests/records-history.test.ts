@@ -1,6 +1,5 @@
 import { expect, test } from 'bun:test';
 import assert from 'node:assert/strict';
-import { spawnSync } from 'node:child_process';
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import {
@@ -13,87 +12,9 @@ import {
 } from './support/rein-batch.ts';
 import { commitFixture, git, bunPassedLine, bunFailedLine } from './support/runner-affected.ts';
 import { useDefaultTimeout } from './support/default-timeout.ts';
-import { isRecord, isStringArray } from './support/json.ts';
+import { isRecord } from './support/json.ts';
 
 useDefaultTimeout();
-
-type Integer = { '#bigint': string };
-type Contents = { '#map': [string, Integer][] };
-type State = {
-  event: { '#tup': [string, Integer] };
-  base: Contents;
-  work: Contents;
-  chosen: { '#set': string[] };
-  lastOk: boolean;
-  rec: { '#map': [string, { '#set': { inputs: Contents; failed: boolean }[] }][] };
-};
-
-function integer(n: unknown): n is Integer {
-  return isRecord(n) && typeof n['#bigint'] === 'string';
-}
-
-function contents(c: unknown): c is Contents {
-  return (
-    isRecord(c) &&
-    Array.isArray(c['#map']) &&
-    c['#map'].every(([key, n]) => typeof key === 'string' && integer(n))
-  );
-}
-
-function isState(s: unknown): s is State {
-  if (!isRecord(s) || !isRecord(s.event) || !isRecord(s.chosen) || !isRecord(s.rec)) {
-    return false;
-  }
-  const event = s.event['#tup'];
-  const records = s.rec['#map'];
-  return (
-    Array.isArray(event) &&
-    typeof event[0] === 'string' &&
-    integer(event[1]) &&
-    contents(s.base) &&
-    contents(s.work) &&
-    isStringArray(s.chosen['#set']) &&
-    typeof s.lastOk === 'boolean' &&
-    Array.isArray(records) &&
-    records.every(
-      ([name, set]) =>
-        typeof name === 'string' &&
-        isRecord(set) &&
-        Array.isArray(set['#set']) &&
-        set['#set'].length <= 1 &&
-        set['#set'].every(
-          (r: unknown) => isRecord(r) && contents(r.inputs) && typeof r.failed === 'boolean',
-        ),
-    )
-  );
-}
-
-function trace(directory: string) {
-  const output = join(directory, 'trace.json');
-  const result = spawnSync(
-    process.execPath,
-    [
-      '--bun',
-      'node_modules/.bin/quint',
-      'run',
-      'models/history.qnt',
-      '--backend=typescript',
-      '--init=begin',
-      '--step=replay',
-      '--max-samples=1',
-      '--max-steps=23',
-      '--verbosity=0',
-      '--out-itf=' + output,
-    ],
-    { cwd: join(import.meta.dir, '..'), encoding: 'utf8' },
-  );
-  expect(result.status, result.stdout + result.stderr).toBe(0);
-  const data: unknown = JSON.parse(readFileSync(output, 'utf8'));
-  assert(isRecord(data) && Array.isArray(data.states) && data.states.every(isState));
-  const { states } = data;
-  expect(states).toHaveLength(1 + Number(states[0]?.event['#tup'][1]['#bigint']));
-  return states;
-}
 
 function source(value: string) {
   return `export const value = ${value};\n`;
@@ -134,26 +55,19 @@ function saved(repo: string) {
   );
 }
 
-function expected(state: State) {
-  return Object.fromEntries(
-    state.rec['#map'].flatMap(([name, records]) =>
-      records['#set'].map(({ failed, inputs }) => [
-        `test/${name}.test.ts`,
-        {
-          failed,
-          inputs: Object.fromEntries(
-            inputs['#map'].map(([file, value]) => [
-              `src/${file}.ts`,
-              Bun.SHA256.hash(source(value['#bigint']), 'hex'),
-            ]),
-          ),
-        },
+function record(inputs: Record<string, number>, failed = false) {
+  return {
+    failed,
+    inputs: Object.fromEntries(
+      Object.entries(inputs).map(([file, value]) => [
+        `src/${file}.ts`,
+        Bun.SHA256.hash(source(String(value)), 'hex'),
       ]),
     ),
-  );
+  };
 }
 
-test('編集・失敗・復元・commit の各段階で Git と Bun の選択と依存記録が Quint に一致する', async () => {
+test('編集・失敗・復元・commit の各段階で Git と Bun の選択と依存記録を確認する', async () => {
   const initial = Object.fromEntries(
     ['a', 'b', 'c'].map((file) => [`src/${file}.ts`, source('0')]),
   );
@@ -168,39 +82,79 @@ test('編集・失敗・復元・commit の各段階で Git と Bun の選択と
       'test/t2.test.ts': quality('t2', 'c'),
     },
     async (f) => {
-      const history: string[] = [];
-      for (const state of trace(f.runnerTmpdirOutsideRepo)) {
-        const [action, value] = state.event['#tup'];
-        history.push(action.length === 1 ? action + '=' + value['#bigint'] : action);
-        const context = history.join(' → ');
-        if (action === 'commit') {
-          commitFixture(f.repo, context);
-        } else if (action === 'check') {
-          const { code, output } = run(f, affectedArgs, { REIN_HISTORY_FILE: 'b' });
-          const selected = ['t1', 't2'].filter(
-            (name) => output.includes(bunPassedLine(name)) || output.includes(bunFailedLine(name)),
-          );
-          expect(selected, context + '\n' + output).toEqual(state.chosen['#set'].toSorted());
-          const failed = state.rec['#map']
-            .filter(([, records]) => records['#set'].some((record) => record.failed))
-            .map(([name]) => name);
-          expect(
-            selected.filter((name) => output.includes(bunFailedLine(name))),
-            context + '\n' + output,
-          ).toEqual(failed.toSorted());
-          expect(code, context + '\n' + output).toBe(state.lastOk ? 0 : 1);
-        } else if (action !== 'init') {
-          writeFileSync(join(f.repo, `src/${action}.ts`), source(value['#bigint']));
-        }
-        const base = new Map(state.base['#map']);
-        const changed = state.work['#map']
-          .filter(([file, n]) => base.get(file)?.['#bigint'] !== n['#bigint'])
+      const work = { a: 0, b: 0, c: 0 };
+      let base: Record<string, number> = { ...work };
+      let expected: Record<string, ReturnType<typeof record>> = {};
+      const history = ['init'];
+      function verifyState() {
+        const changed = Object.entries(work)
+          .filter(([file, value]) => base[file] !== value)
           .map(([file]) => `src/${file}.ts`);
-        expect(git(f.repo, 'diff', '--name-only', 'main'), context).toBe(
-          changed.toSorted().join('\n'),
-        );
-        expect(saved(f.repo), context).toEqual(expected(state));
+        const context = history.join(' → ');
+        expect(git(f.repo, 'diff', '--name-only', 'main'), context).toBe(changed.join('\n'));
+        expect(saved(f.repo), context).toEqual(expected);
       }
+      function edit(file: keyof typeof work, value: number) {
+        history.push(`${file}=${value}`);
+        work[file] = value;
+        writeFileSync(join(f.repo, `src/${file}.ts`), source(String(value)));
+        verifyState();
+      }
+      function commit() {
+        history.push('commit');
+        commitFixture(f.repo, history.join(' → '));
+        base = { ...work };
+        verifyState();
+      }
+      function check(
+        chosen: string[],
+        t1: ReturnType<typeof record>,
+        t2: ReturnType<typeof record>,
+      ) {
+        history.push('check');
+        const { code, output } = run(f, affectedArgs, { REIN_HISTORY_FILE: 'b' });
+        const context = history.join(' → ') + '\n' + output;
+        const names = ['t1', 't2'];
+        const selected = names.filter(
+          (name) => output.includes(bunPassedLine(name)) || output.includes(bunFailedLine(name)),
+        );
+        const failed = Object.entries({ t1, t2 })
+          .filter(([, entry]) => entry.failed)
+          .map(([name]) => name);
+        expect(selected, context).toEqual(chosen);
+        expect(
+          names.filter((name) => output.includes(bunFailedLine(name))),
+          context,
+        ).toEqual(failed);
+        expect(code, context).toBe(failed.length ? 1 : 0);
+        expected = { 'test/t1.test.ts': t1, 'test/t2.test.ts': t2 };
+        verifyState();
+      }
+
+      verifyState();
+      edit('a', 1);
+      check(['t1', 't2'], record({ a: 1, b: 0 }), record({ c: 0 }));
+      commit();
+      edit('a', 2);
+      check(['t1'], record({ a: 2, b: 0 }, true), record({ c: 0 }));
+      edit('a', 1);
+      check(['t1'], record({ a: 1, b: 0 }), record({ c: 0 }));
+      edit('b', 2);
+      check(['t1'], record({ a: 1, b: 2 }, true), record({ c: 0 }));
+      commit();
+      edit('c', 1);
+      check(['t1', 't2'], record({ a: 1, b: 2 }, true), record({ b: 2, c: 1 }, true));
+      edit('b', 0);
+      check(['t1', 't2'], record({ a: 1, b: 0 }), record({ b: 0, c: 1 }));
+      commit();
+      edit('c', 0);
+      check(['t2'], record({ a: 1, b: 0 }), record({ c: 0 }));
+      edit('c', 1);
+      edit('a', 0);
+      check(['t1', 't2'], record({ a: 0 }), record({ b: 0, c: 1 }));
+      edit('a', 2);
+      edit('c', 0);
+      check(['t1', 't2'], record({ a: 2 }, true), record({ c: 0 }));
     },
   );
 });

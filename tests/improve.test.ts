@@ -108,64 +108,6 @@ async function setScript(f: Fixture, name: string, command: string | undefined) 
   commitFixture(f.repo, `script ${name}`);
 }
 
-test('廃止した改善手順は未完了の記録を変更せず、起動・投稿せずに旧版を案内する', async () => {
-  await configuredFixture(async (f) => {
-    const gh = await fakeGh(f);
-    const marker = join(f.signalsOutsideRepo, 'started');
-    const agent = ['--', 'bun', '-e', 'Bun.write(' + JSON.stringify(marker) + ', "started")'];
-    const dir = join(f.repo, '.git/rein');
-    await mkdir(dir, { recursive: true });
-    const names = [
-      'pending-pr.json',
-      'improve-result.json',
-      'improve-tests.jsonl',
-      'improve-lint.jsonl',
-    ];
-    const head = git(f.repo, 'rev-parse', 'HEAD');
-    for (const pending of [false, true]) {
-      if (pending) {
-        for (const name of names) {
-          await writeFile(join(dir, name), '{"kind":"tests","exit":0}\n');
-        }
-      }
-      for (const args of [
-        ['run', 'tests', '--module', 'src/*.ts', ...agent],
-        ['run', 'lint', ...agent],
-        ['--module', 'src/*.ts', 'run', 'tests', ...agent],
-        ['--exit', '0', 'finish', 'tests'],
-        ['--title', 'title', 'pr', 'tests', '--body-file', 'body'],
-        ['--path', 'rules.yml', '--title=title', '--body-file', 'body', 'pr', 'lint'],
-        ['--items', 'items', 'review', 'history'],
-        ['start', 'tests'],
-        ['start', 'lint'],
-        ['findings'],
-        ['review', 'history', '--items', 'items'],
-        ['finish', 'tests', '--exit', '0'],
-        ['finish', 'lint', '--exit', '0', '--body-file', 'report'],
-        ...['tests', 'lint'].map((kind) => ['pr', kind, '--title', 'title', '--body-file', 'body']),
-      ]) {
-        const result = expectFailure(improve(f, args, gh.env));
-        expect(result.stderr, args.join(' ')).toContain('旧版で完了');
-        expect(result.stderr).toContain('旧版からの移行');
-        expect(result.stdout).toBe('');
-      }
-      expectSuccess(improve(f, ['local', 'lint'], gh.env));
-      expectSuccess(improve(f, ['body', 'tests'], gh.env));
-      for (const name of names) {
-        const path = join(dir, name);
-        expect(existsSync(path)).toBe(pending);
-        if (pending) {
-          expect(await readFile(path, 'utf8')).toBe('{"kind":"tests","exit":0}\n');
-        }
-      }
-    }
-    expect(existsSync(marker)).toBe(false);
-    expect(await gh.calls()).toEqual([]);
-    expect(git(f.repo, 'rev-parse', 'HEAD')).toBe(head);
-    expect(git(f.repo, 'status', '--porcelain')).toBe('');
-  });
-});
-
 test('引数不足や残った公開オプションで単独検証を開始しない', async () => {
   await configuredFixture(async (f) => {
     const gh = await fakeGh(f);
@@ -173,6 +115,9 @@ test('引数不足や残った公開オプションで単独検証を開始し�
       [],
       ['start'],
       ['start', 'both'],
+      ['start', 'tests'],
+      ['run', 'lint', '--', 'agent'],
+      ['finish', 'tests', '--exit', '0'],
       ['body'],
       ['body', 'both'],
       ['body', 'tests', '--title', 't'],
@@ -181,6 +126,9 @@ test('引数不足や残った公開オプションで単独検証を開始し�
       ['local', 'tests', '--exit', '0'],
       ['local', 'lint', '--', 'agent'],
       ['close', 'tests'],
+      ['constructor'],
+      ['body', 'constructor'],
+      ['local', 'lint', '--session', 'invalid'],
     ]) {
       const result = expectFailure(improve(f, args, gh.env));
       expect(result.stdout).toBe('');
@@ -220,12 +168,12 @@ test('末尾に空白がある作業ツリー内の差分をimprove apply lint�
   });
 });
 
-test('オプション値や -- 以降の旧コマンド名を廃止した手順と誤認しない', async () => {
+test('先頭のオプション値と -- 以降の引数をそのまま渡す', async () => {
   await configuredFixture(async (f) => {
     await setScript(f, 'check:feedback', 'echo ok');
     await writeFile(join(f.repo, 'run'), '[]');
     await writeFile(join(f.repo, 'history'), JSON.stringify({ pullRequests: [], reverts: [] }));
-    const count = expectSuccess(improve(f, ['--items', 'run', 'count', 'history', '--local'], {}));
+    const count = expectSuccess(improve(f, ['--items', 'run', 'count', 'history'], {}));
     expect(parsed(count.stdout)).toEqual({ rules: [], candidates: [] });
     const plan = join(f.signalsOutsideRepo, 'edits.json');
     await writeFile(plan, JSON.stringify([{ path: '.oxlintrc.json', before: null, after: '{}' }]));
@@ -1803,15 +1751,17 @@ test('localは作業中の差分を保ち、認証なしで規則診断とrunner
   await configuredFixture(async (f) => {
     const gh = await fakeGh(f);
     await writeFile(join(f.repo, 'notes'), '作業中');
-    const plan = (kind: string) => {
+    const plan = (kind: string, withFault = false) => {
       const parsedResult = parsed(expectSuccess(improve(f, ['local', kind], gh.env)).stdout);
       const { steps } = parsedResult;
       assert(isStringArray(steps));
-      expect(steps.length).toBeGreaterThan(0);
+      expect(parsedResult.proceed).toBe(true);
+      expect(steps.join(' ')).toContain('local ' + kind);
+      expect(steps.join(' ').includes('--fault')).toBe(withFault);
       return parsedResult.session;
     };
     expect(plan('lint')).toBeUndefined();
-    const session = plan('tests');
+    const session = plan('tests', true);
     expect(typeof session).toBe('string');
     await writeFile(
       join(f.repo, '.rein.json'),
@@ -2189,7 +2139,7 @@ test('local lintの集計は同一PRの重複を除き、異なる2件から規�
       items,
       JSON.stringify([repeated, repeated, { issue: '色', pr: 1 }, { issue: '色', pr: 2 }]),
     );
-    const result = expectSuccess(improve(f, ['count', source, '--items', items, '--local'], {}));
+    const result = expectSuccess(improve(f, ['count', source, '--items', items], {}));
     expect(parsed(result.stdout)).toEqual({
       rules: [{ issue: '色', prs: [1, 2] }],
       candidates: [{ issue: '余白', prs: [1] }],

@@ -18,14 +18,13 @@ import { codexHooks } from './codex-hooks.ts';
 import { classification } from './classification.ts';
 import { configExample, readConfig } from './config.ts';
 import type { FeedbackConfig } from './config.ts';
-import { reportLegacyInstructions } from './agents.ts';
 import pkg from '../package.json' with { type: 'json' };
 import { gitRoot, inspect, inspectManaged } from './inspect.ts';
 import type { ManagedInspection } from './inspect.ts';
 import { callsOperation, executionRuntime, verificationPath } from './installed.ts';
 import type { PackageManager } from './installed.ts';
 import { readBunSuites } from './bun-report.ts';
-import { commandRunner, FailureAlreadyReported } from './command.ts';
+import { commandRunner, handleFailure } from './command.ts';
 import { testTargets } from './test-targets.ts';
 import { unreadInputs } from './unread-inputs.ts';
 import {
@@ -217,7 +216,6 @@ async function apply(root: string, inspected: ManagedInspection, feedback: strin
   }
   console.log(JSON.stringify({ scripts: commands }));
 
-  reportLegacyInstructions(root);
   console.log('package scriptsを設定しました');
   console.log(
     '導入したブランチでcheck:affectedとcheck:feedbackを実行し、check:affectedが全qualityで成功してassuranceを実行しないこと、check:feedbackが全段通ることを確かめてください',
@@ -433,7 +431,6 @@ async function setup() {
     ),
     'apply --update': setupOperation((repo) => {
       reconcileCommands(readConfig(repo), inspectManaged(repo).scripts);
-      reportLegacyInstructions(repo);
     }),
     'compare-tests': setupOperation(
       (repo) => compareTests(repo, separator < 0 ? [] : argv.slice(separator + 1)),
@@ -491,8 +488,5 @@ try {
   );
   await setup();
 } catch (error) {
-  if (!(error instanceof FailureAlreadyReported)) {
-    console.error(`setup-rein未完了: ${errorMessage(error)}`);
-  }
-  process.exitCode = 1;
+  handleFailure(error, 'setup-rein', 1);
 }

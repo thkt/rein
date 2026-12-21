@@ -83,14 +83,6 @@ test('SKILL.md・README・CHANGELOGの相対リンクは、実在するファイ
   }
 });
 
-test('旧設定の診断が指す変更履歴の見出しが存在する', async () => {
-  const config = await readFile(join(repoRoot, 'src/config.ts'), 'utf8');
-  const anchor = /CHANGELOG\.md#([a-z0-9-]+)/.exec(config)?.[1];
-  assert(anchor !== undefined);
-  const changelog = await readFile(join(repoRoot, 'CHANGELOG.md'), 'utf8');
-  expect(headingAnchors(changelog).has(anchor)).toBe(true);
-});
-
 test('READMEは導入と更新のコマンドをmarketplaceの定義どおりに示す', async () => {
   const marketplace: unknown = JSON.parse(
     await readFile(join(repoRoot, '.claude-plugin/marketplace.json'), 'utf8'),

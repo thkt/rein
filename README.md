@@ -64,11 +64,7 @@ codex plugin marketplace add thkt/rein
 codex plugin add rein@rein
 ```
 
-導入・更新時に `$setup-rein` は `verify --codex` でプロジェクトの検査と hook の状態を別々に報告します。`PreToolUse` が未承認なら commit 前、`PostToolUse` が未承認なら commit 後の検査が動きません。CLI の `/hooks` かデスクトップアプリの「Review hooks」で内容を確認して承認し、同じコマンドで両方が有効かつ承認済みか再確認します。`.rein.json` で `"commitHook": false` を指定した場合はプロジェクトだけを検査します。
-
-`verify --codex` は対象プロジェクトの `hooks/list` から、`rein@rein` のプラグインが定義した commit 前後の hook を照合します。定義ファイルの場所を基準にコマンドを確認し、前後それぞれで対象が一つに定まり、有効かつ承認済みのときだけ hook の導入を完了とします。定義の読み取りエラーや識別情報の不足・矛盾は「取得不能」と表示します。対象が見つからない場合は `plugin/list` で未導入・無効・hook 未検出を区別します。
-
-対象プロジェクトで `$setup-rein` を呼びます。導入後は `rein setup verify --repo "$PWD" --codex` でプロジェクトの検査と hook の承認状態を確認します。
+対象プロジェクトで `$setup-rein` を呼び、`rein setup verify --repo "$PWD" --codex` でプロジェクトの検査と hook の状態を確認します。commit 前後の検査には `PreToolUse` と `PostToolUse` の両方が必要です。未承認なら CLI の `/hooks` かアプリの「Review hooks」で内容を確認して承認し、再度検証します。`"commitHook": false` の場合はプロジェクトだけを検査します。
 
 ### agy へ導入する
 
@@ -107,9 +103,7 @@ Bun は依存記録、Vitest は import のつながりを使います。Bun で
 bun run mutation src/shipping.ts
 ```
 
-Bun で TypeScript から呼び出す場合は、`rein` の公開関数 `verifyMutation` を使えます。CLI と同じ quality テストで判定します。設定は対象の `root` から読み、mutator と Vitest はそこから Git ルートまでの `node_modules` で探します。
-
-API は対象から Git ルートまでの `node_modules/.bin` を近い順に探し、その後にシステムの `PATH` を使います。呼び出し元の `node_modules/.bin`、`BUN_OPTIONS`、`NODE_OPTIONS`、`NODE_PATH`、`INIT_CWD`、`GIT_DIR` などの Git の参照先指定は引き継ぎません。`PWD` は対象の実ディレクトリに合わせます。mise などで使う Node のバージョンは呼び出し側で選んでください。rein はバージョンを切り替えません。対象のテストに必要な preload は `.rein.json` の `bunArgs` に指定してください。
+Bun の TypeScript からは `verifyMutation` で CLI と同じ quality テストを実行できます。設定と依存は対象の `root` 基準です。呼び出し元のローカルコマンドや Node・Bun の起動オプション、Git の参照先指定は引き継ぎません。Node の版は呼び出し側で選び、preload は対象の `.rein.json` の `bunArgs` に指定してください。
 
 ```ts
 import { verifyMutation } from 'rein';
@@ -127,11 +121,7 @@ if (candidate) {
 
 テストを改善する場合、Claude Code では `/rein:improve-tests src/shipping.ts`、Codex では `$improve-tests src/shipping.ts` を使います。Bun と Vitest のどちらも `mutation` と `check:feedback` を接続しておきます。作業中の差分があっても、担当エージェントが手元で検証し、結果を会話に返します。tack、`gh`、子エージェントは不要です。commit や外部投稿は行いません。
 
-Bun では通常の変異をすべて検出しても、指定モジュールの関連テストを読みます。たとえば取得成功を検証するテストが例外時に検証を飛ばすなら、取得処理が例外を投げる故障を試します。[故障定義](#子プロセス内の実装に固有の故障を比べるとき)に `filter` なしの置換を1件だけ書き、関連ファイルごとに `test` を替えて `rein improve faults faults.json --inspect` を実行します。
-
-`--inspect` では置換後に `prepare` を実行し、テストに `CI=true` を渡して `.only` による絞り込みを防ぎます。モックや生成物のために置換が効いたか分からない場合や、CI 設定で検査対象が変わる場合は未確認として変更を見送ります。
-
-正常版の成功後、故障版の失敗が0件でも実行名と失敗名を返します。エージェントは範囲と失敗理由を確認し、別のテストが検出済みならその名前を、確認が不完全なら理由を報告します。全範囲で見逃した場合だけテストを直し、同じ置換で改善前後を確認して報告します。編集の影響を受ける通常変異は最終版で `verify` を再実行します。追加故障に変異の鍵や受容記録は作りません。
+Bun で通常の変異にない故障を調べるには、[故障定義](#子プロセス内の実装に固有の故障を比べるとき)に `filter` なしの置換を1件書き、関連テストごとに `rein improve faults faults.json --inspect` を実行します。`CI=true` での実行範囲と失敗理由を確認し、モックや生成物で置換の効果が分からない場合は編集を見送ります。
 
 テストの編集と再検査には次の手順を使います。最初に対象モジュールをすべて指定します。Bun では任意の `--fault` に上記の故障定義を渡せます。`test` には関連する全ファイルの配列、`faults` には同じモジュールの置換を複数指定できます。定義と差分の JSON は checkout の外に置きます。
 
@@ -141,15 +131,13 @@ rein improve local tests --session "$session" --items /tmp/edits.json
 rein improve local tests --session "$session"
 ```
 
-2 行目以降の `$session` は 1 行目の出力にある `session` です。差分は `[{path,before,after}]` の全文で、新規ファイルの `before` は `null` です。編集後は指定した全モジュールの変異と登録した追加故障を再検査し、`check:feedback` を実行します。検出を失った場合、改善がない場合、検査が失敗した場合は今回の編集だけを戻し、再検査します。通常変異の検出元は `evidence`、追加故障の検出元は `faultEvidence` に残ります。既存の検出を別のファイルに移し、追加故障だけを新たに検出することもできます。履歴で寄与が分からない場合は一時コピーで編集を戻して比較します。HEAD の検出が復活しただけのものは改善に数えません。単独の検出元を残して追記する場合はそのファイルだけで同じ鍵を再検査するため、1 ファイルずつ編集してください。内容や権限が並行して変更されたファイルは上書きしません。3 行目は再開時や以前の版に戻したときの再検査です。
+初回の出力の `session` を以降の `$session` に使います。差分は `[{path,before,after}]` の全文で、新規ファイルの `before` は `null` です。最後のコマンドは再開時の再検査です。
 
-復元や全取消でテスト差分がなくなった場合、再検査では `REIN_FULL=1` を付けて `check:feedback` を実行します。標準の `rein affected` は全 quality を検査します。全 quality の実行記録がない場合は終了 0 でも未確認です。この再検査では `--audit` を併用できません。失敗した編集は復元後の検査が通っても未完了で、復元の確認結果は `confirmed` に入ります。全取消後の再検査が通ると、取り消した編集の根拠は `evidence` から外れます。
+検出の喪失、改善なし、検査失敗の場合は今回の編集だけを戻して再検査します。競合は上書きしません。復元の確認結果は `confirmed` に入り、復元できても失敗した編集は未完了です。
 
-`complete` は編集に対する機械検査の成否です。`result` に実測、`delta` に変化、`evidence` に通常変異の根拠が入ります。追加故障の番号は 1 始まりです。`decisions` にある仕様や範囲、失敗理由を確認して報告します。対象未指定の `rein improve local tests` で手順を確認できます。個別調査用の `verify` と `body tests` は別の記録を使います。
+`complete` は機械検査の成否です。`result` と `delta` で実測と変化、`evidence` と `faultEvidence` で検出元を確認し、`decisions` の判断事項を報告します。詳しい手順は `rein improve local tests` で確認できます。
 
-規則の検証には Claude Code で `/rein:improve-lint`、Codex で `$improve-lint` を使います。`rein improve local lint` の手順に沿って、採用された指摘の集計（`count` の出力）と、根拠となる各 PR の修正前後を読める資料を渡してください。収集結果と指摘があれば `rein improve count <収集結果> --items <指摘> --local` で集計できます。異なる PR が 2 件に満たない場合や、修正前後と独立した許容例を検証できない場合は保留します。見逃しや誤検出があれば適用しません。自動検証は導入済みの ast-grep の単一 TypeScript 規則に対応します。`sgconfig.yml` に `languageGlobs` があると、例と既存ファイルの解析言語が異なる可能性があるため、提案と適用を保留します。`local lint --count <集計> --items <例> --edits <差分>` で検証し、利用者が適用を希望した案だけに `--approve <approval>` を付けて再実行します。規則の検査や `check:feedback` に失敗したらその編集だけを戻します。競合は上書きしません。
-
-Bun テストで `mutation` を有効にしている場合、`/rein:improve-tests speed` はローカルでテストの実行時間を短縮できる箇所を調べます。commit や PR は作成しません。対象を絞るには `/rein:improve-tests speed test/run-history-interface.test.ts` のように指定します。
+lint 規則の検証は Claude Code の `/rein:improve-lint`、Codex の `$improve-lint`、または `rein improve local lint` から始めます。異なる PR 2件以上の修正前後と独立した許容例を用意します。指摘の集計には `rein improve count <収集結果> --items <指摘>` を使えます。導入済みの ast-grep の TypeScript 規則を1件ずつ検証し、適用を承認した案だけ `--approve <approval>` を付けて再実行します。
 
 ### 導入されるファイルと設定
 
@@ -163,7 +151,7 @@ Bun テストで `mutation` を有効にしている場合、`/rein:improve-test
 
 `mutation` を使う場合、`apply` は [@mizchi/mutator](https://github.com/mizchi/mutator) を固定バージョンで `devDependencies` に追加します。
 
-導入時の`verify`は、対象の package で分類が完了し、`check:affected`と`check:feedback`の両方で全 quality が成功したことを確認します。たとえば`check:feedback`が`git diff --check`だけだと、終了コードが 0 でも検証に失敗します。独自のスクリプトから呼ぶ場合は、環境変数を引き継いでください。静的検査には既知の違反を一時的に入れ、`check:feedback` が失敗することを確認してから、その違反だけを戻します。
+`verify` は分類と、`check:affected`・`check:feedback` の両方で全 quality の成功を確認します。独自スクリプトでは環境変数を引き継いでください。静的検査は既知の違反を一時的に入れ、`check:feedback` が失敗することを確認してから、その違反だけを戻します。
 
 ### worktree を足して作業する Bun テストの repo
 
@@ -179,11 +167,7 @@ Bun の`check:affected`は、テストを起動するたびに空の一時ディ
 
 ### 同じ作業ツリーで検査が重なったとき
 
-テストは並行して実行できます。Rein は Bun 内蔵の SQLite を使い、`.rein-records/writers.sqlite` で記録の保存順を管理します。依存記録を保存するときは、排他中に最新の記録を読み直します。別の実行が記録した失敗は、その失敗を知らずに始まった実行の成功では消しません。読み込み中の例外で結果が分からなかった場合も、並行した成功で記録を復活させず、次に変更を検査するときにそのテストを選び直します。
-
-全件成功時に記録したパスが1つでも差分から消えたり、読めなくなったりした場合は、その記録による免除を見送ります。パスがすべて残っていれば、内容が同じものを個別に照合します。
-
-全件成功の記録は、入力の確認を開始した順で管理します。新しい実行が全件成功の保存に進むと、それより古い実行は上書きできません。記録ファイルはそれぞれ一時ファイルを書き終えてから置き換えます。強制終了で残った一時ファイルは次回その記録を保存するときに片付けます。
+Bun の検査は並行して実行できます。並行した検査で新たに記録された失敗は、その失敗を知らずに始めた検査が成功しても残ります。全件成功時に記録したパスが差分から消えたり読めなくなったりすると、その記録による免除を見送ります。
 
 この仕組みは同じ保存手順を使う Rein 同士で有効です。検査中に記録ディレクトリを削除したり、古い版の Rein と同時に書き込んだりしないでください。テスト自身が変更する作業ファイルは共有されるので、互いに干渉するテストには別の worktree を使ってください。
 
@@ -235,9 +219,7 @@ REIN_FULL=1 bun run check:affected
 
 ### テストを軽くした後も同じ故障を拾えるか確かめる
 
-`/rein:improve-tests speed` では、エージェントが時間のかかる1ファイルを調べ、繰り返す準備を共通化するか、独立したケースを並列に実行します。編集前後の所要時間を各3回測り、テスト名と結果、選択外の失敗、以前検出できた故障を確認します。確かめられない場合や短縮が明確でない場合は、今回の編集を戻す手順です。作業中の差分を使えます。PR は作成しません。
-
-`rein improve start speed` はこの手順を表示します。エージェントが変更案と故障を用意し、rein が編集、検査、必要な取り消しを行います。複数のテストで同じ CLI の起動が遅ければ、起動だけを測ります。本体側に原因があれば、実装を変更する前に根拠と改善案を報告して止めます。
+Bun で `mutation` を有効にし、`/rein:improve-tests speed` か `rein improve start speed` で始めます。対象を絞るには `/rein:improve-tests speed test/run-history-interface.test.ts` のように指定します。作業中の差分を使えます。commit や PR は作成しません。
 
 #### 変更案を検査して適用する
 
@@ -257,32 +239,22 @@ REIN_FULL=1 bun run check:affected
 
 `before` は未コミット分を含む全文です。まとめる Bun 子プロセスごとに `probes` に `["scripts/child.ts", "引数の先頭"]` を入れます。候補選定時の故障を `faults`、選定に使わなかった故障を `heldOut` に分けます。選定への利用は自己申告です。故障は対象テスト単体で `faults --review` と同じ条件で比較します。標準変異は本体ごとに記録を退避し、全件未到達なら追加故障の検出が必要です。変異が0件、準備失敗、判定不能の場合は採用しません。
 
-`summary` で各回の中央値、本体別の変異の比較件数、追加・選定外故障の判定を確認できます。故障番号は `faults`、`heldOut` の順に1から数えます。`events` の `samples` は交互計測の全回、`round` は各3組の中央値と実行名を含みます。各組の旧−新を短縮幅とし、最小の短縮幅が正で幅のばらつき（最大−最小）より大きいことを求めます。不明確なら一度だけ再計測し、全6組のうち最小の代わりに2番目を使います。全組の合計でも短縮が必要です。統計的な保証はありません。
+`summary` で中央値と故障の検出結果、`events` で全計測を確認できます。新旧3組で短縮が不明確なら、もう3組測ります。統計的な保証はありません。
 
 `lost`、失敗内容の変化、比較不能、通常検査の失敗、短縮不明なら終了1で元に戻します。`previously-missed` は以前からの見逃しです。競合時は他の編集を残し、`reason` に復元失敗を示します。`original` は失敗後に本文が元と一致したかを示します。強制終了や検査中の一時的な変更、外部環境、同じ失敗文面での要求の違いは確認できません。
 
 #### 1ファイルの新旧を交互に測る
 
-未コミットの変更も含め、編集直前のテストを checkout の外に退避します。
+計測だけなら、編集前のファイルを checkout 外に退避し、編集後に `measure` を実行します。
 
 ```sh
 work=$(mktemp -d "${TMPDIR:-/tmp}/rein-speed-XXXXXX")
 cp test/example.test.ts "$work/before.ts"
-```
-
-そのファイルだけを編集してから、次を実行します。
-
-```sh
+# test/example.test.ts を編集した後
 rein improve measure test/example.test.ts --before "$work/before.ts"
 ```
 
-並列数を増やす場合は、同時に動くプロセスの負荷と上限を利用者に確認します。たとえば Git の状態を変える検査なら、最初は別々の一時リポジトリで2組を実行します。片方が失敗しても、両方の後片付けが終わってから失敗を返します。
-
-毎回、現在の作業ツリーの一時コピーに対象テストを置き、旧→新、新→旧、旧→新の順で単独実行します。コピー作成と設定の `prepare` は計測外です。起動とテスト内の準備を含む経過時間をミリ秒で `runs` に、中央値を `beforeMs` と `afterMs` に、全回で一致したテスト名を `tests` に出します。失敗、skip、実行0件、名前の重複や不一致があれば停止します。
-
-中央値と各組の差を確認します。短縮が明確でなければ同じ条件でもう一度だけ計測し、最初の3組も含めた全6組で判断します。それでも負荷のばらつきと区別できなければ、変更を戻します。
-
-実装や共通 fixture は全回で現在の版を使います。複数ファイルを変更した効果はこの方法では比較できません。計測の成功だけで高速化や検出力の維持は判定できないため、各回のばらつきと故障の検出結果も確認します。
+`runs` は各回のミリ秒、`beforeMs` と `afterMs` は中央値です。実装と共通 fixture は現在の版を使うため、複数ファイルの変更や検出力の維持はこの計測だけでは確認できません。
 
 #### 子プロセスの起動を減らすとき
 
@@ -401,23 +373,11 @@ rein improve faults faults.json --review --compare "$dir/before.json" 2> "$dir/a
 
 プラグインは、`Bash`の前に動く`PreToolUse` hook と、`Bash`の後に動く`PostToolUse`と`PostToolUseFailure`の hook を同梱しています。3 つとも同じスクリプトです。プラグインを有効にし、repo に`.rein.json`があれば、hook は既定で動きます。
 
-次の表で Git を直接呼び出す例では、commit の直前に対象の Git worktree を特定し、変更のあるディレクトリで `check:feedback` を実行します。失敗すると commit を止め、診断をエージェントへ返します。
+事前 hook は `git commit`、`git -C repos/app commit`、`cd ../app && git commit` などから対象の worktree を特定し、変更のあるディレクトリで `check:feedback` を実行します。失敗すると commit は止まります。
 
-事前 hook は、検査対象の同じファイルにステージ済みと未ステージの変更がある場合や、削除をステージしたパスに Git が未追跡として表示するファイルが残っている場合、パスを示して commit を止めます。コマンド実行前に判定するため、`git commit -a` や `git add … && git commit` でも止まります。`git diff` と `git diff --cached` で差分を確認し、ステージと作業ツリーの内容を揃えてから commit を単独で実行してください。submodule の参照をステージした場合は、その中の未追跡ファイルなども Git が同じパスの変更として報告するため、submodule 内の差分も確認してください。別ファイルの未ステージ変更は検査に含まれるため、検査した内容と commit の内容が異なる場合があります。
+同じパスにステージ済みと未ステージの変更がある場合や、削除をステージした後に同じパスが未追跡になった場合も止まります。`git diff` と `git diff --cached` で submodule を含めて内容を揃え、commit を単独で実行してください。別ファイルの未ステージ変更は検査に含まれます。
 
-| Home Repo で実行するコマンド | 検査する worktree |
-| --- | --- |
-| `git commit -m x` | hook 入力の `cwd` を含む worktree |
-| `git -C repos/app commit -m x` | `repos/app` を含む worktree |
-| `env git -C repos/app commit -m x` | `repos/app` を含む worktree |
-| `command git -C repos/app commit -m x` | `repos/app` を含む worktree |
-| `/usr/bin/git -C repos/app commit -m x` | `repos/app` を含む worktree |
-| `cd ../app && git commit -m x` | `../app` を含む worktree |
-| `cd "../my app" && ./release.sh` | 移動先で commit があれば事後に検査 |
-
-`env FOO=1 git -C repos/app commit -m x` のような変数代入や `env -u FOO git -C repos/app commit -m x` にも対応します。`GIT_DIR` や `GIT_WORK_TREE` の指定、`env -S` や `eval` の文字列内での `git -C` による commit を検出した場合は手動検査を案内します。その他の `env` オプションでは対象を推定せず、Git の commit を検出した場合に手動検査を案内します。
-
-移動先は hook の `cwd` からの相対パスか絶対パスで指定します。空白を含むパスは引用符で囲んでください。hook はコマンドを実行して移動先を調べることはありません。変数で指定した移動先や、複数の異なるディレクトリでの commit を検出した場合は、自動検査を見送り、対象で `check:feedback` を手動実行するよう案内します。サブシェルや `pushd` での移動を検出した場合も手動検査を案内します。シェルの関数・別名・条件分岐や、スクリプト内部の移動は追跡できません。確実に検査するには、対象ごとに上表のコマンドを分けて実行してください。
+変数での移動、複数の移動先、`GIT_DIR` の指定などで対象が不明な場合は、各対象で手動検査してください。関数・別名・条件分岐やスクリプト内部の移動は追跡できません。
 
 事後 hook は開始位置から解決した対象と、移動前後の作業場所を worktree ごとにまとめ、HEAD の reflog で新しい commit を探します。commit するか事前に分からないスクリプトでも、対象の worktree が分かれば事後に検査できます。commit で変わったファイルを含むディレクトリと、変更が残るディレクトリが対象です。同じ session で事前検査に通った内容と一致すれば、二重に検査しません。失敗時は SHA と診断を返し、commit は残します。読み取った位置と検査済みの内容の指紋は session と worktree ごとに OS の一時ディレクトリで管理します。
 
@@ -427,11 +387,7 @@ rein improve faults faults.json --review --compare "$dir/before.json" 2> "$dir/a
 
 session はあっても呼び出し ID や開始記録がない場合、事後の `cwd` とコマンドから判断します。`cd repos/app && ./release.sh` なら、事後の場所が Home で子を解決できれば子を確認します。すでに `repos/app` にいる場合はその場所を確認し、同名の孫には移動しません。どちらの解釈も可能な場合や移動先を解決できない場合は、事後の場所を確認し、ほかに未検査の対象がないか手動確認を案内します。移動だけの事後イベントはこの補完から除きます。移動を伴わない `git -C` は指定先を確認します。開始位置の復元は保証できないため、ホストが返さなかった場所では必要に応じて `check:feedback` を手動実行してください。
 
-Claude Code 2.1.352 では、`command git -C ../app` と `/usr/bin/git -C ../app` のどちらでも、移動先だけで検査が実行され、失敗すると commit が止まることを確認しました。この 2 形式の事後検査は模擬入力で確認しました。Codex と agy での実入力は未確認です。
-
-Claude Code 2.1.351 では、`env git -C` の事前・事後入力に移動前の `cwd`、`tool_input.command`、`session_id` があり、移動先の検査が失敗すると commit が止まることを確認しました。Codex と agy での `env git -C` の実入力は未確認です。
-
-Claude Code 2.1.346 と Codex CLI 0.177.4 では、`env` なしの `git -C` と `cd … && git commit` の事前入力に、移動前の `cwd`、`tool_input.command`、`session_id` があることを確認しました。Claude Code では移動先の検査が失敗すると `git -C` の commit が止まることも確認しました。事後にも同じ情報が届くことを Claude Code では `git -C` の commit、Codex では両形式の `git status` で確認しました。Claude Code の `cd` を伴う commit と Codex の両形式の commit は実行許可が下りず、事後入力は未確認です。agy の別 repo 操作は `toolCall.args.CommandLine` と `conversationId` を使った模擬入力で確認しています。
+別 repo への移動はツールや呼び出し方によって確認範囲が異なります。Claude Code では `git -C` の事前検査で commit が止まることを確認済みです。Codex の別 repo での commit 後の入力は未確認で、agy は模擬入力での確認です。
 
 事後 hook が検査できないものは次のとおりです。
 
@@ -456,8 +412,6 @@ agy では、同じスクリプトが`run_command`の前の`PreToolUse`と後の
 - `run_command`の後の hook より後に、コマンドの結果を置き換える別の hook が走ると、rein の失敗の文は消えます
 - `run_command`のほかの道具が作った commit は検査しません
 
-以前の版の`apply`は、Git のルートの`AGENTS.md`へ`check:feedback`を実行する指示を書きました。今の`apply`と`apply --update`は、その指示の行を見つけると、パスと行番号を表示します。`AGENTS.md`は変えません。要らなければ、その行を消します。
-
 hook を切るには、`.rein.json`に`"commitHook": false`を書きます。repo に commit されるので、チームの全員で揃います。手動 hook から移行する場合は、旧 `feedback-hook.sh` を呼ぶ設定を確認し、同梱 hook と二重に実行されないようにします。
 
 ## 旧版からの移行
@@ -466,40 +420,23 @@ rein は手元で検証します。担当の起動、GitHub の履歴収集、Is
 
 ### 切り替える前に
 
-1. 定期実行の新規起動を止めます。実行中のジョブは中断せず、使っている rein・tack の完全なコミット SHA、Bun の版、コマンドと作業場所を控えます。旧版を別の場所に固定し、既存の実装や公開が終わるまで残します。
-2. CI の専用 checkout を含め、各リポジトリで `git worktree list` を確認し、各作業場所で次を実行します。記録が空でも、未コミットの差分、ジョブのログ、公開先の Issue・PR と照合します。
-
-```sh
-git status --short --branch
-git branch -a --list '*rein/improve-*'
-dir=$(git rev-parse --absolute-git-dir)
-ls -la "$dir/rein" "$dir/agent-gate"
-```
-
-3. ディレクトリがあれば保護された checkout 外にコピーし、元と照合します。特に `agent-gate/launch.json`、`rein/pending-pr.json`、`improve-result.json`、`improve-{tests,lint}.jsonl`、`local-*`、外部の本文・計画・差分・未追跡ファイルを保管します。Git の clone だけでは残りません。保存済みの受容記録や作業中の worktree は消しません。
-4. 未完了なら更新を待ちます。tack は開始した版の `bun <implementの場所>/scripts/launch.ts resume <元のworktree> --inspect local` で確認し、同じ版で案内に従います。旧 rein の担当が実行中ならその担当が元の手順で検証し、旧版の `improve finish tests --exit <0か1>` または `improve finish lint --exit <0か1> --body-file <報告>` で終了します。結果だけを作ったり、ログを初期化する start や run をやり直したりしません。
-5. `pending-pr.json` がある場合は branch、commit、差分、送信先と、閉じたものを含む既存 PR の head・base・SHA を確認します。応答消失時は再投稿しません。一致する Draft があれば URL を照合し、開始時の版に既存 Draft の再利用機能があると確認できた場合だけ、同じ checkout で同じ `improve pr`（種類、題、本文、パスも同一）を再開します。未作成と確定した場合も元の公開許可の範囲で同じ旧版から再開します。検索失敗、不一致、重複の疑いは人が確認するまで止めます。
-6. 完了結果と URL を退避し、必要な検証資料を移したら切り替えます。旧ログは元の版で参照します。新しい session への流用や一括変換は行いません。
+1. 定期ジョブの新規起動を止め、実行中の作業が終わるまで旧版を残します。rein・tack の SHA、Bun の版、コマンド、作業場所を控えます。
+2. CI を含め `git worktree list` で作業場所を確認します。各 worktree で `git status --short --branch` と `git rev-parse --absolute-git-dir` を確認し、Git 管理ディレクトリ内の `agent-gate/launch.json`、`rein/pending-pr.json` などの記録、差分、未追跡ファイルを checkout 外に退避します。clone だけでは残りません。
+3. 未完了なら更新を待ち、中断した作業は開始時の版と元の worktree で再開します。ログを初期化する start や run はやり直しません。公開の応答が消えても再投稿せず、閉じた PR を含めて送信先・head・base・SHA を照合します。重複の疑いがあれば停止します。完了後に結果と URL を保存します。
 
 ### コマンドと CI の移行表
 
 | 以前の手順 | 切り替え後 |
 | --- | --- |
-| `improve start tests`、`run tests` | 担当に `rein improve local tests --module src/input.ts` を依頼。単独の CLI は担当を起動しません |
-| `improve start lint`、`run lint`、`findings`、`review` | `rein improve local lint` に手元の資料を用意。履歴収集と再発の確認は [tack の実装完了時の手順](https://github.com/thkt/tack/blob/d984ff1431b5db8a0837fa127412a68dfb97af1d/skills/implement/recurrence.md) に従います |
-| `improve finish tests`、`finish lint`、末尾の exit 行や結果ファイルを読む CI | 定期ジョブを外し、CI は対象の `bun run check` などで全件検査。改善結果は担当が報告し、計画表示や `complete: false` を成功に数えません |
-| `improve pr tests`、`pr lint` | 公開が必要なら対象と権限を確認して tack に依頼。新規は `launch.ts start <Issue番号>`、中断時は同じ worktree で resume。重複確認前に新しく起動しません |
-| 暗黙の改善ログ | `rein improve local tests` が返す ID を個別検証の `verify` と `body tests` に `--session` で指定。指定なしでは記録しません。`count` は `--local` の有無によらず集計だけを返します |
-
-`start speed`、`measure`、`speed`、`probe`、`faults`、`scan`、`accept`、`diagnose`、`apply lint` とローカルの報告用雛形も引き続き使えます。
+| `improve start tests`、`run tests` | `rein improve local tests --module src/input.ts` |
+| `improve start lint`、`run lint`、`findings`、`review` | 手元の資料で `rein improve local lint` |
+| `improve finish` と結果を読む CI | CI では `bun run check` などで全件検査。計画表示や `complete: false` は未完了 |
+| `improve pr` | 公開先と権限を確認して tack に依頼 |
+| 暗黙の改善ログ | 個別の `verify` と `body tests` に `--session` で ID を渡す |
 
 ### 再インストールと版の固定
 
-[CLI の導入](#cli-を用意する)に従い、別の共有 checkout または開発依存に新しい完全な SHA を指定します。開発依存では lockfile を更新し、CI では同じ lockfile から再インストールします。tack も確認した SHA に固定し、`git submodule update --init --recursive` でその版が指定する rein を使います。単独版を更新しても tack 同梱版は変わりません。
-
-例えば tack の `d984ff1431b5db8a0837fa127412a68dfb97af1d` は rein の `0cb96d2587f5140f589a93358322e7018d480e68` を指定しています。この同梱版には `improve local` がありません。tack では `git rev-parse :rein` と `git -C rein rev-parse HEAD` の一致を確認し、単独の改善には別途固定した新しい CLI を使います。同梱版だけを手で置き換えると tack の `bin/rein` は停止します。
-
-プラグインは旧版を無効化してから[導入手順](#導入する)で追加し直すか、[更新手順](#更新する)で置き換えます。対象 package で `command -v rein`、`rein setup inspect --repo "$PWD"` と `rein setup verify --repo "$PWD"` を確認します。CI でも同じ版を確認し、旧コピーや古いジョブへの参照、hook の二重登録がないことを確かめます。
+[CLI の導入](#cli-を用意する)に従い、手元と CI で同じ完全な SHA と lockfile を使います。tack 同梱版は `git submodule update --init --recursive` で揃え、単独版で上書きしないでください。同梱版に `improve local` がない場合は、別途固定した新しい CLI で実行します。[更新手順](#更新する)の後、古いジョブや hook の二重登録が残っていないことを確認します。
 
 ## 更新する
 
@@ -549,7 +486,7 @@ bun run check
 
 子プロセスも PATH 上の Bun を使います。CI の検査は[ワークフロー](.github/workflows/ci.yml)、個別のコマンドは[package.json](package.json)を参照してください。
 
-[契約の索引](docs/invariants.md)と[モデルの適用範囲](docs/proofs.md)を参照してください。Lean の証明はモデルの仮定に依存します。[有限モデル](models/)や[実装テスト](tests/)で調べていない入力、外部ツールの挙動や並行実行までは保証しません。
+[実行経路と反例](docs/invariants.md)と[モデルの適用範囲](docs/proofs.md)を参照してください。Lean の証明はモデルの仮定に依存します。[有限モデル](models/)や[実装テスト](tests/)で調べていない入力、外部ツールの挙動や並行実行までは保証しません。
 
 thkt/dotagents の`5d572fc36408`から移しました。それ以前の履歴は thkt/dotagents にあります。
 

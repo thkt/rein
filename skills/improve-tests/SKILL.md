@@ -9,4 +9,4 @@ description: rein 導入済みのプロジェクトで故障の見逃しを減�
 [ ! -x node_modules/.bin/rein ] || export PATH="$PWD/node_modules/.bin:$PATH"
 ```
 
-高速化は `rein improve start speed`、強化は対象モジュールを確認して `rein improve local tests`。proceed が true のときだけ steps に従う。起動失敗時は変更せず setup-rein で確認する。外部投稿・再委譲は禁止。
+外部投稿・再委譲は禁止。高速化は `rein improve start speed`、テスト強化は対象を確認して `rein improve local tests`。proceed が true のときだけ steps に従う。起動失敗時は変更せず setup-rein で確認する。

@@ -8,6 +8,7 @@ import {
   assertRepoRelativePath,
   assertStringArray,
   hasErrorCode,
+  isPositiveInteger,
 } from './values.ts';
 
 export type FeedbackConfig = {
@@ -31,21 +32,10 @@ export type FeedbackConfig = {
   }[];
 };
 
-export function legacyConfigDiagnostic(root: string) {
-  if (existsSync(join(root, '.rein.json')) || !existsSync(join(root, '.feedback-loop.json'))) {
-    return undefined;
-  }
-  return '.feedback-loop.jsonは旧名feedback-loopの設定で、reinは読みません。https://github.com/thkt/rein/blob/main/CHANGELOG.md#060 の「更新のときに確認する点」に従って移してください';
-}
-
 export const configExample = `Bunで **/*.test.ts を実行し、mutationを使わない場合の設定例です。runner（bun または vitest）とtestGlobsは通常のテストに合わせてください。
 {"runner":"bun","testGlobs":["**/*.test.ts"],"mutation":false}`;
 
 export function readConfig(root: string): FeedbackConfig {
-  const legacy = legacyConfigDiagnostic(root);
-  if (legacy !== undefined) {
-    assert.fail(legacy);
-  }
   const path = join(root, '.rein.json');
   assert(
     existsSync(path),
@@ -89,10 +79,7 @@ export function readConfig(root: string): FeedbackConfig {
   assert(typeof commitHook === 'boolean', 'commitHookはbooleanです');
   assertStringArray(bunArgs, 'bunArgs');
   assert(runner === 'bun' || bunArgs.length === 0, 'VitestにはbunArgsを指定できません');
-  assert(
-    typeof bunWorkers === 'number' && Number.isSafeInteger(bunWorkers) && bunWorkers > 0,
-    'bunWorkersは正の安全な整数で指定してください',
-  );
+  assert(isPositiveInteger(bunWorkers), 'bunWorkersは正の安全な整数で指定してください');
   assert(
     runner === 'bun' || value.bunWorkers === undefined,
     'VitestにはbunWorkersを指定できません',
@@ -208,6 +195,14 @@ export function relativeInside(root: string, absolute: string): string | undefin
   return local === '..' || local.startsWith(`..${sep}`) || isAbsolute(local)
     ? undefined
     : local.replaceAll(sep, '/');
+}
+
+export function isProjectPath(root: string, file: string) {
+  assertRepoRelativePath(file);
+  return (
+    !file.split('/').some((part) => part === '.git' || part === 'node_modules') &&
+    repoPath(root, file) === file
+  );
 }
 
 export function repoPath(root: string, path: string): string {
