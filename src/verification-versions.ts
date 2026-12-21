@@ -15,7 +15,5 @@ export function retainedEvidence(contents: Buffer | undefined, version: string) 
     return false;
   }
   const [length, digest] = version.split(':');
-  return digest === undefined
-    ? sha256(contents) === version
-    : fingerprint(contents.subarray(0, Number(length))) === version;
+  return digest !== undefined && fingerprint(contents.subarray(0, Number(length))) === version;
 }

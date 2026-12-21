@@ -3,21 +3,9 @@ import assert from 'node:assert/strict';
 import { existsSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
 import { dirname, join, relative, resolve } from 'node:path';
-import { expectFailure, expectSuccess } from './support/command-exit.ts';
 import { useDefaultTimeout } from './support/default-timeout.ts';
 import { isRecord } from './support/json.ts';
-import { files, installedFixture, run } from './support/rein-batch.ts';
 import { pluginSkills, skillDirectories } from './support/rein-skill.ts';
-import {
-  addOrigin,
-  fakeAgent,
-  fakeGh,
-  finishing,
-  passingTest,
-  readyToRun,
-  reportFile,
-  resultFile,
-} from './support/improve.ts';
 
 useDefaultTimeout();
 
@@ -124,48 +112,24 @@ test('READMEは導入と更新のコマンドをmarketplaceの定義どおりに
   }
 });
 
-test('定期実行の各例は、対象の手順を渡し、finishが成功を返せば通り、結果がなければ止まる', async () => {
-  const guide = await readFile(join(repoRoot, 'README.md'), 'utf8');
-  const examples = guide.split('\n').filter((line) => line.startsWith('rein improve run '));
-  expect(examples).toHaveLength(3);
-  await installedFixture({ ...files, 'src/input.test.ts': passingTest }, async (f) => {
-    addOrigin(f);
-    const gh = await fakeGh(f, readyToRun);
-    const agent = await fakeAgent(f);
-    for (const [kind, command] of [
-      ['tests', 'claude -p --permission-mode bypassPermissions'],
-      ['tests', 'codex exec --sandbox danger-full-access'],
-      ['lint', 'claude -p --permission-mode bypassPermissions'],
-    ] as const) {
-      const example = examples.find(
-        (line) => line.endsWith(` -- ${command}`) && line.includes(` run ${kind} `),
-      );
-      assert(example !== undefined);
-      const [runtime] = example.split(' -- ');
-      assert(runtime !== undefined && runtime.startsWith('rein improve run '));
-      const args = [
-        join(repoRoot, 'bin/rein'),
-        ...runtime.slice('rein '.length).replaceAll("'", '').split(' '),
-        '--',
-        'agent',
-        ...command.split(' ').slice(1),
-      ];
-      const report = kind === 'lint' ? ['--body-file', await reportFile(f)] : [];
-      expectSuccess(
-        run(f, args, {
-          ...gh.env,
-          AGENT_FINISH: finishing([kind, '--exit', '0', ...report]),
-        }),
-      );
-      const modules = kind === 'tests' ? 'モジュール: src/input.ts' : '';
-      const prompt = (await agent.args()).at(-1);
-      expect(prompt).toContain(`finish ${kind}`);
-      expect(prompt).not.toContain('improve start');
-      if (modules) {
-        expect(prompt).toContain(modules);
-      }
-      expect(expectFailure(run(f, args, gh.env)).stderr).toContain('improve finish');
-      expect(existsSync(resultFile(f))).toBe(false);
-    }
-  });
+test('旧版からの移行では未完了の確認を再導入より先に案内し、旧ジョブを実行例にしない', async () => {
+  const readme = await readFile(join(repoRoot, 'README.md'), 'utf8');
+  const guide = readme.split('## 旧版からの移行')[1]?.split('\n## 更新する')[0];
+  assert(guide !== undefined);
+  const [before, after] = guide.split('### 再インストール');
+  for (const word of [
+    'pending-pr.json',
+    'launch.json',
+    '再投稿',
+    '旧版',
+    'improve finish',
+    'improve pr',
+    'run tests',
+    'CI',
+    'tack',
+  ]) {
+    expect(before).toContain(word);
+  }
+  expect(after).toContain('完全な SHA');
+  expect(readme).not.toMatch(/^rein improve (run|pr|finish|findings)\b/m);
 });

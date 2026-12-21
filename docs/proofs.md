@@ -29,7 +29,6 @@
 | RuntimeContracts / quality, reason, verified, VerifiedRun | classification, runAffected, openRecords, openVerified | 分類集合と比較元・入力ハッシュを与えると完了範囲、再利用条件、最後の全件成功の保存を追える | 観測間に変更して元に戻す操作 | changed, record-safety, worktree-records |
 | RuntimeContracts / complete, judge | commandResult, mutation-copy.ts の judgeInCopy（呼出元は copyVerdict） | 中断、時間切れ、対照実行と検出根拠を区別する。非ゼロ終了だけでは検出としない | OS の信号配送、故障の妥当性 | command-result, mutation, verify-mutation |
 | RuntimeContracts / finish, EditTransaction | improve-files.ts の withEdits, restore | 読み取った内容が一致するときの復元を扱い、競合時は他の編集を残す | 読取と書込の間の競合 | improve, recovery |
-| RuntimeContracts / publish | improve-pr.ts の preparePullRequest, resume | 要求、tree、index、commit、作業状態とリモート判定を前提に再送条件を制限する | GitHub 側の競合。#514 の移行対象 | improve |
 | RuntimeContracts / RecordsInput | readDependencyRecords, saveRecordFile | キーをデータとして扱うと書いた値と他のキーを保てる | 壊れたファイルや I/O 失敗 | record-safety, recording |
 | RuntimeContracts / HookDispatch と別ファイル CommitGate | commitTarget, inspectHook, inspectWorktree, entriesAfter, newCommits, checkAfterCommit, frontOutput, backOutput | 下記の条件で走査、再検査、ホスト別の応答を扱う | シェルの完全な解釈、ホストが応答を利用するか | commit-hook |
 
