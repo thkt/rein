@@ -50,10 +50,11 @@ jobs:
       - name: Check TLA-ts mutation detection
         if: matrix.name == 'checks'
         run: bun run check:tla:mutation
-      - name: Check Lean proofs
+      - name: Check Lean proofs and Z3 contracts
         if: matrix.name == 'checks'
         run: |
-          sudo apt-get update && sudo apt-get install -y elan
+          sudo apt-get update && sudo apt-get install -y elan z3
+          sh scripts/check-contracts.sh
           bun run check:proofs
 
   verify:

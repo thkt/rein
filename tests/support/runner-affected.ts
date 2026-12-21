@@ -29,6 +29,18 @@ export function git(repo: string, ...args: string[]): string {
   return result.stdout.trim();
 }
 
+export function recordChanges(f: Fixture, changedInRootAndAncestorLockfiles: string[]) {
+  return {
+    gitRootPath: f.repo,
+    mergeBaseCommit: git(f.repo, 'rev-parse', 'HEAD'),
+    changedInRootAndAncestorLockfiles,
+    otherChangedOutsideRoot: [],
+    untracked: [],
+    changedAncestorLockfiles: [],
+    existingAncestorLockfiles: [],
+  };
+}
+
 export function internalRecordFile(repo: string): string {
   return join(repo, '.rein-records', 'records.json');
 }

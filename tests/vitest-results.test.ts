@@ -60,60 +60,30 @@ const skipped = "test.skip('unexecuted', () => expect(1).toBe(2));\n";
 const todo = "test.todo('unexecuted');\n";
 const passed = "test('passed', () => expect(1).toBe(1));\n";
 
-function skipFiles(allowSkipped: boolean, tests: Record<'a' | 'b' | 'c', string>) {
-  return {
-    ...files,
-    '.gitignore': 'node_modules\n',
-    '.rein.json': JSON.stringify(createVitestConfig({ ...config, allowSkipped })),
-    'test/a.test.ts': vitestHeader + tests.a,
-    'test/b.test.ts': vitestHeader + tests.b,
-    'test/c.test.ts': vitestHeader + tests.c,
-  };
-}
-
-for (const { kind, unexecuted, allowSkipped, code, diagnostic } of [
-  { kind: 'skip', unexecuted: skipped, allowSkipped: true, code: 0, diagnostic: 'quality選択: 3' },
-  { kind: 'todo', unexecuted: todo, allowSkipped: true, code: 0, diagnostic: 'quality選択: 3' },
-  {
-    kind: 'skip',
-    unexecuted: skipped,
-    allowSkipped: false,
-    code: 1,
-    diagnostic: '未実行: Vitestにskipまたはtodoがあります',
-  },
-  {
-    kind: 'todo',
-    unexecuted: todo,
-    allowSkipped: false,
-    code: 1,
-    diagnostic: '未実行: Vitestにskipまたはtodoがあります',
-  },
-]) {
-  test(`Vitestで成功したテストに${kind}が混在すると、allowSkipped=${allowSkipped}に従う`, async () => {
-    await installedFixtureWithModules(
-      skipFiles(allowSkipped, { a: unexecuted, b: passed, c: passed }),
-      async (f) => {
-        await writeFile(join(f.repo, 'scripts/changed.ts'), 'export {};\n');
-        const mixed = run(f, ['run', 'check:affected']);
-        expect(mixed.code, mixed.output).toBe(code);
-        expect(mixed.output).toContain(diagnostic);
-      },
-    );
-  });
-}
-
-for (const { kind, unexecuted } of [
-  { kind: 'skip', unexecuted: skipped },
-  { kind: 'todo', unexecuted: todo },
-]) {
-  test(`Vitestで全テストが${kind}なら、allowSkippedがtrueでも失敗する`, async () => {
-    await installedFixtureWithModules(
-      skipFiles(true, { a: unexecuted, b: unexecuted, c: unexecuted }),
-      async (f) => {
-        await writeFile(join(f.repo, 'scripts/changed.ts'), 'export {};\n');
-        const none = expectFailure(run(f, ['run', 'check:affected']));
-        expect(none.output).toContain('未実行: Vitestで成功したテストがありません');
-      },
-    );
-  });
+for (const [kind, unexecuted] of Object.entries({ skip: skipped, todo })) {
+  for (const { allowSkipped, mixed, diagnostic } of [
+    { allowSkipped: true, mixed: true, diagnostic: 'quality選択: 3' },
+    { allowSkipped: false, mixed: true, diagnostic: '未実行: Vitestにskipまたはtodoがあります' },
+    { allowSkipped: true, mixed: false, diagnostic: '未実行: Vitestで成功したテストがありません' },
+  ]) {
+    test(`Vitestで${kind}が${mixed ? '混在' : '全件'}、allowSkipped=${allowSkipped}`, async () => {
+      const other = vitestHeader + (mixed ? passed : unexecuted);
+      await installedFixtureWithModules(
+        {
+          ...files,
+          '.gitignore': 'node_modules\n',
+          '.rein.json': JSON.stringify(createVitestConfig({ ...config, allowSkipped })),
+          'test/a.test.ts': vitestHeader + unexecuted,
+          'test/b.test.ts': other,
+          'test/c.test.ts': other,
+        },
+        async (f) => {
+          await writeFile(join(f.repo, 'scripts/changed.ts'), 'export {};\n');
+          const result = run(f, ['run', 'check:affected']);
+          expect(result.code, result.output).toBe(mixed && allowSkipped ? 0 : 1);
+          expect(result.output).toContain(diagnostic);
+        },
+      );
+    });
+  }
 }

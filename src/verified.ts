@@ -32,7 +32,9 @@ export function unchangedFiles(
   readable: (readonly [string, string])[],
   recorded: Record<string, string> | undefined,
 ) {
-  return new Set(
-    readable.filter(([path, hash]) => recorded?.[path] === hash).map(([path]) => path),
-  );
+  const paths = new Set(readable.map(([path]) => path));
+  if (!recorded || Object.keys(recorded).some((path) => !paths.has(path))) {
+    return new Set<string>();
+  }
+  return new Set(readable.filter(([path, hash]) => recorded[path] === hash).map(([path]) => path));
 }

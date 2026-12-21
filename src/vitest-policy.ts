@@ -1,9 +1,13 @@
+function positiveCount(value: unknown): value is number {
+  return typeof value === 'number' && Number.isSafeInteger(value) && value > 0;
+}
+
 export function completedRun(success: unknown, total: unknown) {
-  return success === true && typeof total === 'number' && total > 0;
+  return success === true && positiveCount(total);
 }
 
 export function passStatus(passed: unknown, total: unknown, allowSkipped: boolean) {
-  if (typeof passed !== 'number' || !(passed > 0)) {
+  if (!positiveCount(passed) || !positiveCount(total) || passed > total) {
     return 'empty';
   }
   return allowSkipped || passed === total ? 'passed' : 'skipped';

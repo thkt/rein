@@ -44,6 +44,10 @@ export function successfulTests() {
 
 export function numericCountsOnly() {
   return (
+    !completedRun(true, 0.5) &&
+    !completedRun(true, 9007199254740992) &&
+    passStatus(3, 2, allowSkipped) === 'empty' &&
+    passStatus(0.5, 2, allowSkipped) === 'empty' &&
     !completedRun(success, '2') &&
     !completedRun('true', 2) &&
     passStatus('1', 2, allowSkipped) === 'empty' &&

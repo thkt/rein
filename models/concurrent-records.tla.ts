@@ -2,7 +2,7 @@ import { mergeRecords } from '../src/record-publication.ts';
 import type { Entry } from '../src/record-reuse.ts';
 
 type State = 'dropped' | 'droppedAgain' | 'missing' | 'passed' | 'failed' | 'failedAgain';
-type Update = 'keep' | 'pass' | 'fail' | 'drop';
+type Update = 'keep' | 'pass' | 'fail' | 'drop' | 'borrow';
 let opened: State = 'missing';
 let latest: State = 'missing';
 let other: State = 'missing';
@@ -40,6 +40,7 @@ function snapshot(a: State, b: State) {
 }
 
 function expected() {
+  if (update === 'borrow' && opened === latest) return 'failed';
   if (update === 'fail') return 'failedAgain';
   if (update === 'drop') {
     if (opened !== latest && (latest === 'failed' || latest === 'failedAgain')) return latest;
@@ -56,7 +57,9 @@ export function preserveConcurrentResults() {
   if (update === 'drop') changes.set('a', undefined);
   if (update === 'pass') changes.set('a', entry('passed'));
   if (update === 'fail') changes.set('a', entry('failedAgain'));
-  const result = mergeRecords(before, current, changes, 'newDrop');
+  const borrowed = new Map([['a', entry('failed')]]);
+  if (update === 'borrow') changes.set('a', borrowed.get('a'));
+  const result = mergeRecords(before, current, changes, 'newDrop', borrowed);
   const a = result.entries.get('a');
   const state = a ? (a.failureId ?? 'passed') : (result.invalidated.get('a') ?? 'missing');
   return (

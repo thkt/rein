@@ -257,7 +257,7 @@ test('変更が届くqualityはすべて選ばれ、届く先の分からない�
   }
 });
 
-test('全件確認の記録は変更対象の増減や削除・復元を含め、最後に保存した分岐点・実行条件・パス別の内容が一致するときだけ使える', async () => {
+test('全件確認は保存時の差分がすべて残る間だけ、分岐点・実行条件・パス別の内容を照合して使える', async () => {
   await fixture({ 'src/one.ts': 'start' }, async ({ repo }) => {
     const loop = 'src/loop';
     await symlink('loop', join(repo, loop));
@@ -301,8 +301,8 @@ test('全件確認の記録は変更対象の増減や削除・復元を含め�
           });
           const expected = sources.filter(
             (path, i) =>
-              event.changed.includes(path) &&
               saved?.base === event.base &&
+              saved.changed.every((file) => event.changed.includes(file)) &&
               saved.changed.includes(path) &&
               saved.config === event.config &&
               saved.inputs[i] === event.inputs[i],

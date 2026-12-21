@@ -4,7 +4,13 @@ import { assertObject, readObject, sha256 } from '../src/values.ts';
 import { chmod, readFile, rm, stat, symlink, utimes, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { openRecords, openVerified, verifiedPath } from '../src/records.ts';
-import { commitFixture, fixture, git, internalRecordFile } from './support/runner-affected.ts';
+import {
+  commitFixture,
+  fixture,
+  git,
+  internalRecordFile,
+  recordChanges,
+} from './support/runner-affected.ts';
 import { files, header, installedFixture, run, type Fixture } from './support/rein-batch.ts';
 import { expectFailure, expectSuccess } from './support/command-exit.ts';
 import { useDefaultTimeout } from './support/default-timeout.ts';
@@ -42,15 +48,7 @@ function expectBothRanAndBoundedFailed(result: ReturnType<typeof run>) {
 
 test('全件成功の照合は削除済みと読取不能を区別し、同じ内容のファイルだけを免除する', async () => {
   await fixture({ 'same.txt': 'same', 'edit.txt': 'old', 'gone.txt': 'old' }, async (f) => {
-    const changes = {
-      gitRootPath: f.repo,
-      mergeBaseCommit: git(f.repo, 'rev-parse', 'HEAD'),
-      changedInRootAndAncestorLockfiles: ['same.txt', 'edit.txt', 'gone.txt', 'loop'],
-      otherChangedOutsideRoot: [],
-      untracked: [],
-      changedAncestorLockfiles: [],
-      existingAncestorLockfiles: [],
-    };
+    const changes = recordChanges(f, ['same.txt', 'edit.txt', 'gone.txt', 'loop']);
     const open = () => openVerified(f.repo, 'bun', changes);
     await rm(join(f.repo, 'gone.txt'));
     await symlink('loop', join(f.repo, 'loop'));
@@ -59,6 +57,11 @@ test('全件成功の照合は削除済みと読取不能を区別し、同じ�
     assertObject(saved.files);
     expect(saved.files['gone.txt']).toBe('missing');
     expect(Object.hasOwn(saved.files, 'loop')).toBe(false);
+    const reverted = openVerified(f.repo, 'bun', {
+      ...changes,
+      changedInRootAndAncestorLockfiles: ['same.txt', 'gone.txt'],
+    });
+    expect(reverted.unchanged.size).toBe(0);
     await write(f, 'edit.txt', 'new');
     expect([...open().unchanged]).toEqual(['same.txt', 'gone.txt']);
     await write(f, 'gone.txt', 'restored');
@@ -72,11 +75,7 @@ test('Bunの全件確認と依存記録の開始処理の間に変化した入�
   await fixture({ 'pkg/input.txt': 'base', '.gitignore': 'bunfig.toml\n' }, async (top) => {
     const f = { ...top, repo: join(top.repo, 'pkg') };
     const changes = {
-      gitRootPath: top.repo,
-      mergeBaseCommit: git(f.repo, 'rev-parse', 'HEAD'),
-      changedInRootAndAncestorLockfiles: ['input.txt', '../bun.lock'],
-      otherChangedOutsideRoot: [],
-      untracked: [],
+      ...recordChanges(top, ['input.txt', '../bun.lock']),
       changedAncestorLockfiles: ['../bun.lock'],
       existingAncestorLockfiles: ['../bun.lock'],
     };
@@ -172,51 +171,46 @@ test('Gitのディレクトリへ書けない環境でも、記録を更新し�
   });
 });
 
+const dynamicFiles = {
+  ...files,
+  'src/old.ts': 'export const value = 1;\n',
+  [bounded]: boundedTest,
+  'test/b.test.ts': positiveTest,
+};
+
+const routedFiles = {
+  ...dynamicFiles,
+  'src/path.txt': 'old.ts\n',
+  'src/route.ts': routeByFileHiddenFromBunChanged,
+};
+
 test('依存構造の変更をcommitした古い記録では、部分選択せず変更入力を読むテストも実行する', async () => {
-  await installedFixture(
-    {
-      ...files,
-      'src/path.txt': 'old.ts\n',
-      'src/old.ts': 'export const value = 1;\n',
-      'src/input.ts': 'export const value = 1;\n',
-      'src/route.ts': routeByFileHiddenFromBunChanged,
-      [bounded]: boundedTest,
-      'test/b.test.ts': positiveTest,
-    },
-    async (f) => {
-      await write(f, 'src/old.ts', 'export const value = 2;\n');
-      expect(affected(f).code).toBe(0);
-      commitFixture(f.repo, '正常な記録の基点');
+  await installedFixture(routedFiles, async (f) => {
+    await write(f, 'src/old.ts', 'export const value = 2;\n');
+    expectSuccess(affected(f));
+    commitFixture(f.repo, '正常な記録の基点');
 
-      await write(f, 'src/input.ts', 'export const value = 2;\n');
-      expect(affected(f).code).toBe(0);
-      await write(f, 'src/input.ts', 'export const value = 2; // same commit\n');
-      const controlNarrowedWithinSameCommit = expectSuccess(affected(f));
-      expect(controlNarrowedWithinSameCommit.output).toContain('B_RAN');
-      expect(controlNarrowedWithinSameCommit.output).not.toContain('A_RAN');
+    await write(f, 'src/input.ts', 'export const value = 2;\n');
+    expectSuccess(affected(f));
+    await write(f, 'src/input.ts', 'export const value = 2; // same commit\n');
+    const controlNarrowedWithinSameCommit = expectSuccess(affected(f));
+    expect(controlNarrowedWithinSameCommit.output).toContain('B_RAN');
+    expect(controlNarrowedWithinSameCommit.output).not.toContain('A_RAN');
 
-      await write(f, 'src/path.txt', 'input.ts\n');
-      commitFixture(f.repo, '依存構造を変更');
-      await write(f, 'src/input.ts', 'export const value = 3;\n');
-      expect(git(f.repo, 'diff', '--name-only')).toBe('src/input.ts');
-      const control = direct(f, bounded);
-      expect(control.code, control.output).toBe(1);
-      expect(control.output).toContain('A_RAN');
-      expectBothRanAndBoundedFailed(affected(f));
-    },
-  );
+    await write(f, 'src/path.txt', 'input.ts\n');
+    commitFixture(f.repo, '依存構造を変更');
+    await write(f, 'src/input.ts', 'export const value = 3;\n');
+    expect(git(f.repo, 'diff', '--name-only')).toBe('src/input.ts');
+    const control = direct(f, bounded);
+    expect(control.code, control.output).toBe(1);
+    expect(control.output).toContain('A_RAN');
+    expectBothRanAndBoundedFailed(affected(f));
+  });
 }, 60000);
 
 test('未commitの依存構造で取得した記録を、コード復元後の部分選択に流用しない', async () => {
   await installedFixture(
-    {
-      ...files,
-      'src/old.ts': 'export const value = 1;\n',
-      'src/input.ts': 'export const value = 1;\n',
-      'src/route.ts': routeToInputHiddenFromBunChanged,
-      [bounded]: boundedTest,
-      'test/b.test.ts': positiveTest,
-    },
+    { ...dynamicFiles, 'src/route.ts': routeToInputHiddenFromBunChanged },
     async (f) => {
       const head = git(f.repo, 'rev-parse', 'HEAD');
       await write(f, 'src/route.ts', "export { value } from './old.ts';\n");
@@ -261,44 +255,33 @@ function expectBranchChangesSelected(result: ReturnType<typeof run>) {
   expect(result.output).toContain('quality選択: 2件');
 }
 
-test('記録の後にbranchでソースの変更をcommitしても、次の実行は変更が届くqualityだけを選ぶ', async () => {
-  await installedFixture(branchFiles, async (f) => {
-    git(f.repo, 'checkout', '-b', 'topic');
-    await write(f, 'src/input.ts', 'export const value = 2;\n');
-    expect(affected(f).code).toBe(0);
-    commitFixture(f.repo, 'topicの変更');
-
-    await write(f, 'src/other.ts', 'export const other = 2;\n');
-    expectBranchChangesSelected(affected(f));
-  });
-}, 60000);
-
-test('記録の後のcommitをgit commit --amendで書き換えても、次の実行は全件にならない', async () => {
-  await installedFixture(branchFiles, async (f) => {
-    git(f.repo, 'checkout', '-b', 'topic');
-    await write(f, 'src/input.ts', 'export const value = 2;\n');
-    expect(affected(f).code).toBe(0);
-    commitFixture(f.repo, 'topicの変更');
-    await write(f, 'src/other.ts', 'export const other = 2;\n');
-    expect(affected(f).code).toBe(0);
-
-    await write(f, 'src/input.ts', 'export const value = 3;\n');
-    git(f.repo, 'add', '-A');
-    git(f.repo, 'commit', '--amend', '-m', 'topicの変更を書き換え');
-    await write(f, 'src/other.ts', 'export const other = 3;\n');
-    expectBranchChangesSelected(affected(f));
-  });
-}, 60000);
+for (const amend of [false, true]) {
+  test(`記録後のcommit${amend ? 'を書き換えた' : 'を作った'}後も変更が届くqualityだけを選ぶ`, async () => {
+    await installedFixture(branchFiles, async (f) => {
+      git(f.repo, 'checkout', '-b', 'topic');
+      await write(f, 'src/input.ts', 'export const value = 2;\n');
+      expectSuccess(affected(f));
+      commitFixture(f.repo, 'topicの変更');
+      await write(f, 'src/other.ts', 'export const other = 2;\n');
+      if (amend) {
+        expectSuccess(affected(f));
+        await write(f, 'src/input.ts', 'export const value = 3;\n');
+        git(f.repo, 'add', '-A');
+        git(f.repo, 'commit', '--amend', '-m', 'topicの変更を書き換え');
+        await write(f, 'src/other.ts', 'export const other = 3;\n');
+      }
+      expectBranchChangesSelected(affected(f));
+    });
+  }, 60000);
+}
 
 test('ファイルの読み込みで依存先を決める入力を比較元の中身へ戻すと、その入力で記録したテストを選ぶ', async () => {
   await installedFixture(
     {
-      ...branchFiles,
-      'src/path.txt': 'old.ts\n',
+      ...routedFiles,
+      [unrelated]: unrelatedTest,
+      'src/other.ts': branchFiles['src/other.ts'],
       'src/old.ts': 'export const value = 5;\n',
-      'src/route.ts': routeByFileHiddenFromBunChanged,
-      [bounded]: boundedTest,
-      'test/b.test.ts': positiveTest,
     },
     async (f) => {
       await write(f, 'src/path.txt', 'input.ts\n');
@@ -320,7 +303,7 @@ test('ファイルの読み込みで依存先を決める入力を比較元の�
 test('記録の後に、あるテストだけが読むファイルを比較元の中身へ戻し、ほかのテストが読むファイルを変えると、全件にせずその2つのテストを選ぶ', async () => {
   await installedFixture(branchFiles, async (f) => {
     await write(f, 'src/input.ts', 'export const value = 2;\n');
-    expect(affected(f).code).toBe(0);
+    expectSuccess(affected(f));
 
     await write(f, 'src/input.ts', branchFiles['src/input.ts']);
     await write(f, 'src/other.ts', 'export const other = 2;\n');
@@ -334,7 +317,7 @@ test('記録の後に、あるテストだけが読むファイルを比較元�
 test('記録の後に、どの記録にも無いファイルの変更を比較元へ取り込んでも、次の実行は全件にならない', async () => {
   await installedFixture(branchFiles, async (f) => {
     await write(f, 'src/input.ts', 'export const value = 2;\n');
-    expect(affected(f).code).toBe(0);
+    expectSuccess(affected(f));
     await write(f, 'README.md', 'readme\n');
     commitFixture(f.repo, 'どの記録にも無いファイル');
 
@@ -350,6 +333,11 @@ test('記録の後に、どの記録にも無いファイルの変更を比較�
 
 for (const { version, body } of [
   {
+    version: '4（有効と無効が重複）',
+    body: (path: string) =>
+      JSON.stringify({ ...readObject(path), invalidated: { 'test/b.test.ts': 'rev' } }),
+  },
+  {
     version: 2,
     body: '{"version":2,"tests":{"test/a.test.ts":{"basis":"x","files":{"src/input.ts":"y"}}}}\n',
   },
@@ -361,14 +349,13 @@ for (const { version, body } of [
   test(`version: ${version}の記録のファイルは採用せず、全件にする`, async () => {
     await installedFixture(branchFiles, async (f) => {
       await write(f, 'src/input.ts', 'export const value = 2;\n');
-      expect(affected(f).code).toBe(0);
-      await writeFile(internalRecordFile(f.repo), body);
+      expectSuccess(affected(f));
+      const path = internalRecordFile(f.repo);
+      await writeFile(path, typeof body === 'string' ? body : body(path));
 
       await write(f, 'src/other.ts', 'export const other = 2;\n');
       const result = expectSuccess(affected(f));
-      expect(result.output).toContain(
-        `${internalRecordFile(f.repo)} の形が不正なため、記録なしとして扱います`,
-      );
+      expect(result.output).toContain(`${path} の形が不正なため、記録なしとして扱います`);
       expect(result.output).toContain('A_RAN');
       expect(result.output).toContain('B_RAN');
       expect(result.output).toContain('C_RAN');
@@ -379,20 +366,7 @@ for (const { version, body } of [
 test('パッケージ内の追加は外側の祖先の再帰一覧を無効にする', async () => {
   await fixture({ 'pkg/base.txt': 'base' }, async (top) => {
     const root = join(top.repo, 'pkg');
-    const records = await openRecords(
-      root,
-      {
-        gitRootPath: top.repo,
-        mergeBaseCommit: git(root, 'rev-parse', 'HEAD'),
-        changedInRootAndAncestorLockfiles: [],
-        otherChangedOutsideRoot: [],
-        untracked: [],
-        changedAncestorLockfiles: [],
-        existingAncestorLockfiles: [],
-      },
-      [],
-      undefined,
-    );
+    const records = await openRecords(root, recordChanges(top, []), [], undefined);
     await writeFile(join(root, 'new.txt'), 'new');
     await records.save(
       new Map([
