@@ -29,19 +29,6 @@ export async function fakeCommand(f: Fixture, name: string, body: string) {
   return `${bin}:${baseEnv(f).PATH}`;
 }
 
-export const bodyHeadings = {
-  tests: ['埋めた壊し方', '記録へ足した壊し方', '埋めていない壊し方', '飛ばしたモジュール'],
-  lint: [
-    '足した規則',
-    '元になった指摘',
-    '規則を確かめた結果',
-    '閾値に届かない候補',
-    '表せなかった指摘',
-  ],
-  review: ['見直した規則', '判断と理由', '変える前と後の診断の件数', '利用者に尋ねたいこと'],
-  report: ['見直した規則', '候補', '採らなかった指摘'],
-};
-
 export const passingTest = `${header}test('a', () => expect(2).toBe(2));\n`;
 
 export function diagnosticExamples() {

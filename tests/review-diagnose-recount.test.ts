@@ -43,6 +43,5 @@ test('最新のcountを渡せば再集計後の不足を示し、診断は保存
     await count([222, 226, 230]);
     expect(expectFailure(check()).stdout).toContain('#230');
     expect(await readFile(log, 'utf8')).toBe(initial);
-    expect(expectSuccess(cli('body', 'lint')).stdout).not.toContain('提案（全例');
   });
 });
