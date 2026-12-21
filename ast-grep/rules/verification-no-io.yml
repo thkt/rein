@@ -4,6 +4,7 @@ severity: error
 message: 検出の判定には呼び出し側で読み取った値を渡す
 files:
   - src/verification.ts
+  - src/verification-policy.ts
 utils:
   type-import:
     regex: '^import\s+type\s'
