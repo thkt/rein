@@ -4,6 +4,10 @@
   "globalChanges": ["src/**", "bin/**", "hooks/**"],
   "dependencies": [
     {
+      "inputs": ["sgconfig.yml", "ast-grep/rules/verification-no-io.yml"],
+      "tests": ["tests/verification-no-io.test.ts"]
+    },
+    {
       "inputs": ["models/records.qnt"],
       "tests": ["tests/records-model.test.ts", "tests/records-history.test.ts"]
     },
