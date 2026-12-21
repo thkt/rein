@@ -203,3 +203,17 @@ test('hookが列挙されないときは警告文から原因を断定せず機�
     expect(result.PostToolUse.message).toContain('hooks/hooks.json');
   }
 });
+
+test('承認済みの前後両方に成功を表示し、同じ定義の重複は成功扱いしない', async () => {
+  const result = await report([pre, post]);
+  for (const hook of [result.PreToolUse, result.PostToolUse]) {
+    expect(hook).toMatchObject({ ready: true, message: '有効・承認済み' });
+  }
+  for (const duplicate of [pre, post]) {
+    const ambiguous = await report([pre, post, duplicate]);
+    expect(ambiguous.ready).toBe(false);
+    const hook = duplicate === pre ? ambiguous.PreToolUse : ambiguous.PostToolUse;
+    expect(hook).toMatchObject({ ready: false, enabled: null, trustStatus: null });
+    expect(hook.message).toContain('取得不能');
+  }
+});

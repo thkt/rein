@@ -69,12 +69,19 @@ test('プラグインのhooks.jsonは、Bashの前と後と失敗の後にsrc/co
   expect(existsSync(join(pluginRoot, 'src/commit-hook.ts'))).toBe(true);
 });
 
-test('improve-testsスキルの開始コマンドは未導入なら何も書かずに失敗する', async () => {
-  const body = await readFile(join(pluginSkills, 'improve-tests/SKILL.md'), 'utf8');
-  const commands = Array.from(body.matchAll(/`rein improve ([^`]+)`/g), (match) => match[1]);
-  expect(commands).toHaveLength(2);
+test('改善スキルの各入口は未導入なら何も書かずに失敗する', async () => {
+  const commands: string[] = [];
+  for (const skill of ['improve-tests', 'improve-lint']) {
+    const body = await readFile(join(pluginSkills, skill, 'SKILL.md'), 'utf8');
+    const entries = Array.from(body.matchAll(/`rein improve ([^`]+)`/g), (match) =>
+      String(match[1]),
+    );
+    expect(new Set(entries)).toEqual(
+      new Set(skill === 'improve-tests' ? ['local tests', 'start speed'] : ['local lint']),
+    );
+    commands.push(...entries);
+  }
   for (const command of commands) {
-    assert(command !== undefined);
     await fixture(files, async (f) => {
       const result = spawnSync(join(repoRoot, 'bin/rein'), ['improve', ...command.split(' ')], {
         cwd: f.repo,
@@ -109,7 +116,8 @@ test('このrepoのcheck:feedbackは関連テストへ接続し、全体checkに
   assert(isRecord(pkg) && isRecord(pkg.scripts));
   expect(pkg.scripts['check:feedback']).toEndWith('&& bun run check:affected');
   expect(pkg.scripts['check:feedback']).not.toContain('check:classification');
-  expect(pkg.scripts.check).toContain('bun run check:classification');
+  expect(pkg.scripts.check).toEndWith('bun run check:classification && bun run test');
+  expect(pkg.scripts.check).not.toMatch(/check:(feedback|affected)/);
 });
 
 test('変更履歴の最新リリースとプラグインとCLIの版が一致する', async () => {
