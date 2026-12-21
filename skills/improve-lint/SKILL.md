@@ -9,4 +9,4 @@ description: 提供された修正履歴と許容例で lint 規則を手元で�
 [ ! -x node_modules/.bin/rein ] || export PATH="$PWD/node_modules/.bin:$PATH"
 ```
 
-`rein improve local lint` の steps に従う。起動失敗時は変更せず報告する。
+`rein improve local lint` の proceed が true のときだけ steps に従う。起動失敗時は変更せず報告する。

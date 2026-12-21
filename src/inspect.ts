@@ -1,7 +1,6 @@
 import assert from 'node:assert/strict';
 import { existsSync, readdirSync, realpathSync } from 'node:fs';
 import { join, relative, sep } from 'node:path';
-import { legacyConfigDiagnostic } from './config.ts';
 import { defaultBase, gitOutput } from './git.ts';
 import { packageManagers } from './installed.ts';
 import { nearestLockfiles } from './lockfiles.ts';
@@ -104,7 +103,6 @@ export function inspect(root: string) {
     configFiles.push(...readdirSync(workflow).map((name) => relative(root, join(workflow, name))));
   }
   const comparison = defaultBase(root);
-  const legacy = legacyConfigDiagnostic(root);
   return {
     packageManager: manager.packageManager,
     packageManagerFrom: inherited?.lockfiles ?? null,
@@ -120,7 +118,6 @@ export function inspect(root: string) {
     diagnostics: [
       ...(manager.packageManager === null ? [manager.reason] : []),
       ...(comparison.base === null ? [`比較元を決められません。${comparison.reason}`] : []),
-      ...(legacy === undefined ? [] : [legacy]),
     ],
     pkg,
     manager,

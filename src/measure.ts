@@ -4,18 +4,14 @@ import { join, resolve } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
 import { probeCases, probeCommand } from './bun-report.ts';
 import { commandRunner } from './command.ts';
-import { matchesAny, readConfig, repoPath } from './config.ts';
+import { isProjectPath, matchesAny, readConfig } from './config.ts';
 import { bunTestCopies } from './mutation-copy.ts';
-import { assertRepoRelativePath } from './values.ts';
 
 function sampler(root: string, file: string, before: string) {
   const config = readConfig(root);
   assert(config.runner === 'bun' && process.versions.bun, 'measureはBun専用です');
-  assertRepoRelativePath(file);
   assert(
-    !file.split('/').some((part) => part === '.git' || part === 'node_modules') &&
-      repoPath(root, file) === file &&
-      matchesAny(file, config.testGlobs),
+    isProjectPath(root, file) && matchesAny(file, config.testGlobs),
     '対象テストの実ファイルを指定してください',
   );
   const source = {

@@ -10,7 +10,7 @@ const testFiles = readdirSync(import.meta.dir)
   .map((name) => ({ name, source: readFileSync(join(import.meta.dir, name), 'utf8') }));
 
 test('テストはテストの登録より前にuseDefaultTimeoutを呼ぶ', () => {
-  expect(testFiles.map(({ name }) => name)).toContain('records-model.test.ts');
+  expect(testFiles.length).toBeGreaterThan(0);
   for (const { name, source } of testFiles) {
     expect(
       source.match(/^(?:useDefaultTimeout\(\);$|beforeAll\(|test\(|describe\()/m)?.[0],

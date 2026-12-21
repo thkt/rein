@@ -82,7 +82,10 @@ function inputs(root: string, modules: string[]) {
   };
 }
 
-export function mutationItem(item: unknown, name: string) {
+export function mutationItem(
+  item: unknown,
+  name: string,
+): item is Row & { key: string; path: string; rule: string } {
   return (
     isRecord(item) &&
     nonblank(item.key) &&
@@ -130,15 +133,14 @@ async function inspectModule(module: string, mutation: Options['mutation']) {
     assert(Array.isArray(items), 'scanの一覧がありません: ' + verdict);
     for (const item of items) {
       assertObject(item);
-      const { key } = item;
       assert(
         mutationItem(item, verdict) &&
           item.unobserved === undefined &&
-          nonblank(key) &&
           item.path === module &&
-          !seen.has(key),
+          !seen.has(item.key),
         '鍵の不一致または重複・未確認',
       );
+      const { key } = item;
       seen.add(key);
       if (verdict === 'killed') {
         results.push({ ...item, module, verdict, detected: true });

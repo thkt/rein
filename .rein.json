@@ -1,19 +1,15 @@
 {
   "runner": "bun",
   "testGlobs": ["tests/*.test.ts"],
-  "globalChanges": ["src/**", "bin/**", "hooks/**"],
+  "globalChanges": ["src/**", "bin/**"],
   "dependencies": [
+    {
+      "inputs": ["hooks/hooks.json"],
+      "tests": ["tests/distribution.test.ts"]
+    },
     {
       "inputs": ["sgconfig.yml", "ast-grep/rules/verification-no-io.yml"],
       "tests": ["tests/verification-no-io.test.ts"]
-    },
-    {
-      "inputs": ["models/records.qnt"],
-      "tests": ["tests/records-model.test.ts", "tests/records-history.test.ts"]
-    },
-    {
-      "inputs": ["models/history.qnt"],
-      "tests": ["tests/records-history.test.ts"]
     },
     {
       "inputs": [

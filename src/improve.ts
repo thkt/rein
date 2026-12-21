@@ -27,6 +27,8 @@ import { probe } from './probe.ts';
 import { packageScripts } from './inspect.ts';
 import type { PackageManager } from './installed.ts';
 import {
+  hasKey,
+  isPositiveInteger,
   assertRepoRelativePath,
   tryRead,
   assertObject,
@@ -39,6 +41,7 @@ import {
 
 type Kind = 'tests' | 'lint';
 
+const lintForm = 'local lint --count <集計> --items <例> --edits <差分> [--approve <approval>]';
 const forms = {
   local:
     'local <tests|lint>（tests は --module <モジュール>... [--fault <定義>] または --session <ID> [--items <差分>]）',
@@ -47,85 +50,62 @@ const forms = {
   probe:
     'probe <テスト> [--fault <repeat|copy|output|value> [--at <行番号>]] [--filter <正規表現>] [--compare <比較元>] -- <子スクリプト> [引数...]',
   speed: 'speed <計画.json>',
-  startSpeed: 'start speed',
+  start: 'start speed',
   accept: 'accept --key <鍵> --reason <理由>',
   diagnose: 'diagnose <countの出力> --items <例ごとの結果>',
-  verify: 'verify <モジュール> --key <鍵> [--items <差分>]',
+  verify: 'verify <モジュール> --key <鍵> [--items <差分>] [--session <ID>]',
   apply: 'apply lint --items <差分> -- <検査>',
   scan: 'scan --module <モジュール> [--timeout-ms <ミリ秒>]',
   count: 'count <収集結果> --items <指摘>',
   'ast-grep-init': 'ast-grep-init',
-  body: 'body <tests|lint|review|report>',
+  body: 'body <tests|lint|review|report>（tests は --session <ID> も可）',
 };
-function usage(action: string, kind: string | undefined) {
-  const all = Object.values(forms);
-  const matches = all.filter((form) => form.split(' ')[0] === action);
-  const exact = matches.find((form) => form.split(' ')[1] === kind);
-  const choices = matches.length ? matches : all;
-  return `improveは${(exact === undefined ? choices : [exact]).map((form) => `「improve ${form}」`).join('か')}の形で呼びます`;
+
+function usage(choices: string[]) {
+  return `improveは${choices.map((form) => `「improve ${form}」`).join('か')}の形で呼びます`;
 }
+
+const allUsage = usage(Object.values(forms));
 
 const diagnosisGuide =
   '候補ごとに提案・保留の理由を記し、各PRの修正前後と各許容例の出典、版、ファイルと位置の範囲、コマンド、期待と実際の結果を示す。取得・特定・実行できなかった項目は理由を記す';
 
 const bodySections = {
-  tests: [
-    [
-      '埋めた壊し方',
-      '鍵、パスと行、規則、置き換えの前後、足したテスト、--keyで確かめたverdict。Bunの追加故障は鍵なしでテストの位置・期待と根拠・置換・確認範囲・改善前後の正常版と故障版の結果',
-    ],
-    ['記録へ足した壊し方', '鍵、パスと行、置き換えの前後、動作が変わらない理由'],
-    [
-      '埋めていない壊し方',
-      '鍵、パスと行、置き換えの前後、埋めなかった理由。Bunの追加故障は鍵なしでテストの位置・期待と根拠・置換・確認範囲・検出したテスト名か未確認の理由',
-    ],
-    [
-      '飛ばしたモジュール',
-      '未完了に数えたモジュールのパスと、mutationが非ゼロで終わった理由か、時間の上限で止めたこと。一覧のJSONのerrorsがあれば、各壊し方の鍵、パスと行、reason',
-    ],
-  ],
-  lint: [
-    [
-      '足した規則',
-      '規則の名前、表した道具（既存のlinterかast-grep）、強さ、既存のコードで当たった件数',
-    ],
-    ['元になった指摘', '規則ごとに、指摘が出たPRの番号と、コメントのURLか、revertのcommit'],
-    ['規則を確かめた結果', diagnosisGuide],
-    ['閾値に届かない候補', '指摘の中身と、指摘が出たPRの番号'],
-    ['表せなかった指摘', '指摘の中身、指摘が出たPRの番号、規則にしなかった理由'],
-  ],
-  review: [
-    ['見直した規則', '規則の名前と、規則を足したPRの番号'],
-    [
-      '判断と理由',
-      '規則ごとの判断（維持、対象の限定、書き方の修正、撤回、保留）と理由。読んだPRの番号、同じ指摘、抑える指示とその理由',
-    ],
-    [
-      '変える前と後の診断の件数',
-      '限定、書き方の修正、撤回を提案する規則ごとに、違反の例、許容の例、既存のコードの診断の件数を、変える前と後で並べる',
-    ],
-    ['利用者に尋ねたいこと', '保留にした規則で、確かめたい点'],
-  ],
-  report: [
-    [
-      '見直した規則',
-      '規則ごとに、規則の名前、判断、理由。保留では確かめたい点。中身を集める前に終わったら「<理由>のため数えていない」',
-    ],
-    ['候補', '閾値に届かない指摘の中身とPR番号。' + diagnosisGuide + '。未集計ならその理由'],
-    [
-      '採らなかった指摘',
-      'PRの本文が直さなかった、または採らなかったと書いた指摘の中身と、指摘が出たPRの番号。規則にするかは利用者が決める。中身を集める前に終わったら「<理由>のため数えていない」',
-    ],
-  ],
-} as const;
+  tests: {
+    埋めた壊し方:
+      '鍵、パスと行、規則、置換前後、追加テスト、--keyのverdict。Bunの追加故障は鍵なしでテスト位置、期待の根拠、置換、確認範囲、改善前後の正常版と故障版の結果',
+    記録へ足した壊し方: '鍵、パスと行、置換前後、動作が変わらない理由',
+    埋めていない壊し方:
+      '鍵、パスと行、置換前後、見送った理由。Bunの追加故障は鍵なしでテスト位置、期待の根拠、置換、確認範囲、検出したテスト名か未確認の理由',
+    飛ばしたモジュール: 'パス、失敗または時間切れの理由。errorsは鍵、パスと行、reason',
+  },
+  lint: {
+    足した規則: '規則名、linterかast-grep、強さ、既存コードでの件数',
+    元になった指摘: '規則ごとのPR番号、コメントURLかrevertのcommit',
+    規則を確かめた結果: diagnosisGuide,
+    閾値に届かない候補: '指摘とPR番号',
+    表せなかった指摘: '指摘、PR番号、規則にしなかった理由',
+  },
+  review: {
+    見直した規則: '規則名と追加したPR番号',
+    判断と理由: '規則ごとの維持・限定・修正・撤回・保留の理由、参照PR、同じ指摘、抑制理由',
+    変える前と後の診断の件数: '規則ごとに違反例、許容例、既存コードを比較',
+    利用者に尋ねたいこと: '保留した規則の確認事項',
+  },
+  report: {
+    見直した規則: '規則名、判断、理由、保留時の確認事項。未集計ならその理由',
+    候補: '閾値に届かない指摘とPR番号。' + diagnosisGuide + '。未集計ならその理由',
+    採らなかった指摘:
+      'PR本文で未修正・不採用とされた指摘とPR番号。採用は利用者が判断。未集計ならその理由',
+  },
+};
 
-type BodyKind = keyof typeof bodySections;
-
-const unfilledSection = (guide: string) => `<${guide}。該当がなければ「なし」>`;
-
-function bodyTemplate(kind: BodyKind, filled: Record<string, string> = {}) {
-  return bodySections[kind]
-    .map(([heading, guide]) => `## ${heading}\n\n${filled[heading] ?? unfilledSection(guide)}`)
+function bodyTemplate(kind: keyof typeof bodySections, filled = new Map<string, string[]>()) {
+  return Object.entries(bodySections[kind])
+    .map(([heading, guide]) => {
+      const content = filled.get(heading)?.join('\n') ?? `<${guide}。該当がなければ「なし」>`;
+      return `## ${heading}\n\n${content}`;
+    })
     .join('\n\n');
 }
 
@@ -137,9 +117,7 @@ function records(value: unknown, message = '収集結果が配列ではありま
   });
 }
 
-const text = (value: unknown) => (typeof value === 'string' ? value : '');
-
-function speedPlan(root: string) {
+function checkSpeedSetup(root: string) {
   const { runner, mutation } = readConfig(root);
   assert(runner === 'bun', 'テストの高速化にはBunの--explainと--auditが必要です');
   const scripts = packageScripts(root);
@@ -148,18 +126,16 @@ function speedPlan(root: string) {
     '検出力を比較するにはmutationを接続してください',
   );
   assert(typeof scripts['check:affected'] === 'string', 'check:affectedを接続してください');
-  return {
-    proceed: true,
-    steps: [
-      'ローカルでテストの重複した準備を減らすか、独立したケースを並列に実行する。既存の差分を保ち、commit・PRは作らない。編集前に失敗したら変更せず原因を報告する。',
-      '差分があれば bun run check:affected --explain --audit。差分がなければ REIN_FULL=1 bun run check:affected --explain。指定範囲で時間のかかる1ファイルを読み、重複する準備、独立したケース、検査対象の実装を特定する。複数のテストで同じCLI起動が遅い場合は、起動時の処理を単独で測る。本体に原因があれば本体を編集せず、根拠と改善案を報告して止める。根拠がなければ変更しない。',
-      '直接編集せず、checkout外の計画.jsonに {path,before,after,modules,probes,faults,heldOut} を書く。pathは対象テスト、beforeとafterは未コミット分を含む現状と提案の全文。modulesは対象本体パスの配列。probesはまとめるBun子プロセスごとの [子スクリプト, ...引数の先頭] の配列。',
-      'faults と heldOut は各々 {module,from,to} の配列。候補を決めてから、選定に使わなかった故障を heldOut に用意する。既存入力の期待値だけで区別できる境界も試す。用意できない配列は [] として理由を報告する。',
-      '実装・選択設定・検査内容を変えず、共有するのは不変の準備結果だけにする。並列数を増やす前に負荷と上限を示して利用者に確認する。許可を得たら、まず独立した2組を別々の一時領域で実行し、片方が失敗しても両方の後片付けを待って失敗を伝える。',
-      'rein improve speed <計画.json> を実行し、全計測、標準変異、追加・選定外故障、子プロセスの前後結果と未確認範囲を報告する。失敗時は自動復元の結果を確認し、競合を上書きしない。',
-    ],
-  };
 }
+
+const speedSteps = [
+  '手元の差分を保ち、外部投稿・commit・再委譲はしない。編集前の検査に失敗したら変更せず原因を報告する。',
+  '差分があれば bun run check:affected --explain --audit。差分がなければ REIN_FULL=1 bun run check:affected --explain。指定範囲内の遅い1ファイルで重複する準備と並列化できるケースを調べる。共通のCLI起動が遅ければ単独計測し、本体が原因か根拠不足なら編集せず報告する。',
+  '直接編集せず、checkout外の計画.jsonに {path,before,after,modules,probes,faults,heldOut} を書く。pathは対象テスト、beforeとafterは未コミット分を含む現状と提案の全文。modulesは対象本体パスの配列。probesはまとめるBun子プロセスごとの [子スクリプト, ...引数の先頭] の配列。',
+  'faults と heldOut は各々 {module,from,to} の配列。候補を決めてから、選定に使わなかった故障を heldOut に用意する。既存入力の期待値だけで区別できる境界も試す。用意できない配列は [] として理由を報告する。',
+  '実装・選択設定・検査内容を変えず、共有するのは不変の準備結果だけにする。並列数を増やす前に負荷と上限を示して利用者に確認する。許可を得たら、まず独立した2組を別々の一時領域で実行し、片方が失敗しても両方の後片付けを待って失敗を伝える。',
+  'rein improve speed <計画.json> を実行し、全計測、標準変異、追加・選定外故障、子プロセスの前後結果と未確認範囲を報告する。失敗時は自動復元の結果を確認し、競合を上書きしない。',
+];
 
 function mutationList(stdout: string) {
   const report: unknown = tryRead((): unknown => JSON.parse(stdout));
@@ -239,10 +215,7 @@ async function scanModules(
 }
 
 function prNumber(value: unknown) {
-  assert(
-    typeof value === 'number' && Number.isSafeInteger(value) && value > 0,
-    'PR番号は正の整数で指定してください',
-  );
+  assert(isPositiveInteger(value), 'PR番号は正の整数で指定してください');
   return value;
 }
 
@@ -309,8 +282,6 @@ function fileOutsideCheckout(root: string, bodyFile: string, option: string) {
   return body;
 }
 
-const interpretLint =
-  '原典で各PRの採用された指摘と修正、前後の版と対応箇所を確認する。修正前後は別の版を指定し、移動先も確認。修正前後を流用せず似ているが正しい許容例を1件以上用意。';
 function localPlan(root: string, kind: Kind) {
   const scripts = packageScripts(root);
   assert(typeof scripts['check:feedback'] === 'string', 'check:feedbackを接続してください');
@@ -325,10 +296,11 @@ function localPlan(root: string, kind: Kind) {
         ...common,
         '提供されたcountの出力と原典を使う。収集結果と採用済みの修正依頼が提供された場合は[{issue,pr}]を作り ' +
           forms.count +
-          ' --local。資料不足なら補作せず不足を報告して保留。rulesだけを対象にする。',
-        interpretLint,
+          '。資料不足なら補作せず不足を報告して保留。rulesだけを対象にする。',
+        '原典で採用された指摘、修正前後の異なる版と移動先を確認し、修正前後を流用せず、似ているが正しい許容例を1件以上用意する。',
         '導入済みのast-grepで、sgconfig.ymlのast-grep/rules直下の単一yml規則（language: TypeScript、files/ignoresなし、severity: errorから開始）の差分を作る。他の検査は未対応のため保留。',
-        'local lint --count <count出力> --items <例> --edits <差分>。例は{issue,rule,prs:[{pr,before,after}],valid:[許容例]}。ruleは規則ID。各例は{source,revision,path,start,end}。sourceは出典、revisionはローカルの完全なコミットSHA、自作の許容例はsourceを「自作」としrevisionの代わりにcodeに全文を書く。判断できない例はreasonを付けて保留。',
+        lintForm +
+          '。初回は--approveなし。例は{issue,rule,prs:[{pr,before,after}],valid:[許容例]}。ruleは規則ID。各例は{source,revision,path,start,end}。sourceは出典、revisionはローカルの完全なコミットSHA、自作の許容例はsourceを「自作」としrevisionの代わりにcodeに全文を書く。判断できない例はreasonを付けて保留。',
         '診断前に構文全体を囲む範囲を指定。pathはpackage相対の.ts、startとendは1始まりの{line,column}（UTF-16、終了を含まない）。',
         'reportとevidenceを報告。既存件数に応じてseverityの変更を求められたら差分を直して再検証。終了0でapprovalがあり、利用者が採用を希望するときだけ同じコマンドに --approve <approval> を追加。再検証とfeedbackの成否を報告する。',
       ],
@@ -356,7 +328,7 @@ function localPlan(root: string, kind: Kind) {
         : []),
       'local tests --module <モジュール>（複数指定可）' +
         (runner === 'bun' ? '[--fault <定義.json>]' : ''),
-      '上の結果のsessionを使う。見逃しのうち期待値が明確なものだけ local tests --session <ID> --items <差分> で試す。取り消し後は同じコマンドから--itemsを外す。',
+      '--module 実行時のsessionを使う。手順表示時のIDは個別のverify・body tests用。見逃しのうち期待値が明確なものだけ local tests --session <ID> --items <差分> で試す。取り消し後は同じコマンドから--itemsを外す。',
       'resultとdelta、evidence、失敗時はreasonと復元結果を報告する。故障時の失敗名とログを読み、意図した理由で落ちたかを確認する。範囲や理由が不明なら改善に数えない。',
     ],
   };
@@ -409,7 +381,7 @@ function testSnapshot(root: string) {
 
 function verificationDetails(report: Record<string, unknown>) {
   return mutationItem(report, 'verify')
-    ? `${text(report.path)}:${String(report.line)} ${text(report.rule)} ${JSON.stringify(report.original)} → ${JSON.stringify(report.replacement)}`
+    ? `${report.path}:${String(report.line)} ${report.rule} ${JSON.stringify(report.original)} → ${JSON.stringify(report.replacement)}`
     : '';
 }
 
@@ -421,7 +393,7 @@ const reasons = {
 };
 
 function verificationSections(entries: Record<string, unknown>[], tests: Map<string, Buffer>) {
-  const filled: Record<string, string> = {};
+  const filled = new Map<string, string[]>();
   const results = evaluateVerifications(entries, (path, version) =>
     retainedEvidence(tests.get(path), version),
   );
@@ -431,14 +403,13 @@ function verificationSections(entries: Record<string, unknown>[], tests: Map<str
       reason ? `${verdict}（${reasons[reason]}）` : verdict,
     );
     const heading = files.length ? '埋めた壊し方' : '埋めていない壊し方';
-    filled[heading] = [
-      filled[heading],
-      [`- ${id}: ${labels.join(' → ')}`, details, ...files, valid ? '' : '編集の再確認が必要']
-        .filter(Boolean)
-        .join('、'),
-    ]
-      .filter(Boolean)
-      .join('\n');
+    const line = [
+      `- ${id}: ${labels.join(' → ')}`,
+      details,
+      ...files,
+      valid ? '' : '編集の再確認が必要',
+    ];
+    filled.getOrInsertComputed(heading, () => []).push(line.filter(Boolean).join('、'));
   }
   return filled;
 }
@@ -549,25 +520,6 @@ async function verifyMutation(
 
 const isKind = (kind: string | undefined): kind is Kind => kind === 'tests' || kind === 'lint';
 
-const retiredOptions = {
-  title: { type: 'string' },
-  'body-file': { type: 'string' },
-  path: { type: 'string', multiple: true },
-  exit: { type: 'string' },
-} as const;
-
-function rejectRetired([operation, target]: string[]) {
-  if (
-    operation !== undefined &&
-    (['run', 'finish', 'pr', 'findings', 'review'].includes(operation) ||
-      (operation === 'start' && (target === 'tests' || target === 'lint')))
-  ) {
-    throw new Error(
-      'この改善手順は廃止しました。未完了なら再投稿せず、記録を退避し旧版で完了してください。新規は improve local tests / lint、担当起動と公開は tack へ。README「旧版からの移行」を参照してください',
-    );
-  }
-}
-
 export function improve(root: string, args: string[], targetManager: () => PackageManager) {
   const separator = args.indexOf('--');
   const command = separator === -1 ? [] : args.slice(separator + 1);
@@ -575,7 +527,6 @@ export function improve(root: string, args: string[], targetManager: () => Packa
     args: separator === -1 ? args : args.slice(0, separator),
     allowPositionals: true,
     options: {
-      ...retiredOptions,
       local: { type: 'boolean' },
       session: { type: 'string' },
       at: { type: 'string' },
@@ -595,9 +546,9 @@ export function improve(root: string, args: string[], targetManager: () => Packa
       module: { type: 'string', multiple: true },
     },
   });
-  rejectRetired(positionals);
   const [action = '', kind, ...rest] = positionals;
-  const help = usage(action, kind);
+  assert(hasKey(forms, action), allUsage);
+  const help = usage([forms[action]]);
   const takesCommand = action === 'apply' || action === 'probe';
   assert(rest.length === 0 && (takesCommand ? command.length > 0 : separator === -1), help);
   const only = (...allowed: (keyof typeof options)[]) =>
@@ -623,44 +574,16 @@ export function improve(root: string, args: string[], targetManager: () => Packa
   }
 
   const { session } = options;
-  function automatedTests() {
-    assert(session === undefined ? only('module', 'fault') : only('session', 'items'), help);
-    const manager = targetManager();
-    const modules = options.module ?? [];
-    for (const module of modules) {
-      checkModule(root, module);
-    }
-    const id = session ?? crypto.randomUUID();
-    return localTests(root, manager, {
-      id,
-      start: session === undefined,
-      modules,
-      file: evidencePath(root, id) + '.state',
-      fault:
-        options.fault === undefined
-          ? undefined
-          : fileOutsideCheckout(root, options.fault, '--fault'),
-      items:
-        options.items === undefined
-          ? undefined
-          : fileOutsideCheckout(root, options.items, '--items'),
-      mutation: (argv, cwd = root, env) => runMutation(cwd, manager, argv, undefined, true, env),
-      snapshot: (cwd = root) => testSnapshot(cwd),
-    });
-  }
-  if (action === 'local' && kind === 'tests' && Object.keys(options).length) {
-    return automatedTests();
-  }
-  if (session !== undefined) {
+  if (session !== undefined && action !== 'local') {
     assert(action === 'verify' || (action === 'body' && kind === 'tests'), help);
     assert(existsSync(evidencePath(root, session)), 'local testsの記録がありません');
   }
   const manager = targetManager();
 
-  const actions: Record<string, () => unknown> = {
+  const actions = {
     speed() {
       assert(nonblank(kind) && only(), help);
-      speedPlan(root);
+      checkSpeedSetup(root);
       return speed(root, fileOutsideCheckout(root, kind, '計画'), (argv) =>
         runMutation(root, manager, argv, undefined, true),
       );
@@ -712,8 +635,7 @@ export function improve(root: string, args: string[], targetManager: () => Packa
       assert(kind === undefined && modules.length > 0 && only('module', 'timeout-ms'), help);
       const timeoutMs = limit === undefined ? undefined : Number(limit);
       assert(
-        timeoutMs === undefined ||
-          (Number.isSafeInteger(timeoutMs) && timeoutMs > 0 && timeoutMs <= 2147483647),
+        timeoutMs === undefined || (isPositiveInteger(timeoutMs) && timeoutMs <= 2147483647),
         help,
       );
       return scanModules(root, manager, modules, timeoutMs);
@@ -727,62 +649,86 @@ export function improve(root: string, args: string[], targetManager: () => Packa
       return initAstGrep(root, manager);
     },
     body() {
-      assert((kind === 'review' || kind === 'report' || isKind(kind)) && only('session'), help);
-      return bodyTemplate(
-        kind,
-        session === undefined
-          ? {}
-          : verificationSections(evidenceEntries(evidencePath(root, session)), changedTests(root)),
-      );
+      assert(hasKey(bodySections, kind) && only('session'), help);
+      if (session === undefined) {
+        return bodyTemplate(kind);
+      }
+      const entries = evidenceEntries(evidencePath(root, session));
+      return bodyTemplate(kind, verificationSections(entries, changedTests(root)));
     },
     local() {
-      if (kind === 'lint' && !only()) {
-        const { count, items, edits, approve } = options;
-        assert(
-          only('count', 'items', 'edits', 'approve') &&
-            nonblank(count) &&
-            nonblank(items) &&
-            nonblank(edits),
-          'local lint --count <集計> --items <例> --edits <差分> [--approve <approval>]',
-        );
-        const file = fileOutsideCheckout(root, edits, '--edits');
-        const result = localLint(
-          root,
-          fileOutsideCheckout(root, count, '--count'),
-          fileOutsideCheckout(root, items, '--items'),
-          file,
-        );
-        if (result.approval === undefined) {
-          process.exitCode = 1;
-          return result;
-        }
-        if (approve === undefined) {
-          return result;
-        }
-        assert(approve === result.approval, '検証結果が変わりました。適用を保留します');
-        return applyLint(
-          root,
-          manager,
-          file,
-          [
-            join(root, 'node_modules', '.bin', 'ast-grep'),
-            'scan',
-            '--filter',
-            '^' + result.evidence.rule + '$',
-          ],
-          result.change,
-        ).then(() => ({ ...result, applied: true }));
+      assert(isKind(kind), help);
+      if (only()) {
+        return localPlan(root, kind);
       }
-      assert(isKind(kind) && only(), help);
-      return localPlan(root, kind);
+      if (kind === 'tests') {
+        assert(session === undefined ? only('module', 'fault') : only('session', 'items'), help);
+        const modules = options.module ?? [];
+        for (const module of modules) {
+          checkModule(root, module);
+        }
+        const id = session ?? crypto.randomUUID();
+        return localTests(root, manager, {
+          id,
+          start: session === undefined,
+          modules,
+          file: evidencePath(root, id) + '.state',
+          fault:
+            options.fault === undefined
+              ? undefined
+              : fileOutsideCheckout(root, options.fault, '--fault'),
+          items:
+            options.items === undefined
+              ? undefined
+              : fileOutsideCheckout(root, options.items, '--items'),
+          mutation: (argv, cwd = root, env) =>
+            runMutation(cwd, manager, argv, undefined, true, env),
+          snapshot: (cwd = root) => testSnapshot(cwd),
+        });
+      }
+
+      const { count, items, edits, approve } = options;
+      assert(
+        only('count', 'items', 'edits', 'approve') &&
+          nonblank(count) &&
+          nonblank(items) &&
+          nonblank(edits),
+        lintForm,
+      );
+      const file = fileOutsideCheckout(root, edits, '--edits');
+      const result = localLint(
+        root,
+        fileOutsideCheckout(root, count, '--count'),
+        fileOutsideCheckout(root, items, '--items'),
+        file,
+      );
+      if (result.approval === undefined) {
+        process.exitCode = 1;
+        return result;
+      }
+      if (approve === undefined) {
+        return result;
+      }
+      assert(approve === result.approval, '検証結果が変わりました。適用を保留します');
+      return applyLint(
+        root,
+        manager,
+        file,
+        [
+          join(root, 'node_modules', '.bin', 'ast-grep'),
+          'scan',
+          '--filter',
+          '^' + result.evidence.rule + '$',
+        ],
+        result.change,
+      ).then(() => ({ ...result, applied: true }));
     },
     start() {
       assert(kind === 'speed' && only(), help);
-      return speedPlan(root);
+      checkSpeedSetup(root);
+      return { proceed: true, steps: speedSteps };
     },
   };
 
-  const handler = Object.hasOwn(actions, action) ? actions[action] : undefined;
-  assert(handler, help);
-  return handler();
+  return actions[action]();
 }

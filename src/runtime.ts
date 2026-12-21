@@ -18,9 +18,9 @@ import { isAssurance, isFile, readConfig } from './config.ts';
 import { callsOperation, executionRuntime, verificationPath, writePlaced } from './installed.ts';
 import type { PackageManager } from './installed.ts';
 import { runVitestTests } from './vitest.ts';
-import { commandRunner, FailureAlreadyReported } from './command.ts';
+import { commandRunner, handleFailure } from './command.ts';
 import type { KeyReport, MutationReport, MutationRequest } from './mutator.ts';
-import { errorMessage, optionValues, readObject, shellQuote, tryRead } from './values.ts';
+import { hasKey, optionValues, readObject, shellQuote, tryRead } from './values.ts';
 
 let detected: PackageManager | undefined;
 function targetManager() {
@@ -164,10 +164,6 @@ const shownFilesPerRun = 20;
 
 const maxPathBytesPerRun = 100_000;
 
-function notReadAsOption(path: string) {
-  return path.startsWith('-') ? `./${path}` : path;
-}
-
 function* batches(files: string[]) {
   let batch: string[] = [];
   let size = 0;
@@ -220,8 +216,10 @@ async function runOnChanged(root: string, args: string[]) {
         isFile(join(root, path)),
     )
     .sort()
-    .map((path) => (gitRoot ? `${prefix}${path}` : path))
-    .map(notReadAsOption);
+    .map((path) => {
+      const file = gitRoot ? `${prefix}${path}` : path;
+      return file.startsWith('-') ? `./${file}` : file;
+    });
   showBase(comparison, files.length === 0);
   if (files.length === 0) {
     console.log(`変更したファイルがありません。コマンドを実行しません: ${command.join(' ')}`);
@@ -451,10 +449,6 @@ const operations: Record<Operation | 'improve', (root: string, args: string[]) =
   },
 };
 
-function isOperation(name: string | undefined): name is keyof typeof operations {
-  return name !== undefined && Object.hasOwn(operations, name);
-}
-
 try {
   const [operation, ...args] = process.argv.slice(2);
 
@@ -462,15 +456,12 @@ try {
     output.on('error', () => {});
   }
   assert(
-    isOperation(operation),
+    hasKey(operations, operation),
     '操作はclassification・affected・changed・mutation・improveのいずれかです',
   );
   const root = process.cwd();
 
   await operations[operation](root, args);
 } catch (error) {
-  if (!(error instanceof FailureAlreadyReported)) {
-    console.error(`rein未完了: ${errorMessage(error)}`);
-  }
-  process.exitCode = 1;
+  handleFailure(error, 'rein', 1);
 }

@@ -11,12 +11,11 @@ import { join, resolve } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
 import { probeCases, probeCommand } from './bun-report.ts';
 import { commandRunner } from './command.ts';
-import { matchesAny, readConfig, repoPath } from './config.ts';
+import { isProjectPath, matchesAny, readConfig } from './config.ts';
 import { gitText } from './git.ts';
 import { bunTestCopies, CopyCancelled } from './mutation-copy.ts';
 import {
   assertObject,
-  assertRepoRelativePath,
   errorMessage,
   isRecord,
   isStringArray,
@@ -45,12 +44,7 @@ function readPlan(root: string, path: string | Record<string, unknown>, review: 
     'testとmoduleを指定してください',
   );
   for (const file of [...files, ...fixtures, module]) {
-    assertRepoRelativePath(file);
-    assert(
-      !file.split('/').some((part) => part === '.git' || part === 'node_modules') &&
-        repoPath(root, file) === file,
-      '実ファイルを指定してください: ' + file,
-    );
+    assert(isProjectPath(root, file), '実ファイルを指定してください: ' + file);
   }
   const source = readFileSync(join(root, module), 'utf8');
   assert(Array.isArray(faults) && faults.length, 'faultsに故障を指定してください');
