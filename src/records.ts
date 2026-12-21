@@ -104,6 +104,7 @@ function readDependencyRecords(
       parsed.invalidated === undefined
         ? new Map<string, string>()
         : new Map(Object.entries(stringRecord(parsed.invalidated)));
+    assert(invalidated.keys().every((file) => !entries.has(file)));
     return { kind: 'valid', entries, invalidated };
   } catch {
     return { kind: 'rejected', reason: `${path} の形が不正なため、記録なしとして扱います` };
@@ -453,11 +454,9 @@ export async function openRecords(
         );
       };
       for (const [file, update] of updates) {
-        if (update === 'keepPrevious') {
-          continue;
+        if (update !== 'keepPrevious') {
+          pending.set(file, update === 'dropRecord' ? undefined : savedEntry(file, update));
         }
-        const entry = update === 'dropRecord' ? undefined : savedEntry(file, update);
-        pending.set(file, entry);
       }
       withRecordLock(recordsDirectory(root), () => {
         const latest = readDependencyRecords(root);
@@ -469,6 +468,7 @@ export async function openRecords(
           localSnapshot(latest),
           pending,
           crypto.randomUUID(),
+          borrowed,
         );
         saveRecordFile(root, 'records.json', {
           version: recordsVersion,

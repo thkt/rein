@@ -181,6 +181,8 @@ Bun の`check:affected`は、テストを起動するたびに空の一時ディ
 
 テストは並行して実行できます。Rein は Bun 内蔵の SQLite を使い、`.rein-records/writers.sqlite` で記録の保存順を管理します。依存記録を保存するときは、排他中に最新の記録を読み直します。別の実行が記録した失敗は、その失敗を知らずに始まった実行の成功では消しません。読み込み中の例外で結果が分からなかった場合も、並行した成功で記録を復活させず、次に変更を検査するときにそのテストを選び直します。
 
+全件成功時に記録したパスが1つでも差分から消えたり、読めなくなったりした場合は、その記録による免除を見送ります。パスがすべて残っていれば、内容が同じものを個別に照合します。
+
 全件成功の記録は、入力の確認を開始した順で管理します。新しい実行が全件成功の保存に進むと、それより古い実行は上書きできません。記録ファイルはそれぞれ一時ファイルを書き終えてから置き換えます。強制終了で残った一時ファイルは次回その記録を保存するときに片付けます。
 
 この仕組みは同じ保存手順を使う Rein 同士で有効です。検査中に記録ディレクトリを削除したり、古い版の Rein と同時に書き込んだりしないでください。テスト自身が変更する作業ファイルは共有されるので、互いに干渉するテストには別の worktree を使ってください。
@@ -552,14 +554,15 @@ bun run check
 | 検証方法 | 担当する範囲 | 手元で実行するコマンド |
 | --- | --- | --- |
 | Lean | 任意の集合や履歴に対する定理。テスト選択64通りと検出履歴160通りは Lean が出した期待値と実装を照合する | `bun run check:proofs`（elan が必要） |
+| Z3 | 依存記録の統合と変更検出の論理式を検査し、[契約の索引](docs/invariants.md) と実装ファイルの対応も照合する | `sh scripts/check-contracts.sh`（Z3 が必要） |
 | TLA-ts | 本番の判定関数を有限の入力で探索する。テストの選択と補完、失敗後の再試行、worktree 間の記録再利用、実行中の変更など | `bun run check:tla` |
-| TLA-ts の故障検出 | 全25モデルで実装に計63通りの故障を入れ、指定した不変条件がそれぞれの誤りを検出するか確認する | `bun run check:tla:mutation` |
+| TLA-ts の故障検出 | 全25モデルで実装に計67通りの故障を入れ、指定した不変条件がそれぞれの誤りを検出するか確認する | `bun run check:tla:mutation` |
 | Quint | 依存記録の規則を最大12ステップ、計20,000例で検査する。固定の履歴は Git と Bun で再生する | `bun run check:quint` |
 | fast-check | 変更ファイル、依存関係、全件成功の記録を組み合わせて実装の性質を調べる | `bun test ./tests/selection-properties.test.ts` |
 | Bun Test | 実ファイル、Git、子プロセスを使い、判定関数の呼び出し方や CLI の結果を確認する | `bun run test` |
 | ミューテーションテスト | 指定した実装に故障を入れ、テストが検出できるか調べる | `bun run mutation <モジュール>` |
 
-固定版の CI と同じ検査を手元で行うには、`bun run check`、`bun run check:tla`、`bun run check:tla:mutation`、`bun run check:proofs` を実行します。`check` は静的検査、分類と全テストを実行し、Quint と fast-check も含みます。通常の `bun run mutation` は必要なときに個別に実行します。[モデルの仮定・保証と検査の分担](docs/proofs.md)も参照してください。
+固定版の CI と同じ検査を手元で行うには、`bun run check`、`bun run check:tla`、`bun run check:tla:mutation`、`bun run check:proofs`、`sh scripts/check-contracts.sh` を実行します。`check` は静的検査、分類と全テストを実行し、Quint と fast-check も含みます。通常の `bun run mutation` は必要なときに個別に実行します。[モデルの仮定・保証と検査の分担](docs/proofs.md)も参照してください。
 
 | 置き場所 | 内容 |
 | --- | --- |

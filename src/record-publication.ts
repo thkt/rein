@@ -10,6 +10,7 @@ export function mergeRecords(
   latest: RecordSnapshot,
   updates: Map<string, Entry | undefined>,
   revision: string,
+  borrowed?: ReadonlyMap<string, Entry>,
 ) {
   const entries = new Map(latest.entries);
   const invalidated = new Map(latest.invalidated);
@@ -18,6 +19,9 @@ export function mergeRecords(
     const changed =
       initial.invalidated.get(file) !== latest.invalidated.get(file) ||
       JSON.stringify(current) !== JSON.stringify(initial.entries.get(file));
+    if (changed && next !== undefined && borrowed?.get(file) === next) {
+      continue;
+    }
     if (next === undefined) {
       if (changed && current?.failed) {
         continue;

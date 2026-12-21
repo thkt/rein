@@ -261,12 +261,13 @@ export const suites: Record<string, Suite> = {
   'verified-files': {
     implementation: 'verified',
     faults: [
+      ['onlyMatchingContents', '差分から消えた入力を無視', '!paths.has(path)', 'false'],
       ['onlyMatchingContents', '読取不能を記録', "hash === 'unreadable'", 'false'],
       [
         'onlyMatchingContents',
         'パスだけで免除',
-        'recorded?.[path] === hash',
-        'recorded?.[path] !== undefined',
+        'recorded[path] === hash',
+        'recorded[path] !== undefined',
       ],
     ],
   },
@@ -275,6 +276,8 @@ export const suites: Record<string, Suite> = {
     faults: [
       ['requiredFiles', '一部の報告だけで完了', 'selected.every', 'selected.some'],
       ['successfulTests', 'skip混在を常に許可', 'allowSkipped || passed === total', 'true'],
+      ['numericCountsOnly', '総数を超える成功を許可', 'passed > total', 'false'],
+      ['numericCountsOnly', '小数の件数を許可', 'Number.isSafeInteger(value)', 'true'],
       ['numericCountsOnly', '文字列の成功を許可', 'success === true', 'Boolean(success)'],
     ],
   },
@@ -309,6 +312,12 @@ export const suites: Record<string, Suite> = {
         'preserveConcurrentResults',
         '無効化IDを比較しない',
         'initial.invalidated.get(file) !== latest.invalidated.get(file)',
+        'false',
+      ],
+      [
+        'preserveConcurrentResults',
+        '借用した失敗で上書きする',
+        'borrowed?.get(file) === next',
         'false',
       ],
       ['preserveConcurrentResults', '無効化IDを残さない', 'invalidated.set(file, revision);', ''],

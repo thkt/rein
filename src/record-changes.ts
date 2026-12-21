@@ -15,20 +15,15 @@ export function changedDuringRun(
   dirname: (path: string) => string,
 ): (key: string) => boolean {
   const changed = new Set<string>();
-  before.forEach((hash, path) => {
-    if (after.get(path) !== hash) {
-      changed.add(path);
-    }
-  });
-  after.forEach((_, path) => {
-    if (!before.has(path)) {
-      changed.add(path);
-    }
-  });
   const affectedAncestors = new Set<string>();
-  for (const path of changed) {
+  const added = after.keys().filter((path) => !before.has(path));
+  for (const path of Iterator.concat(before.keys(), added)) {
     const was = before.get(path);
     const now = after.get(path);
+    if (was === now) {
+      continue;
+    }
+    changed.add(path);
     const contentEditOnly =
       was !== undefined && now !== undefined && was !== 'missing' && now !== 'missing';
     if (contentEditOnly) {

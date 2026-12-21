@@ -53,10 +53,12 @@ export function onlyMatchingContents() {
     sameBasis ? 'old' : 'new',
   );
   const unchanged = unchangedFiles(snapshot(currentA, currentB), matches ? saved : undefined);
+  const intact =
+    sameBasis && (!known(savedA) || known(currentA)) && (!known(savedB) || known(currentB));
   return (
     Object.hasOwn(saved, 'a') === known(savedA) &&
     Object.hasOwn(saved, 'b') === known(savedB) &&
-    unchanged.has('a') === (sameBasis && known(currentA) && currentA === savedA) &&
-    unchanged.has('b') === (sameBasis && known(currentB) && currentB === savedB)
+    unchanged.has('a') === (intact && known(currentA) && currentA === savedA) &&
+    unchanged.has('b') === (intact && known(currentB) && currentB === savedB)
   );
 }

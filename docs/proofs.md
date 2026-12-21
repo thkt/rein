@@ -1,5 +1,7 @@
 # モデルの結論を実装に当てはめる条件
 
+[全実装の契約と検証範囲](invariants.md) から各経路の不変条件と反例を確認できる。
+
 ## 検証の分担
 
 | 対象 | 一般的な性質・比較用の期待値 | 実装の検査 |
@@ -45,16 +47,16 @@
 | [Bun の補完実行](../models/bun-execution.tla.ts) · [実行計画](../src/bun-execution.ts) | quality 3件。部分選択時は `--changed` の実行結果を [fileUpdate](../src/record-update.ts) に渡す。選択済みで未実行のテストだけを補完し、すでに実行したものは重ねて選ばない。全件選択と再試行では対象を直接実行する。 | 選択集合と Bun が実行した集合は代表例を与える。最初の実行が正常に完了した場合を扱う。実際の起動と JUnit の読み取りは [batch](../tests/batch.test.ts)、results |
 | [Vitest の依存関係](../models/vitest-reach.tla.ts) · [到達先の統合](../src/vitest-reach.ts) | quality 2件と assurance 1件。import、依存記録、記録のない quality、対象外のディレクトリから届く quality を合わせる。どの入力でもグラフに現れる assurance だけでは、変更を検査から除外する根拠にしない。 | Vitest への問い合わせ、パスの正規化、全件への切り替えは [vitest-selection](../tests/vitest-selection.test.ts)。対象外のディレクトリからの到達例は import に限定し、実際の接続は [subdirectory](../tests/subdirectory.test.ts) で確認する。複数の assurance が混在する場合は vitest-selection で確認する。 |
 | [失敗後の再試行](../models/retry.tla.ts) · [記録の更新](../src/record-update.ts) | quality 2件で通常実行・再試行・audit を繰り返し、失敗の印から次回の実行対象を決める。失敗したときは以前の入力も残す。通常実行と結果が確定した再試行だけで保存処理に進む。結果未確定の再試行、audit、再試行を兼ねる audit は保存せず失敗の印を変えない。通常実行で結果が未確定なら更新対象の失敗の印を消す。 | 入力が安定し照合できる場合を扱う。記録なしと成功記録は区別しない。未確定の記録を採用しないことは [record-update](../models/record-update.tla.ts) で確認する。変更なしでの再試行の開始条件、報告の欠落、全件 skip、実ファイルへの保存は [recovery](../tests/recovery.test.ts)、results、record-safety |
-| [依存記録の同時保存](../models/concurrent-records.tla.ts) · [統合](../src/record-publication.ts) | 2テスト。開始時と保存時の記録を、なし・成功・失敗2回・無効化2回で表す。別ファイルの更新を保ち、同じテストの競合では新しい失敗を残す。読み込み例外などで結果が確定しなければ、並行した成功より無効化を優先する。 | 保存時の読み直しと統合は排他下で行うと仮定。CLI を重ねる例と2プロセスの同時保存は [record-concurrency](../tests/record-concurrency.test.ts) |
+| [依存記録の同時保存](../models/concurrent-records.tla.ts) · [統合](../src/record-publication.ts) | 2テスト。開始時と保存時の記録を、なし・成功・失敗2回・無効化2回で表す。別ファイルの更新を保ち、同じテストの競合では新しい失敗を残す。借用した失敗は、競合した手元の結果に優先しない。読み込み例外などで結果が確定しなければ、並行した成功より無効化を優先する。 | 保存時の読み直しと統合は排他下で行うと仮定。CLI を重ねる例と2プロセスの同時保存は [record-concurrency](../tests/record-concurrency.test.ts) |
 | [全件成功の並行保存](../models/concurrent-verified.tla.ts) · [順序判定](../src/record-publication.ts) | 2実行の保存順の確保、置換、中断を並べ替える。新しい実行が保存順を確保したら古い実行は置換できない。 | 番号の発行と各排他区間を分割不能と仮定。SQLite のロックとファイルの置換は [record-lock](../src/record-lock.ts)、record-concurrency |
 | [記録保存の中断](../models/record-interruption.tla.ts) · [置換](../src/record-publication.ts) | 保存先3状態と一時ファイルの有無。書き込み中・置換直前・直後の例外で、旧版か新版だけが残り再保存できる。 | 例外では finally が動く。SIGKILL は record-concurrency で両方の JSON の置換前後を検査する。停電時の永続性は対象外。 |
 | [worktree 間の再利用](../models/worktree.tla.ts) · [候補選択](../src/record-reuse.ts) | 1テスト、手元と別の worktree 2つ。記録ファイルがない場合か、手元の成功記録の basis が古い場合だけ他を探す。手元の失敗を他の成功で補わない。差分内外の入力を区別して最初に使える候補を選び、候補なしと再利用不可を区別する。 | 各記録の状態を入力とする。worktree の列挙、パスの変換、失敗後の再実行は [worktree-records](../tests/worktree-records.test.ts)、recovery |
 | [実行中の変更](../models/record-changes.tla.ts) · [変更検出](../src/record-changes.ts) | 直下と入れ子の2ファイルについて、前後の記録なし・削除済み・内容2種を比較する。追加・削除でパッケージ外も含む祖先の通常一覧と再帰一覧を無効にする。内容だけの変更はファイルの読取に反映し、一覧を無効にしない。変更した入力を含む保存候補は [checkedEntry](../src/record-update.ts) が拒否する。 | 親ディレクトリの関係は固定。Git の変更パスだけでは親自体の増減を区別できず、一覧が変わらなくても無効にする場合がある。実際の追加・削除は [file-reads](../tests/file-reads.test.ts)、外側の祖先は [record-safety](../tests/record-safety.test.ts)。前後の観測の間に変更して元に戻した場合や、Git に現れない空ディレクトリだけを実行中に追加・削除した場合は対象外。 |
-| [全件成功のファイル別照合](../models/verified-files.tla.ts) · [保存と照合](../src/verified.ts) | 2ファイルの保存時と現在の状態を各5通りとする。basis が一致し、同じパスで同じ内容またはともに削除済みの場合だけ確認済みにする。記録なしと読取不能は免除しない。 | 比較元と形式は固定。実ファイルの変更・復元、循環 symlink での読取失敗は [record-safety](../tests/record-safety.test.ts)。比較元と形式は verified モデルで確認する。 |
+| [全件成功のファイル別照合](../models/verified-files.tla.ts) · [保存と照合](../src/verified.ts) | 2ファイルの保存時と現在の状態を各5通りとする。保存済みの全キーが現在も読取可能な差分に残り、basis が一致し、同じパスで同じ内容またはともに削除済みの場合だけ確認済みにする。記録なしと読取不能は免除しない。 | 比較元と形式は固定。実ファイルの変更・復元、循環 symlink での読取失敗は [record-safety](../tests/record-safety.test.ts)。比較元と形式は verified モデルで確認する。 |
 | [依存記録](../models/records.tla.ts) · [判定](../src/record-reuse.ts) | 実行条件の要約値（basis）と入力2件。basis が一致し、差分外の入力がすべて読めて保存時と一致する場合だけ候補を使う。差分内の入力はテスト選択側で扱う。 | 入力の記録漏れ、候補の探索順、実際のハッシュ計算は selection-fault、record-safety、worktree-records |
 | [編集の復元](../models/rollback.tla.ts) · [判定](../src/edit-policy.ts) | 1ファイルの作成・変更・削除後に、外部編集や削除を挟む。例外または終了コード1なら適用後の内容と一致する場合だけ元に戻す。終了コード0・未設定では変更を残す。外部編集で内容が変わったときは上書きしない。 | 複数ファイルの復元順、競合の通知、権限やパスの検査は improve、recovery。内容確認と書き込みの間の競合は保証しない |
 | [Bun の実行結果](../models/batch.tla.ts) · [判定](../src/batch-policy.ts) | 候補2件。終了0では、JUnit に載ったファイルと読込記録の集合が一致し、通常実行では候補がすべて揃うことを要求する。`--changed` で JUnit がないときは終了0・読込0件・対象なしの通知が揃った場合だけ空の結果を認める。非ゼロ終了では失敗の根拠がある報告を区別する。 | 候補外ファイルは判定前に [readBunReport](../src/bun-report.ts) が拒否する。JUnit の解析、候補外の拒否、全件 skip の扱い、通知の文字列は [results](../tests/results.test.ts)、batch |
-| [Vitest の実行結果](../models/vitest.tla.ts) · [判定](../src/vitest-policy.ts) | quality 2件から1〜2件を選ぶ。選択したファイルがすべて報告され、候補外が混じらないことを要求する。成功件数が0なら skip 許可時も拒否する。成功と skip の混在、件数の欠落や文字列も調べる。 | Vitest の起動、JSON の解析、ファイル名の正規化は [vitest-results](../tests/vitest-results.test.ts)、vitest-selection。終了0で success が false の報告と候補外ファイルの混入は判定関数のみ検査する。 |
+| [Vitest の実行結果](../models/vitest.tla.ts) · [判定](../src/vitest-policy.ts) | quality 2件から1〜2件を選ぶ。選択したファイルがすべて報告され、候補外が混じらないことを要求する。成功件数が0なら skip 許可時も拒否する。成功と skip の混在、欠落、文字列、小数、総数を超える成功数、安全な整数の上限超過も調べる。 | Vitest の起動、JSON の解析、ファイル名の正規化は [vitest-results](../tests/vitest-results.test.ts)、vitest-selection。終了0で success が false の報告と候補外ファイルの混入は判定関数のみ検査する。 |
 | [子プロセスの終了](../models/command.tla.ts) · [判定](../src/command-policy.ts) | 終了コード0・1・79と信号4種。監視失敗を優先し、取消を時間切れとして扱わない。失敗を許容する場合も SIGINT・SIGTERM・SIGHUP は取消として扱う。監視経由の79は診断済みとする。 | 起動エラー、実際の信号配送、監視プロセスからの終了報告の受信は [command-result](../tests/command-result.test.ts)、command-interruption。終了報告が届かない場合の拒否は未確認。 |
 | [setup verify](../models/setup-verify.tla.ts) · [照合](../src/setup-verification.ts) | 1つの script の実行記録を0〜2件とする。旧方式の記録がなく、現行の記録が1件以上あり、すべての Rein と Bun のパス・Bun の版が一致するときだけ受理する。項目の欠落、余分な項目、異なるキーも拒否する。 | script の終了コード、対象 package と操作に対応する記録の探索、実ファイルの読み取りは [cli](../tests/cli.test.ts) |
 | [依存記録の更新](../models/record-update.tla.ts) · [判定](../src/record-update.ts) | 入力2件。実行結果が確定し、変更を確認でき、両入力が変わらず、ハッシュを読めて追加の照合も通る場合だけ新しい記録を採用する。失敗が確定した場合は失敗の印を保つ。 | 変更の検出、以前の記録を残すか削除するかの指定、実ファイルへの書き込みは recording、record-safety、file-reads |
@@ -66,7 +68,7 @@
 
 ## TLA-ts モデルの故障検出
 
-`bun run check:tla:mutation` は全25モデルを対象に、[故障一覧](../scripts/tla-faults.ts) に定めた63件を調べる。例えば、再試行でテストが失敗したときに以前の入力を捨てる故障は `preserveInputs`、結果の報告がない初回実行を失敗として記録する故障は `missingResult` で検出する。
+`bun run check:tla:mutation` は全25モデルを対象に、[故障一覧](../scripts/tla-faults.ts) に定めた67件を調べる。例えば、再試行でテストが失敗したときに以前の入力を捨てる故障は `preserveInputs`、結果の報告がない初回実行を失敗として記録する故障は `missingResult` で検出する。
 
 [検査スクリプト](../scripts/check-tla-mutation.ts) はモデルごとに一時ディレクトリへモデルと実装をコピーし、最大3モデルを並列に調べる。無変更で探索が成功した後、毎回元の実装の1箇所だけを変える。終了コード12で、指定した不変条件の違反が初期状態かその後の遷移で報告された場合だけ検出とする。
 
@@ -74,10 +76,45 @@
 
 モデルと故障一覧の不一致、故障の未登録、置換対象の欠落や重複、構文エラー、別の不変条件だけの違反、見逃しは検査を失敗させる。モデルを追加したら故障と期待する不変条件を登録し、実装の書き方を変えたら置換箇所を見直す。通常の `mutator` は Bun Test や Vitest の検出力を調べる。ここで確認できるのは、指定した故障に対する各モデルの検出力に限る。
 
+## 依存記録の状態遷移
+
+[読み込み](../src/records.ts)で、同じテストが `tests` と `invalidated` の両方にあるファイルは全体を拒否する。以前は正常な記録に無効化の印を足すと、そのテストを省略できた。[回帰テスト](../tests/record-safety.test.ts)では実行した3件のうち B に印を足し、A と C だけに絞られず B も実行することを確認する。
+
+```mermaid
+flowchart TD
+  R[記録を読む] -->|形式不正・同じキーが両方にある| X[全件実行の理由にする]
+  R -->|正常| S[キーごとに 未記録・成功・失敗・無効 のいずれか]
+  S --> L[保存時にロック内で最新状態を読む]
+  L -->|更新なし| K[最新を維持]
+  L -->|成功候補| C{開始時と同じか}
+  C -->|はい| P[成功・印を消す]
+  C -->|いいえ| K
+  L -->|借用候補・競合あり| K
+  L -->|今回の失敗または競合のない借用失敗| F[失敗・印を消す]
+  L -->|破棄| D{開始後に変わった失敗か}
+  D -->|はい| K
+  D -->|いいえ| I[記録を消し無効化の印を付ける]
+```
+
+[Z3 のモデル](../proofs/RecordPublication.smt2)は [mergeRecords](../src/record-publication.ts) の処理を任意の1キーに射影する。空のマップは排他的で、読み込み時にも排他性を検査する。更新対象以外は維持され、各更新が排他性を保つため、任意の有限回の更新後も排他的になる。識別子の比較結果は真偽値で与える。JSON の解析や実際の保存順は証明の対象外。実装との対応は [並行保存モデル](../models/concurrent-records.tla.ts)と結合テストで別に調べる。
+
+`z3 proofs/RecordPublication.smt2` の出力を上から順に読む。
+
+| 結果 | 検査した命題・反例 |
+|---|---|
+| sat | 読み込み検査を外すと、別キーの更新後も重複が残る。 |
+| unsat | 排他的な状態から1回の統合で重複を作れない。 |
+| unsat | 更新なしで状態が変わる、競合した失敗が成功・無効になる、今回の失敗候補が失敗にならない、競合した成功候補が最新状態を変える、のいずれも起こらない。 |
+| sat | 未記録で開始し、別実行の無効化後に印が消失すると、未記録に戻り遅れた成功を採用できる。消失後の状態を入力とした反例で、消失そのものをモデルは生成しない。 |
+| unsat | 借用した失敗は競合時に最新の記録や無効化の印を変更できない。修正前は失敗の出所を区別せず、手元の成功を上書きできた。 |
+| unsat | [変更検出](../src/record-changes.ts)の旧実装と新実装で、変更集合への所属が異なるキーはない。マップにキーがない状態と値が `missing` の状態を区別する。祖先への伝播は TLA-ts で検査する。 |
+
+保存時に借用したオブジェクトと同じ参照が残っていれば借用とみなす。今回の観測から生成した候補は新しいオブジェクトになる。この対応は [実際の worktree を使ったテスト](../tests/record-concurrency.test.ts) で確認する。
+
 ## 同時保存と中断の境界
 
 - [依存記録の保存](../src/records.ts) は更新候補を準備した後、SQLite の即時トランザクション内で最新の JSON を読み、統合して置き換える。入力のハッシュ計算やテストの実行は排他区間に含めない。失敗には毎回異なる識別子を付ける。同じ入力での再失敗と前の失敗を区別するためで、入力の照合には使わない。
-- 読み込み例外などで記録を破棄するときは、元の記録がない場合も `invalidated` にファイル別の識別子を残す。これを観測せずに始まった実行は成功を上書きできない。次にそのファイルの確定結果を採用すると印を消す。無効化は失敗の確定とは異なり、差分なしで再試行する根拠にはしない。
+- 読み込み例外などで記録を破棄するときは、元の記録がない場合も `invalidated` にファイル別の識別子を残す。印が残る間、これを観測せずに始まった実行の成功は採用しない。ファイル削除や不正な記録の再構築などで印を失うと、この保証も失う。借用を含め、そのファイルの成功または失敗を採用すると印を消す。無効化は失敗の確定とは異なり、差分なしで再試行する根拠にはしない。
 - [保存順の管理](../src/record-lock.ts) は全件確認用の入力を読む前に番号を発行する。全件成功時には保存する番号を先に確定し、次の排他区間で番号を再確認してから JSON を置き換える。間で強制終了すると以前の JSON が残り、より古い番号の保存も見送る。部分実行やテスト失敗では番号を発行しても保存順は確定しない。audit では発行しない。
 - 排他待ちには10秒の上限を設定する。依存記録の保存エラーは検査を失敗させ、全件確認の記録だけを保存できなければ警告を出す。SQLite が破損を報告した場合は退避手順を示す。整合性の全件検査は行わないため、部分実行で使わない領域の破損には警告が出ないことがある。SQLite のファイルロックと同一ディレクトリの rename が有効で、全実行が同じ管理ファイルを使うことを仮定する。2つの JSON は個別に置き換えるため、両方をまとめた原子性は保証しない。
 

@@ -13,24 +13,14 @@ import {
   run,
   type Fixture,
 } from './support/rein-batch.ts';
-import { git } from './support/runner-affected.ts';
+import { git, recordChanges } from './support/runner-affected.ts';
 import { waitFor } from './support/rein-cancellation.ts';
 import { expectSuccess, expectFailure } from './support/command-exit.ts';
 import { useDefaultTimeout } from './support/default-timeout.ts';
 
 useDefaultTimeout();
 
-function changes(f: Fixture) {
-  return {
-    gitRootPath: f.repo,
-    mergeBaseCommit: git(f.repo, 'rev-parse', 'HEAD'),
-    changedInRootAndAncestorLockfiles: ['input.txt'],
-    otherChangedOutsideRoot: [],
-    untracked: [],
-    changedAncestorLockfiles: [],
-    existingAncestorLockfiles: [],
-  };
-}
+const changes = (f: Fixture) => recordChanges(f, ['input.txt']);
 
 async function overlap(
   f: Fixture,
@@ -115,6 +105,23 @@ test('同じテストの失敗を遅れた成功で消さず、その後の再�
     expect(localFailedQuality(f.repo, ['a'])).toEqual(['a']);
     await (await open()).save(update(false), true);
     expect(localFailedQuality(f.repo, ['a'])).toEqual([]);
+  });
+});
+
+test('借用した失敗は別の実行で確定した手元の成功を上書きしない', async () => {
+  await fixture({ 'input.txt': 'one' }, async (f) => {
+    const second = { ...f, repo: join(f.repo, '..', 'second') };
+    git(f.repo, 'worktree', 'add', '--detach', second.repo);
+    const open = (tree = second) =>
+      openRecords(tree.repo, recordChanges(tree, []), ['a'], undefined);
+    await (await open(f)).save(update(true), true);
+    const slow = await open();
+    expect(slow.failing.has('a')).toBe(true);
+    await (await open()).save(update(false), true);
+    await slow.save(new Map(), true);
+    const latest = await open();
+    expect(latest.previous.has('a')).toBe(true);
+    expect(latest.failing.has('a')).toBe(false);
   });
 });
 
