@@ -667,6 +667,7 @@ export function improve(root: string, args: string[], targetManager: () => Packa
         fileOutsideCheckout(root, count, '--count'),
         fileOutsideCheckout(root, items, '--items'),
         file,
+        approve,
       );
       if (result.approval === undefined) {
         process.exitCode = 1;
@@ -675,7 +676,6 @@ export function improve(root: string, args: string[], targetManager: () => Packa
       if (approve === undefined) {
         return result;
       }
-      assert(approve === result.approval, '検証結果が変わりました。適用を保留します');
       return applyLint(
         root,
         manager,

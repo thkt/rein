@@ -357,7 +357,50 @@ test('local lintはGitの各版と許容例を実行し、検証した規則だ�
       expect(existsSync(target)).toBe(false);
       expect(await readFile(join(f.repo, 'other.txt'), 'utf8')).toContain('retained');
       await setScript(f, 'check:feedback', 'ast-grep scan');
+      const ignore = join(f.repo, 'ast-grep/rules/.ignore');
+      const other = join(f.repo, 'ast-grep/rules/other.yml');
+      const substitute = after.replace('bad()', 'missing()');
+      await writeFile(ignore, 'no-bad.yml\n');
+      expectFailure(apply());
+      expect(existsSync(target)).toBe(false);
+      await writeFile(other, substitute);
+      expect(expectFailure(apply()).stderr).toContain('規則ID no-bad');
+      expect(existsSync(target)).toBe(false);
+      expect(await readFile(other, 'utf8')).toBe(substitute);
+      await unlink(ignore);
+      await writeFile(other, substitute.replace('no-bad', 'no-bad-extra'));
       expect(parsed(expectSuccess(apply()).stdout).applied).toBe(true);
+      expect(await readFile(target, 'utf8')).toBe(after);
+
+      await mkdir(join(f.repo, 'extra/nested'), { recursive: true });
+      await writeFile(projectFile, 'ruleDirs: [ast-grep/rules, extra]\n');
+      const alternate = join(f.repo, 'extra/nested/rules.yaml');
+      let before = after;
+      for (const id of ['no-bad', 'no-bad2', '001']) {
+        const updated = after.replace('no-bad', JSON.stringify(id)) + 'message: updated\n';
+        await writeFile(items, JSON.stringify({ ...plan, rule: id }));
+        await writeFile(edits, JSON.stringify([{ path, before, after: updated }]));
+        const update = parsed(expectSuccess(check()).stdout);
+        const approve = () => check('--approve', String(update.approval));
+        const shadow =
+          substitute.replace('no-bad', 'first') + '---\n' + substitute.replace('no-bad', id);
+        await writeFile(ignore, 'no-bad.yml\n');
+        await writeFile(alternate, shadow);
+        expect(expectFailure(approve()).stderr).toContain('規則ID ' + id);
+        expect(await readFile(target, 'utf8')).toBe(before);
+        expect(await readFile(alternate, 'utf8')).toBe(shadow);
+        await unlink(ignore);
+        await writeFile(alternate, substitute.replace('no-bad', '123') + '---\n');
+        expectSuccess(approve());
+        expect(await readFile(target, 'utf8')).toBe(updated);
+        before = updated;
+      }
+
+      await writeFile(target, 'id: [');
+      await writeFile(items, JSON.stringify(plan));
+      await writeFile(edits, JSON.stringify([{ path, before: 'id: [', after }]));
+      const repair = parsed(expectSuccess(check()).stdout);
+      expectSuccess(check('--approve', String(repair.approval)));
       expect(await readFile(target, 'utf8')).toBe(after);
     },
   );
