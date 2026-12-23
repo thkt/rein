@@ -1,4 +1,4 @@
-# ![rein](docs/rein.svg)
+# ![rein](.github/rein.svg)
 
 rein は JavaScript / TypeScript プロジェクト向けの CLI と、Claude Code、Codex、agy 用のプラグインです。
 
@@ -509,7 +509,7 @@ bun run check
 
 CI では固定版と最新版の両方で依存関係をインストールします。`bun --revision` が一致するときは、固定版の `checks` で型検査・分類・全テストを実行し、`checks-latest` での重複実行を省きます。バージョン番号が同じでもリビジョンが異なれば両方で実行します。
 
-[実行経路と反例](docs/invariants.md)と[モデルの適用範囲](docs/proofs.md)を参照してください。Lean の証明はモデルの仮定に依存します。[有限モデル](models/)や[実装テスト](tests/)で調べていない入力、外部ツールの挙動や並行実行までは保証しません。
+[Lean と Z3](proofs/) で確かめる性質は、モデルが置いた前提のもとで成り立ちます。[有限モデル](models/)と[実装テスト](tests/)では、テストの選択漏れや並行保存による失敗記録の消失などを検査します。Git が列挙しない入力、観測の間に変更して元に戻したファイル、検査していない操作の組み合わせまでは保証しません。
 
 thkt/dotagents の`5d572fc36408`から移しました。それ以前の履歴は thkt/dotagents にあります。
 
