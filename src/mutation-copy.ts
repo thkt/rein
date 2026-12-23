@@ -7,7 +7,7 @@ import {
   cpSync,
   lstatSync,
   mkdirSync,
-  mkdtempSync,
+  mkdtempDisposableSync,
   readdirSync,
   readFileSync,
   realpathSync,
@@ -360,26 +360,23 @@ function projectCopies(
   const head = readHead(root, env);
   const relativeRoot = relative(head.top, realpathSync(root));
   async function withCopy<T>(body: (copy: Copy) => Promise<T>) {
-    const temp = realpathSync(mkdtempSync(join(tmpdir(), 'rein-mutation-')));
+    using directory = mkdtempDisposableSync(join(tmpdir(), 'rein-mutation-'));
+    const temp = realpathSync(directory.path);
+    const copyTop = join(temp, 'repo');
     try {
-      const copyTop = join(temp, 'repo');
-      try {
-        await makeCopy(head, copyTop, env);
-      } catch (error) {
-        assertNotCancelled?.();
-        throw new Unobserved(`写しを作れません（${errorMessage(error)}）`);
-      }
+      await makeCopy(head, copyTop, env);
+    } catch (error) {
       assertNotCancelled?.();
-      const temporary = join(temp, 'tmp');
-      mkdirSync(temporary);
-      return await body({
-        root: join(copyTop, relativeRoot),
-        report: join(temp, report),
-        env: withTemporaryDirectory(env, temporary),
-      });
-    } finally {
-      rmSync(temp, { recursive: true, force: true });
+      throw new Unobserved(`写しを作れません（${errorMessage(error)}）`);
     }
+    assertNotCancelled?.();
+    const temporary = join(temp, 'tmp');
+    mkdirSync(temporary);
+    return await body({
+      root: join(copyTop, relativeRoot),
+      report: join(temp, report),
+      env: withTemporaryDirectory(env, temporary),
+    });
   }
 
   return { withCopy, commit: head.commit };

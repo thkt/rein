@@ -1,5 +1,12 @@
 import assert from 'node:assert/strict';
-import { mkdtempSync, readFileSync, rmSync, writeFileSync, existsSync, mkdirSync } from 'node:fs';
+import {
+  mkdtempDisposableSync,
+  mkdtempSync,
+  readFileSync,
+  writeFileSync,
+  existsSync,
+  mkdirSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
@@ -31,7 +38,8 @@ export async function probe(
   if (config.prepare.length) {
     await run(config.prepare, { stdout: 'capture' });
   }
-  const dir = mkdtempSync(join(tmpdir(), 'rein-probe-'));
+  using directory = mkdtempDisposableSync(join(tmpdir(), 'rein-probe-'));
+  const dir = directory.path;
   function writePreload(target: ProbeTarget, log: string, preload: string) {
     const recorder = new URL('./record-modules.ts', import.meta.url).href;
     if (target.fault === 'value') {
@@ -107,38 +115,34 @@ export async function probe(
     }
     return { failed, isolated, hits: trace.length };
   }
-  try {
-    if (line !== undefined && fault !== undefined) {
-      const { tests } = await execute();
-      const result = await check(tests, { fault, site: line });
-      if (before) {
-        assert(
-          isDeepStrictEqual(before.tests, tests) &&
-            isDeepStrictEqual(before.failed, result.failed) &&
-            isDeepStrictEqual(before.isolated, result.isolated),
-          '故障の検出結果が変わりました: ' + JSON.stringify(result),
-        );
-      }
-      return { request, tests, ...result };
-    }
-    const { tests, trace } = await execute({ fault: 'observe' });
-    const targets = probeTargets(trace, fault);
-    const previous = before && previousChecks(before, targets);
-    const checks = await Array.fromAsync(targets, async (target) => ({
-      ...target,
-      ...(await check(tests, target)),
-    }));
-    if (previous) {
+  if (line !== undefined && fault !== undefined) {
+    const { tests } = await execute();
+    const result = await check(tests, { fault, site: line });
+    if (before) {
       assert(
-        isDeepStrictEqual(previous.tests, tests) &&
-          isDeepStrictEqual(previous.results, outcomes(checks)),
-        '故障の検出結果が変わりました: ' + JSON.stringify(checks),
+        isDeepStrictEqual(before.tests, tests) &&
+          isDeepStrictEqual(before.failed, result.failed) &&
+          isDeepStrictEqual(before.isolated, result.isolated),
+        '故障の検出結果が変わりました: ' + JSON.stringify(result),
       );
     }
-    return { request, tests, checks };
-  } finally {
-    rmSync(dir, { recursive: true, force: true });
+    return { request, tests, ...result };
   }
+  const { tests, trace } = await execute({ fault: 'observe' });
+  const targets = probeTargets(trace, fault);
+  const previous = before && previousChecks(before, targets);
+  const checks = await Array.fromAsync(targets, async (target) => ({
+    ...target,
+    ...(await check(tests, target)),
+  }));
+  if (previous) {
+    assert(
+      isDeepStrictEqual(previous.tests, tests) &&
+        isDeepStrictEqual(previous.results, outcomes(checks)),
+      '故障の検出結果が変わりました: ' + JSON.stringify(checks),
+    );
+  }
+  return { request, tests, checks };
 }
 
 function probeTargets(trace: string, fault: ProbeFault | undefined) {

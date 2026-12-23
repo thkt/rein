@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { mkdtemp, rm } from 'node:fs/promises';
+import { mkdtempDisposable } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { classification } from './classification.ts';
@@ -42,44 +42,40 @@ export async function unreadInputs(root: string, run: Run) {
     return candidates.filter((path) => !read.has(path));
   }
   const { cli } = vitestPackage(root);
-  const dir = await mkdtemp(join(tmpdir(), 'rein-unread-'));
-  try {
-    return candidates.filter((path, index) => {
-      const report = join(dir, `${index}.json`);
-      const args = [
-        cli,
-        'related',
-        path,
-        '--run',
-        '--passWithNoTests',
-        '-t',
-        testNameNoTestHas,
-        ...config.testArgs,
-        '--reporter=json',
-        `--outputFile=${report}`,
-      ];
-      const result = spawnSync('node', args, {
-        cwd: root,
-        encoding: 'utf8',
-        maxBuffer: outputLimit,
-      });
-      assert(!result.error, `nodeを起動できません: ${errorMessage(result.error)}`);
-      const output = `${result.stdout}${result.stderr}`;
-      assert(
-        result.status === 0,
-        `vitest related ${path}が終了${result.status ?? 'シグナル'}で終わりました\n${output}`,
-      );
-      const written = existingText(report);
-      assert(written !== undefined, `vitest related ${path}が結果を書きませんでした\n${output}`);
-      const related: unknown = JSON.parse(written);
-      assertObject(related);
-      assert(
-        Array.isArray(related.testResults),
-        `vitest related ${path}の結果にファイルの一覧がありません`,
-      );
-      return related.testResults.length === 0;
+  await using directory = await mkdtempDisposable(join(tmpdir(), 'rein-unread-'));
+  return candidates.filter((path, index) => {
+    const report = join(directory.path, `${index}.json`);
+    const args = [
+      cli,
+      'related',
+      path,
+      '--run',
+      '--passWithNoTests',
+      '-t',
+      testNameNoTestHas,
+      ...config.testArgs,
+      '--reporter=json',
+      `--outputFile=${report}`,
+    ];
+    const result = spawnSync('node', args, {
+      cwd: root,
+      encoding: 'utf8',
+      maxBuffer: outputLimit,
     });
-  } finally {
-    await rm(dir, { recursive: true, force: true });
-  }
+    assert(!result.error, `nodeを起動できません: ${errorMessage(result.error)}`);
+    const output = `${result.stdout}${result.stderr}`;
+    assert(
+      result.status === 0,
+      `vitest related ${path}が終了${result.status ?? 'シグナル'}で終わりました\n${output}`,
+    );
+    const written = existingText(report);
+    assert(written !== undefined, `vitest related ${path}が結果を書きませんでした\n${output}`);
+    const related: unknown = JSON.parse(written);
+    assertObject(related);
+    assert(
+      Array.isArray(related.testResults),
+      `vitest related ${path}の結果にファイルの一覧がありません`,
+    );
+    return related.testResults.length === 0;
+  });
 }

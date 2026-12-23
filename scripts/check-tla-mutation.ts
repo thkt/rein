@@ -3,10 +3,9 @@ import {
   copyFileSync,
   cpSync,
   mkdirSync,
-  mkdtempSync,
+  mkdtempDisposableSync,
   readdirSync,
   readFileSync,
-  rmSync,
   writeFileSync,
 } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -64,35 +63,32 @@ async function runSuite(name: string, suite: (typeof suites)[string]) {
   const model = `models/${name}.tla.ts`;
   const implementation = `src/${suite.implementation}.ts`;
   const original = readFileSync(join(root, implementation), 'utf8');
-  const directory = mkdtempSync(join(tmpdir(), 'rein-tla-mutation-'));
-  try {
-    cpSync(join(root, 'src'), join(directory, 'src'), { recursive: true });
-    mkdirSync(join(directory, 'models'));
-    copyFileSync(join(root, model), join(directory, model));
-    assert(suite.faults.length > 0, `${model} の故障がありません`);
-    await check(directory, model);
-    for (const [
-      invariant,
-      description,
-      before,
-      after,
-      continueAfterViolation = false,
-    ] of suite.faults) {
-      assert.equal(
-        original.split(before).length,
-        2,
-        `${name} ${description} の置換対象が一意ではありません。 ${implementation} を確認してください`,
-      );
-      writeFileSync(
-        join(directory, implementation),
-        original.replace(before, () => after),
-      );
-      // oxlint-disable-next-line no-await-in-loop
-      await check(directory, model, { name: description, invariant, continueAfterViolation });
-      console.log(`${name} 検出　${description}`);
-    }
-  } finally {
-    rmSync(directory, { recursive: true, force: true });
+  using temporary = mkdtempDisposableSync(join(tmpdir(), 'rein-tla-mutation-'));
+  const directory = temporary.path;
+  cpSync(join(root, 'src'), join(directory, 'src'), { recursive: true });
+  mkdirSync(join(directory, 'models'));
+  copyFileSync(join(root, model), join(directory, model));
+  assert(suite.faults.length > 0, `${model} の故障がありません`);
+  await check(directory, model);
+  for (const [
+    invariant,
+    description,
+    before,
+    after,
+    continueAfterViolation = false,
+  ] of suite.faults) {
+    assert.equal(
+      original.split(before).length,
+      2,
+      `${name} ${description} の置換対象が一意ではありません。 ${implementation} を確認してください`,
+    );
+    writeFileSync(
+      join(directory, implementation),
+      original.replace(before, () => after),
+    );
+    // oxlint-disable-next-line no-await-in-loop
+    await check(directory, model, { name: description, invariant, continueAfterViolation });
+    console.log(`${name} 検出　${description}`);
   }
 }
 
