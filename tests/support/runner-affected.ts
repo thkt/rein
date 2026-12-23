@@ -1,7 +1,7 @@
 import { afterAll, expect } from 'bun:test';
 import { spawnSync } from 'node:child_process';
-import { existsSync } from 'node:fs';
-import { appendFile, cp, mkdir, mkdtemp, realpath, rm, writeFile } from 'node:fs/promises';
+import { cpSync, existsSync } from 'node:fs';
+import { appendFile, mkdir, mkdtemp, realpath, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 
@@ -89,7 +89,7 @@ export function bunFailedLine(name: string) {
 
 type RemoveFixture = (root: string) => Promise<void>;
 
-export function fixture(
+export function fileFixture(
   files: Record<string, string>,
   run: (fixture: Fixture) => Promise<void>,
   remove?: RemoveFixture,
@@ -100,16 +100,34 @@ export function fixture(
       await mkdir(dirname(join(repo, name)), { recursive: true });
       await writeFile(join(repo, name), body);
     }
-    git(repo, 'init', '-b', 'main');
-    await appendFile(
-      join(repo, '.git/config'),
-      '\n[maintenance]\n\tauto = false\n[gc]\n\tauto = 0\n',
-    );
-    git(repo, 'add', '-A');
-    git(repo, 'commit', '-m', 'base');
     await run(f);
   }, remove);
 }
+
+export const checkoutFixture: typeof fileFixture = (files, run, remove) =>
+  fileFixture(
+    files,
+    async (f) => {
+      git(f.repo, 'init', '-b', 'main');
+      await run(f);
+    },
+    remove,
+  );
+
+export const fixture: typeof fileFixture = (files, run, remove) =>
+  checkoutFixture(
+    files,
+    async (f) => {
+      const { repo } = f;
+      await appendFile(
+        join(repo, '.git/config'),
+        '\n[maintenance]\n\tauto = false\n[gc]\n\tauto = 0\n',
+      );
+      commitFixture(repo, 'base');
+      await run(f);
+    },
+    remove,
+  );
 
 export function reusableFixture(create: typeof fixture, files: Record<string, string>) {
   let template: string;
@@ -125,11 +143,11 @@ export function reusableFixture(create: typeof fixture, files: Record<string, st
   return async (body: (f: Fixture) => Promise<void>) => {
     prepared ??= create(files, async (f) => {
       template = await mkdtemp(join(tmpdir(), 'rein-template-'));
-      await cp(f.repo, template, copy);
+      cpSync(f.repo, template, copy);
     });
     await prepared;
     await withFixtureDirectory(async (f) => {
-      await cp(template, f.repo, copy);
+      cpSync(template, f.repo, copy);
       await body(f);
     });
   };

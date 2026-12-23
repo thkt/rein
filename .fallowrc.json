@@ -1,16 +1,16 @@
 {
   "$schema": "./node_modules/fallow/schema.json",
   "entry": [
-    "scripts/lint/fallow.ts",
     "scripts/check-selection.ts",
     "scripts/check-verification.ts",
     "src/setup.ts",
     "src/runtime.ts",
     "src/mutation-preload.ts",
     "src/commit-hook.ts",
-    "src/vitest-graph.ts", "bin/rein", "src/record-modules.ts"
+    "src/vitest-graph.ts",
+    "src/record-modules.ts"
   ],
-  "supportEntry": ["models/*.tla.ts", "scripts/check-tla-mutation.ts"],
+  "supportEntry": ["models/*.tla.ts"],
   "includeEntryExports": true,
   "ignorePatterns": ["skills/**"],
   "ignoreExports": [{ "file": "models/*.tla.ts", "exports": ["*"] }],

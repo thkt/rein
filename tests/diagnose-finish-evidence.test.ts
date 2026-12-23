@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { isRecord } from './support/json.ts';
 import { writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import { files, installedFixture, run } from './support/rein-batch.ts';
+import { files, fixture, run } from './support/rein-batch.ts';
 import { diagnosticExamples, fakeGh } from './support/improve.ts';
 import { expectFailure, expectSuccess } from './support/command-exit.ts';
 import { useDefaultTimeout } from './support/default-timeout.ts';
@@ -11,7 +11,7 @@ import { useDefaultTimeout } from './support/default-timeout.ts';
 useDefaultTimeout();
 
 test('診断で保留理由を返す', async () => {
-  await installedFixture(files, async (f) => {
+  await fixture(files, async (f) => {
     const gh = await fakeGh(f);
     const cli = (...args: string[]) =>
       run(f, [join(import.meta.dir, '../src/runtime.ts'), 'improve', ...args], gh.env);

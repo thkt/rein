@@ -6,7 +6,7 @@
   "exports": "./src/index.ts",
   "packageManager": "bun@1.5.0",
   "scripts": {
-    "test": "bun test --parallel=4 ./tests",
+    "test": "bun test --parallel=6 ./tests",
     "lint": "bun lint --no-script --type-aware --max-warnings=0 models scripts src tests",
     "typecheck": "bun check --no-script --incremental",
     "format": "bun fmt models scripts src tests",
@@ -28,11 +28,11 @@
   },
   "devDependencies": {
     "@ast-grep/cli": "0.51.4",
-    "@mizchi/mutator": "0.5.10",
+    "@mizchi/mutator": "0.5.13",
     "@types/bun": "1.5.0",
     "fallow": "3.59.1",
     "fast-check": "5.0.1",
-    "tla": "0.0.21",
+    "tla": "0.0.22",
     "vitest": "5.1.2"
   },
   "trustedDependencies": [

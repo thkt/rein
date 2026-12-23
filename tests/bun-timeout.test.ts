@@ -1,6 +1,6 @@
 import { expect, test } from 'bun:test';
 import { spawnSync } from 'node:child_process';
-import { envWithoutOuterRecorder, fixture } from './support/runner-affected.ts';
+import { envWithoutOuterRecorder, fileFixture } from './support/runner-affected.ts';
 import { useDefaultTimeout } from './support/default-timeout.ts';
 
 useDefaultTimeout();
@@ -58,7 +58,7 @@ const runs = [[], ['--isolate'], ['--parallel=2']];
 
 for (const mode of runs) {
   test(`テストのファイルの本体が直接か共有のモジュールの関数でsetDefaultTimeoutを呼ぶと、${mode.join(' ') || '1つのprocess'}で3ファイルを並べても、どのファイルのテストもその値で時間切れになり、呼ばないファイルのテストは既定の値で通る`, async () => {
-    await fixture(files, async ({ repo }) => {
+    await fileFixture(files, async ({ repo }) => {
       const result = bunTestIn(repo, [...mode, ...shortFiles, './plain.test.ts']);
       expect(result.failed, result.output).toEqual(shortTests);
       expect(result.passed, result.output).toBe(1);
@@ -72,7 +72,7 @@ for (const { name, args, bunOptions } of [
 ]) {
   for (const mode of runs) {
     test(`${name}を${mode.join(' ') || '1つのprocess'}で渡しても、テストのファイルの本体のsetDefaultTimeoutの値が優先され、3ファイルのテストが時間切れになる`, async () => {
-      await fixture(files, async ({ repo }) => {
+      await fileFixture(files, async ({ repo }) => {
         const result = bunTestIn(repo, [...args, ...mode, ...shortFiles], bunOptions);
         expect(result.failed, result.output).toEqual(shortTests);
       });
@@ -81,7 +81,7 @@ for (const { name, args, bunOptions } of [
 }
 
 test('テストのファイルの本体がsetDefaultTimeout(50)を呼んでも、テストごとに2000を指定したテストは、オプションでも第3引数でも通る', async () => {
-  await fixture(files, async ({ repo }) => {
+  await fileFixture(files, async ({ repo }) => {
     const result = bunTestIn(repo, ['./own.test.ts']);
     expect(result.failed, result.output).toEqual([]);
     expect(result.passed, result.output).toBe(2);
@@ -89,7 +89,7 @@ test('テストのファイルの本体がsetDefaultTimeout(50)を呼んでも�
 });
 
 test('テストのファイルの本体がsetDefaultTimeout(5000)を呼ぶと、--timeout=50を渡しても、300ミリ秒待つbeforeAllが通る', async () => {
-  await fixture(files, async ({ repo }) => {
+  await fileFixture(files, async ({ repo }) => {
     const result = bunTestIn(repo, ['--timeout=50', './hook.test.ts']);
     expect(result.failed, result.output).toEqual([]);
     expect(result.passed, result.output).toBe(1);

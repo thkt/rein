@@ -79,12 +79,12 @@ export function packageScripts(root: string): Record<string, unknown> {
   return isRecord(pkg?.scripts) ? pkg.scripts : {};
 }
 
-export function inspect(root: string) {
+export function inspect(root: string, checkout?: string) {
   const pkg = readObject(join(root, 'package.json'));
   const scripts = stringRecord(pkg.scripts ?? {});
   const devDependencies = stringRecord(pkg.devDependencies ?? {});
   const dependencies = stringRecord(pkg.dependencies ?? {});
-  const top = gitRoot(root);
+  const top = checkout ?? gitRoot(root);
   const manager = detectPackageManager(root, top, pkg.packageManager);
   const inherited = manager.packageManager === null ? undefined : manager.inherited;
   const configFiles = [...new Set([root, top])].flatMap((directory) =>
@@ -126,8 +126,8 @@ export function inspect(root: string) {
 
 export type ManagedInspection = ReturnType<typeof inspectManaged>;
 
-export function inspectManaged(root: string) {
-  const inspected = inspect(root);
+export function inspectManaged(root: string, top: string) {
+  const inspected = inspect(root, top);
   const { manager } = inspected;
   if (manager.packageManager === null) {
     assert.fail(`package managerを選択できません: ${manager.reason}`);

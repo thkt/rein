@@ -12,6 +12,7 @@ import {
   installedFixture,
   run,
 } from './support/rein-batch.ts';
+import { reusableFixture } from './support/runner-affected.ts';
 import { expectFailure, expectSuccess } from './support/command-exit.ts';
 import { useDefaultTimeout } from './support/default-timeout.ts';
 
@@ -257,17 +258,17 @@ test('qualityがassuranceのテストファイルをimportしていても成功�
   );
 });
 
-const importedQualitiesReachedOnlyThroughRecords = {
+const importedQualityFixture = reusableFixture(installedFixture, {
   ...base,
   'src/late.ts': 'export const late = 1;\n',
   'src/deep.ts': 'export const helper = 1;\n',
   'test/helper.test.ts': `${header}export const { helper } = await import('../src/' + (process.env.UNSET ?? 'deep') + '.ts');\ntest('helper', () => expect(helper).toBe(1));\n`,
   'test/user.test.ts': `${header}const { helper } = await import('./' + (process.env.UNSET ?? 'helper') + '.test.ts');\nconst { late } = await import('../src/' + (process.env.UNSET ?? 'late') + '.ts');\ntest('user', () => { console.log('RAN_USER'); expect(helper + late).toBe(2); });\n`,
   'test/plain.test.ts': `${header}test('plain', () => { console.log('RAN_PLAIN'); expect(1).toBe(1); });\n`,
-};
+});
 
 test('qualityが別のqualityのテストファイルをimportしていても、その後に読むモジュールの変更でimportした側を選ぶ', async () => {
-  await installedFixture(importedQualitiesReachedOnlyThroughRecords, async (f) => {
+  await importedQualityFixture(async (f) => {
     await recordEveryQuality(f, 'quality選択: 3');
 
     await writeFile(join(f.repo, 'src/late.ts'), 'export const late = 1;\n// changed\n');
@@ -278,7 +279,7 @@ test('qualityが別のqualityのテストファイルをimportしていても、
 
 for (const path of ['src/deep.ts', 'test/helper.test.ts']) {
   test(`importされたテストファイルが読む${path}の変更で、importされた側とimportした側の両方を選ぶ`, async () => {
-    await installedFixture(importedQualitiesReachedOnlyThroughRecords, async (f) => {
+    await importedQualityFixture(async (f) => {
       await recordEveryQuality(f, 'quality選択: 3');
       await appendFile(join(f.repo, path), '// changed\n');
       const both = expectSuccess(run(f, ['run', 'check:affected']));

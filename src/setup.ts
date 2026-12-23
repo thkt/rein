@@ -269,8 +269,8 @@ async function compareTests(root: string, argv: string[]) {
   }
 }
 
-async function verifyProject(repo: string) {
-  const { packageManager } = inspectManaged(repo);
+async function verifyProject(repo: string, top: string) {
+  const { packageManager } = inspectManaged(repo, top);
   const runtime = executionRuntime();
   const run = commandRunner('rein setup verifyを同じ引数で再実行');
   async function check(script: 'check:classification' | 'check:affected' | 'check:feedback') {
@@ -322,15 +322,15 @@ async function verifyProject(repo: string) {
   return { reinRuntime: runtime, unreadInputs: await unreadInputs(repo, run) };
 }
 
-async function verify(repo: string, codex: boolean) {
+async function verify(repo: string, top: string, codex: boolean) {
   if (!codex || optionalObject(join(repo, '.rein.json'))?.commitHook === false) {
-    console.log(JSON.stringify(await verifyProject(repo), null, 2));
+    console.log(JSON.stringify(await verifyProject(repo, top), null, 2));
     return;
   }
   let project;
   try {
     readConfig(repo);
-    project = { projectPassed: true, ...(await verifyProject(repo)) };
+    project = { projectPassed: true, ...(await verifyProject(repo, top)) };
   } catch (error) {
     project = { projectPassed: false, projectError: errorMessage(error) };
   }
@@ -421,16 +421,19 @@ async function setup() {
   } = Object.fromEntries(values);
   const operations: Record<string, ReturnType<typeof setupOperation>> = {
     inspect: setupOperation((repo) => {
-      const { pkg: _pkg, manager: _manager, ...report } = inspect(repo);
+      const { pkg: _pkg, manager: _manager, ...report } = inspect(repo, top);
       console.log(JSON.stringify({ ...report, reinRuntime: executionRuntime() }, null, 2));
     }),
-    install: setupOperation((repo) => install(repo, inspectManaged(repo), packages), '--package'),
+    install: setupOperation(
+      (repo) => install(repo, inspectManaged(repo, top), packages),
+      '--package',
+    ),
     apply: setupOperation(
-      (repo) => apply(repo, inspectManaged(repo), feedback),
+      (repo) => apply(repo, inspectManaged(repo, top), feedback),
       '--feedback-command',
     ),
     'apply --update': setupOperation((repo) => {
-      reconcileCommands(readConfig(repo), inspectManaged(repo).scripts);
+      reconcileCommands(readConfig(repo), inspectManaged(repo, top).scripts);
     }),
     'compare-tests': setupOperation(
       (repo) => compareTests(repo, separator < 0 ? [] : argv.slice(separator + 1)),
@@ -448,7 +451,7 @@ async function setup() {
       '--lint-path',
     ),
     tools: setupOperation(() => toolVersions(published, before), '--published', '--before'),
-    verify: setupOperation((repo) => verify(repo, values.has('--codex')), '--codex'),
+    verify: setupOperation((repo) => verify(repo, top, values.has('--codex')), '--codex'),
     'unread-inputs': setupOperation(async (repo) => {
       const run = commandRunner('rein setup unread-inputsを同じ引数で再実行');
       console.log(JSON.stringify(await unreadInputs(repo, run), null, 2));
@@ -472,7 +475,7 @@ async function setup() {
   }
   assert(isAbsolute(root), '--repoにpackage.jsonがあるディレクトリの絶対パスが必要です');
   assert(separator < 0 || definition.options.includes('--'), `${operation}では--を指定できません`);
-  gitRoot(root);
+  const top = gitRoot(root);
   const repo = realpathSync(root);
   assert(
     existsSync(join(repo, 'package.json')),

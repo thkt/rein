@@ -287,6 +287,8 @@ function withoutCollect(extra: Record<string, unknown> = {}) {
   };
 }
 
+const withoutCollectFixture = reusableFixture(configuredFixture, withoutCollect());
+
 function classify(f: Fixture) {
   const result = spawnSync('npm', ['run', 'check:classification'], {
     cwd: f.repo,
@@ -299,7 +301,7 @@ function classify(f: Fixture) {
 }
 
 test('collectを持たないVitestは、Vitestが集めたテストファイルを収集の集合にして、届くqualityを選ぶ', async () => {
-  await configuredFixture(withoutCollect(), async (f) => {
+  await withoutCollectFixture(async (f) => {
     await writeFile(join(f.repo, 'src/shared.ts'), 'export const value = 2;\n');
 
     const { output, ran } = await affected(f);
@@ -309,7 +311,7 @@ test('collectを持たないVitestは、Vitestが集めたテストファイル�
 }, 120000);
 
 test('collectを持たないVitestは、Vitestが集めてtestGlobsに当たらないテストファイルがあると、そのパスとexcludeへ足す直し方を示して止まる', async () => {
-  await configuredFixture(withoutCollect(), async (f) => {
+  await withoutCollectFixture(async (f) => {
     await mkdir(join(f.repo, 'other'));
     await writeFile(join(f.repo, 'other/outside.test.ts'), quality('outside'));
 
@@ -704,6 +706,7 @@ async function vitestRecords(f: Fixture) {
   return Bun.file(join(f.repo, await recordPath(f))).text();
 }
 
+const recordFixture = reusableFixture(configuredFixture, filesEnablingRecordDependencies);
 const initialRecords = new Map<
   typeof filesEnablingRecordDependencies,
   { path: string; body: string }
@@ -713,7 +716,11 @@ async function afterFullRunRecordsDependencies(
   run: (f: Fixture) => Promise<void>,
   seeded = filesEnablingRecordDependencies,
 ) {
-  await configuredFixture(seeded, async (f) => {
+  const prepare =
+    seeded === filesEnablingRecordDependencies
+      ? recordFixture
+      : configuredFixture.bind(null, seeded);
+  await prepare(async (f) => {
     const initial = initialRecords.get(seeded);
     if (initial) {
       await Bun.write(join(f.repo, initial.path), initial.body);
@@ -846,7 +853,7 @@ test('Vitestの依存記録にないqualityがあれば、壊し方の記録フ�
 });
 
 test('Vitestの依存記録がまだなければ全qualityを実行して記録し、assuranceに記録がなくても次からはimportで見分ける', async () => {
-  await configuredFixture(filesEnablingRecordDependencies, async (f) => {
+  await recordFixture(async (f) => {
     await writeFile(join(f.repo, 'src/guard-helper.ts'), 'export const helper = 2;\n');
     const selectedRegardlessOfChangeWithoutRecords = await affected(f);
     expect(
@@ -996,8 +1003,13 @@ test('Vitestは一部のqualityを選んだ実行の後には中身を覚えず�
   );
 }, 120000);
 
+const switchableFixture = reusableFixture(configuredFixture, {
+  ...files,
+  'test/switchable.test.ts': failingQuality,
+});
+
 test('Vitestは基点の違う記録・不正な形・壊れたJSONを採用せず、全件実行の成否を返す', async () => {
-  await configuredFixture({ ...files, 'test/switchable.test.ts': failingQuality }, async (f) => {
+  await switchableFixture(async (f) => {
     await commitOnBranch(f, changeOrphan(f));
     expect((await affected(f)).ran).toEqual(allQuality);
     const path = verifiedFile(f);
@@ -1049,7 +1061,7 @@ for (const [path, reason, change] of [
   ],
 ] as const) {
   test(`Vitestは${path}で全件成功時だけ同じ内容を再利用し、再編集で全件に戻る`, async () => {
-    await configuredFixture({ ...files, 'test/switchable.test.ts': failingQuality }, async (f) => {
+    await switchableFixture(async (f) => {
       await commitOnBranch(f, () => change(f, 2));
       const failed = expectFailure(await runAffected(f, { ...baseEnv(f), FAIL_QUALITY: '1' }));
       expect(failed.output).toContain('switchable');

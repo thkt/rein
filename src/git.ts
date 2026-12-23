@@ -48,7 +48,8 @@ export function resolveCommit(root: string, ref: string, diagnosticSubject: stri
     }
     return objectId;
   };
-  return objectIdOf(`${objectIdOf(ref)}^{commit}`);
+  const simpleRefName = /^[A-Za-z_][A-Za-z0-9_/-]*$/.test(ref) && !/^[0-9a-f]+$/i.test(ref);
+  return objectIdOf(`${simpleRefName ? ref : objectIdOf(ref)}^{commit}`);
 }
 
 type DefaultBase = { base: string; commit: string } | { base: null; reason: string };
@@ -88,8 +89,6 @@ export function defaultBase(root: string): DefaultBase {
   return { base: null, reason: 'origin/HEADがなく、mainもmasterもありません' };
 }
 
-class NoMergeBase extends Error {}
-
 function git(root: string, args: string[]): Promise<string> {
   const options = { cwd: root, encoding: 'utf8', maxBuffer: bufferLimit } as const;
   return new Promise((done, fail) => {
@@ -103,18 +102,8 @@ function git(root: string, args: string[]): Promise<string> {
   });
 }
 
-type DiffBase = string | ComparisonBase;
-
-function mergeBase(root: string, base: DiffBase) {
-  const commit = typeof base === 'string' ? base : base.commit;
-  return git(root, ['merge-base', commit, 'HEAD']).catch((error: unknown) => {
-    if (typeof base !== 'string') {
-      assert.fail(
-        `${base.diagnosticSubject}とHEADの分岐点を求められません: ${base.ref}（${errorMessage(error)}）`,
-      );
-    }
-    throw new NoMergeBase(errorMessage(error));
-  });
+function mergeBase(root: string, commit: string) {
+  return git(root, ['merge-base', commit, 'HEAD']).then((output) => output.trim());
 }
 
 function nulSeparated(text: string): string[] {
@@ -137,40 +126,60 @@ function outsideRoot(prefix: string, paths: string[]) {
     .map((path) => posix.relative(prefix, path));
 }
 
-async function trackedChanges(root: string, base: DiffBase, mode: 'all' | 'existing') {
-  const [merged, untracked, prefix] = await Promise.all([
-    mergeBase(root, base),
-    untrackedPaths(root, ['-z']),
-    git(root, ['rev-parse', '--show-prefix']),
-  ]);
-  const mergeBaseCommit = merged.trim();
-  const fields = await git(root, [
+function diffPaths(root: string, revisions: string[], existingOnly = false) {
+  return git(root, [
     'diff',
     '--name-only',
     '--no-renames',
     '--no-relative',
-    ...(mode === 'existing' ? ['--diff-filter=d'] : []),
+    ...(existingOnly ? ['--diff-filter=d'] : []),
     '-z',
-    mergeBaseCommit,
+    ...revisions,
   ]).then(nulSeparated);
-  return { fields, untracked, prefix: prefix.trimEnd(), mergeBaseCommit };
 }
 
-export async function changesSince(root: string, base: DiffBase, existingOnly = false) {
-  const mode = existingOnly ? 'existing' : 'all';
-  const { fields, untracked, prefix, mergeBaseCommit } = await trackedChanges(root, base, mode);
+function readPrefix(root: string) {
+  return git(root, ['rev-parse', '--show-prefix']).then((output) => output.trimEnd());
+}
+
+export async function changesSince(root: string, base: ComparisonBase, existingOnly = false) {
+  const merged = mergeBase(root, base.commit).catch((error: unknown) => {
+    assert.fail(
+      `${base.diagnosticSubject}とHEADの分岐点を求められません: ${base.ref}（${errorMessage(error)}）`,
+    );
+  });
+  const [fields, untracked, prefix] = await Promise.all([
+    merged.then((commit) => diffPaths(root, [commit], existingOnly)),
+    untrackedPaths(root, ['-z']),
+    readPrefix(root),
+  ]);
   const up = '../'.repeat(prefix.split('/').filter(Boolean).length);
   const inside = fields
     .filter((path) => path.startsWith(prefix))
     .map((path) => path.slice(prefix.length));
   return {
-    mergeBaseCommit,
+    mergeBaseCommit: await merged,
     changedInRoot: [...new Set([...inside, ...untracked])],
     untracked,
     changedOutsideRoot: outsideRoot(prefix, fields),
     prefix,
     gitRootPath: resolve(root, up),
   };
+}
+
+export async function changesSinceMergeBase(root: string, commit: string, expectTracked: boolean) {
+  const tracked = diffPaths(root, ['--merge-base', commit]).catch(async () =>
+    diffPaths(root, [await mergeBase(root, commit)]),
+  );
+  const [fields, untracked, prefix] = await Promise.all([
+    tracked,
+    untrackedPaths(root, ['-z']),
+    expectTracked
+      ? readPrefix(root)
+      : tracked.then((paths) => (paths.length === 0 ? '' : readPrefix(root))),
+  ]);
+  const paths = prefix === '' ? fields : fields.map((path) => posix.relative(prefix, path));
+  return [...paths, ...untracked];
 }
 
 export async function untrackedOutsideRoot(root: string, top: string): Promise<string[]> {

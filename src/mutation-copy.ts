@@ -15,7 +15,7 @@ import {
   rmSync,
   writeFileSync,
 } from 'node:fs';
-import { cp } from 'node:fs/promises';
+import { copyFile, cp } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { basename, dirname, join, relative } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
@@ -132,6 +132,7 @@ function exists(path: string) {
   return tryRead(() => lstatSync(path)) !== undefined;
 }
 
+const copyConcurrency = 8;
 const copyOptions = {
   recursive: true,
   verbatimSymlinks: true,
@@ -154,11 +155,10 @@ async function copyModules(from: string, to: string) {
   const cache = '.vitest-cache';
   const skipCache = entries.includes(cache) && lstatSync(join(from, cache)).isDirectory();
   const names = skipCache ? entries.filter((name) => name !== cache) : entries;
-  const concurrency = 8;
   const parallel =
     process.platform === 'darwin' &&
     process.versions.bun !== undefined &&
-    names.length >= concurrency &&
+    names.length >= copyConcurrency &&
     !names.includes('.bun') &&
     !names.includes('.pnpm');
   if (!parallel && !skipCache) {
@@ -167,7 +167,7 @@ async function copyModules(from: string, to: string) {
   }
   mkdirSync(to, { recursive: true });
   if (parallel) {
-    await copyInParallel(from, to, names, concurrency);
+    await copyInParallel(names, (name) => cp(join(from, name), join(to, name), copyOptions));
   } else {
     for (const name of names) {
       cpSync(join(from, name), join(to, name), copyOptions);
@@ -176,12 +176,13 @@ async function copyModules(from: string, to: string) {
   chmodSync(to, stat.mode & 0o777);
 }
 
-async function copyInParallel(from: string, to: string, entries: string[], concurrency: number) {
+async function copyInParallel(
+  entries: string[] | Set<string>,
+  copy: (name: string) => Promise<void>,
+) {
   const pending = entries.values();
-  async function worker() {
-    await Array.fromAsync(pending, (name) => cp(join(from, name), join(to, name), copyOptions));
-  }
-  const results = await Promise.allSettled(Array.from({ length: concurrency }, worker));
+  const worker = () => Array.fromAsync(pending, copy);
+  const results = await Promise.allSettled(Array.from({ length: copyConcurrency }, worker));
   for (const result of results) {
     if (result.status === 'rejected') {
       throw result.reason;
@@ -190,6 +191,16 @@ async function copyInParallel(from: string, to: string, entries: string[], concu
 }
 
 function readHead(root: string, env: NodeJS.ProcessEnv): Head {
+  const info = gitOutput(
+    root,
+    ['rev-parse', '--show-toplevel', 'HEAD^{commit}', '--symbolic-full-name', 'HEAD'],
+    env,
+  );
+  const [, directory, oid, ref] =
+    info?.match(/^(.+)\n([0-9a-f]{40}|[0-9a-f]{64})\n(HEAD|refs\/heads\/[^\n]+)$/s) ?? [];
+  if (directory !== undefined && oid !== undefined && ref !== undefined) {
+    return { top: realpathSync(directory), commit: oid, branch: ref === 'HEAD' ? undefined : ref };
+  }
   const top = gitOutput(root, ['rev-parse', '--show-toplevel'], env);
   if (top === undefined || top === '') {
     throw new Unobserved('導入先のGitのrepoを読めないため、写しを作れません');
@@ -208,14 +219,45 @@ function readHead(root: string, env: NodeJS.ProcessEnv): Head {
   };
 }
 
-function listed(top: string, env: NodeJS.ProcessEnv, args: string[]) {
-  return [
-    ...new Set(
-      git(top, env, ['ls-files', '-z', ...args])
-        .split('\0')
-        .filter(Boolean),
-    ),
-  ];
+function overlappingPaths(paths: Set<string>) {
+  const names = new Set(paths.values().map((path) => path.normalize().toLowerCase()));
+  return (
+    names.size !== paths.size ||
+    names.values().some((path) => {
+      for (let i = path.indexOf('/'); i !== -1; i = path.indexOf('/', i + 1)) {
+        if (names.has(path.slice(0, i))) {
+          return true;
+        }
+      }
+      return false;
+    })
+  );
+}
+
+async function copyWorktree(top: string, copyTop: string, paths: Set<string>) {
+  if (overlappingPaths(paths)) {
+    for (const path of paths) {
+      const from = join(top, path);
+      if (exists(from)) {
+        copyEntry(from, join(copyTop, path));
+      }
+    }
+    return;
+  }
+  await copyInParallel(paths, async (path) => {
+    const from = join(top, path);
+    const stat = tryRead(() => lstatSync(from));
+    if (!stat) {
+      return;
+    }
+    const to = join(copyTop, path);
+    if (stat.isFile()) {
+      mkdirSync(dirname(to), { recursive: true });
+      await copyFile(from, to, copyOptions.mode);
+    } else {
+      copyEntry(from, to);
+    }
+  });
 }
 
 async function makeCopy(head: Head, copyTop: string, env: NodeJS.ProcessEnv) {
@@ -233,16 +275,20 @@ async function makeCopy(head: Head, copyTop: string, env: NodeJS.ProcessEnv) {
     .filter((name) => name !== '' && name !== branch)) {
     git(copyTop, env, ['update-ref', '-d', ref]);
   }
-  for (const path of listed(top, env, ['-co', '--exclude-standard'])) {
-    if (exists(join(top, path))) {
-      copyEntry(join(top, path), join(copyTop, path));
+  const entries = git(top, env, ['ls-files', '-z', '-t', '-co', '--exclude-standard']);
+  const paths = new Set<string>();
+  const manifests = new Set<string>();
+  for (const entry of entries.split('\0').filter(Boolean)) {
+    assert(entry[1] === ' ');
+    const path = entry.slice(2);
+    paths.add(path);
+    if (!entry.startsWith('? ') && basename(path) === 'package.json') {
+      manifests.add(path);
     }
   }
+  await copyWorktree(top, copyTop, paths);
   git(copyTop, env, ['reset', '--quiet']);
-  await Array.fromAsync(listed(top, env, ['-c']), async (manifest) => {
-    if (basename(manifest) !== 'package.json') {
-      return;
-    }
+  await Array.fromAsync(manifests, async (manifest) => {
     const modules = join(dirname(manifest), 'node_modules');
     if (exists(join(top, modules)) && !exists(join(copyTop, modules))) {
       await copyModules(join(top, modules), join(copyTop, modules));

@@ -6,7 +6,7 @@ import { mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { files, fixture, header, installed, installedFixture, run } from './support/rein-batch.ts';
 import type { Fixture } from './support/rein-batch.ts';
-import { git, internalRecordFile } from './support/runner-affected.ts';
+import { git, internalRecordFile, reusableFixture } from './support/runner-affected.ts';
 import { expectSuccess } from './support/command-exit.ts';
 import { useDefaultTimeout } from './support/default-timeout.ts';
 
@@ -21,6 +21,8 @@ test('a', () => { console.log('A_RAN'); expect(value).toBeGreaterThan(0); });\n`
   'test/c.test.ts': `${header}import { other } from '../src/other.ts';
 test('c', () => { console.log('C_RAN'); expect(other).toBeGreaterThan(0); });\n`,
 };
+
+const worktreeFixture = reusableFixture(installedFixture, worktreeFiles);
 
 function affected(f: Fixture) {
   return run(f, ['run', 'check:affected']);
@@ -41,7 +43,7 @@ function expectOnlyA(result: ReturnType<typeof run>) {
 }
 
 test('パスに改行がある別のworktreeからも依存記録を補う', async () => {
-  await installedFixture(worktreeFiles, async (f) => {
+  await worktreeFixture(async (f) => {
     const repo = join(f.repo, '..', 'second\nline');
     const second = addWorktree(f);
     await recordEveryQuality(second, 'quality選択: 3件');
@@ -52,7 +54,7 @@ test('パスに改行がある別のworktreeからも依存記録を補う', asy
 }, 60000);
 
 test('元のworktreeで記録を作った後、同じcommitから作った2つ目のworktreeの最初の実行は、変更が届くqualityだけを選び、自分の記録に保存して元の記録を消しても再利用する', async () => {
-  await installedFixture(worktreeFiles, async (f) => {
+  await worktreeFixture(async (f) => {
     await recordEveryQuality(f, 'quality選択: 3件');
     const original = await readFile(internalRecordFile(f.repo), 'utf8');
 
@@ -152,7 +154,7 @@ test.skipIf(process.env.SKIP_C === '1')('c', () => { console.log('C_RAN'); expec
 }, 60000);
 
 test('テストの読んだファイルの中身が2つのworktreeで違い、そのファイルが2つ目のworktreeの差分に無いとき、そのテストを選び、ほかのテストの記録は使う', async () => {
-  await installedFixture(worktreeFiles, async (f) => {
+  await worktreeFixture(async (f) => {
     await writeFile(join(f.repo, 'src/other.ts'), 'export const other = 2;\n');
     const seeded = expectSuccess(affected(f));
     expect(seeded.output).toContain('quality選択: 3件');
@@ -171,7 +173,7 @@ test('テストの読んだファイルの中身が2つのworktreeで違い、�
 }, 60000);
 
 test('変更の無いcheckoutでREIN_FULL=1の実行が成功した後、足したworktreeの最初の実行は、変更が届くqualityだけを選ぶ', async () => {
-  await installedFixture(worktreeFiles, async (f) => {
+  await worktreeFixture(async (f) => {
     expect(git(f.repo, 'status', '--porcelain')).toBe('');
     const seeded = expectSuccess(run(f, ['run', 'check:affected'], { REIN_FULL: '1' }));
     expect(seeded.output).toContain('quality選択: 3件');
@@ -183,7 +185,7 @@ test('変更の無いcheckoutでREIN_FULL=1の実行が成功した後、足し�
 }, 60000);
 
 async function submoduleFixture(body: (sub: Fixture, second: Fixture) => Promise<void>) {
-  await installedFixture(worktreeFiles, async (f) => {
+  await worktreeFixture(async (f) => {
     const root = dirname(f.repo);
     const parent = join(root, 'parent');
     await mkdir(parent);

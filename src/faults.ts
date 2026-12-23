@@ -301,8 +301,14 @@ function directoryHash(directory: string, requireRepo: boolean, ignored: Set<str
     const stat = lstatSync(path);
     if (name === '.git') {
       assert(!stat.isSymbolicLink());
-      assert(gitText(directory, ['rev-parse', '--show-prefix']) === '\n');
-      entries.push(['HEAD', gitText(directory, ['rev-parse', '--verify', 'HEAD^{commit}'])]);
+      const result = gitText(directory, [
+        'rev-parse',
+        '--show-prefix',
+        '--verify',
+        'HEAD^{commit}',
+      ]);
+      assert(/^\n[a-f0-9]+\n$/.test(result));
+      entries.push(['HEAD', result.slice(1)]);
     } else if (stat.isDirectory()) {
       entries.push([name, stat.mode, directoryHash(path, false, ignored)]);
     } else if (ignored.has(path)) {

@@ -13,7 +13,7 @@ import {
   run,
   type Fixture,
 } from './support/rein-batch.ts';
-import { git, recordChanges } from './support/runner-affected.ts';
+import { git, recordChanges, reusableFixture } from './support/runner-affected.ts';
 import { waitFor } from './support/rein-cancellation.ts';
 import { expectSuccess, expectFailure } from './support/command-exit.ts';
 import { useDefaultTimeout } from './support/default-timeout.ts';
@@ -272,37 +272,36 @@ test('同じ記録を開いた2プロセスが同時に保存しても両方の�
   });
 });
 
-for (const stale of [false, true]) {
-  for (const failLast of [false, true]) {
-    test(`読み込み例外を並行した成功で隠さない（開始時は${stale ? '古い記録' : '記録なし'}、失敗の保存が${failLast ? '後' : '先'}）`, async () => {
-      await installedFixture(
-        {
-          ...files,
-          'test/b.test.ts': `${header}import { existsSync, writeFileSync } from 'node:fs';
+const loadFailureFixture = reusableFixture(installedFixture, {
+  ...files,
+  'test/b.test.ts': `${header}import { existsSync, writeFileSync } from 'node:fs';
 if (process.env.GATE) {
   writeFileSync(process.env.GATE, 'ready');
   while (!existsSync(process.env.GATE + '.go')) await Bun.sleep(10);
 }
 if (process.env.FAIL_LOAD) throw new Error('B_LOAD_ERROR');
 test('b', () => console.log('B_RAN'));\n`,
-        },
-        async (f) => {
-          const input = join(f.repo, 'src/input.ts');
-          await writeFile(input, 'export const value = 2;\n');
-          const pass = { REIN_FULL: '1' };
-          const fail = { ...pass, FAIL_LOAD: '1' };
-          if (stale) {
-            expectSuccess(run(f, affectedArgs, pass));
-            await writeFile(join(f.repo, 'bunfig.toml'), '# different basis\n');
-          }
-          const logs = await overlap(f, failLast ? fail : pass, failLast ? pass : fail, failLast);
-          expect(failLast ? logs.slow : logs.fast).toContain('B_LOAD_ERROR');
-          await writeFile(input, 'export const value = 3;\n');
-          expect(expectSuccess(run(f, affectedArgs)).output).toContain('B_RAN');
-          await writeFile(input, 'export const value = 4;\n');
-          expect(expectSuccess(run(f, affectedArgs)).output).not.toContain('B_RAN');
-        },
-      );
+});
+
+for (const stale of [false, true]) {
+  for (const failLast of [false, true]) {
+    test(`読み込み例外を並行した成功で隠さない（開始時は${stale ? '古い記録' : '記録なし'}、失敗の保存が${failLast ? '後' : '先'}）`, async () => {
+      await loadFailureFixture(async (f) => {
+        const input = join(f.repo, 'src/input.ts');
+        await writeFile(input, 'export const value = 2;\n');
+        const pass = { REIN_FULL: '1' };
+        const fail = { ...pass, FAIL_LOAD: '1' };
+        if (stale) {
+          expectSuccess(run(f, affectedArgs, pass));
+          await writeFile(join(f.repo, 'bunfig.toml'), '# different basis\n');
+        }
+        const logs = await overlap(f, failLast ? fail : pass, failLast ? pass : fail, failLast);
+        expect(failLast ? logs.slow : logs.fast).toContain('B_LOAD_ERROR');
+        await writeFile(input, 'export const value = 3;\n');
+        expect(expectSuccess(run(f, affectedArgs)).output).toContain('B_RAN');
+        await writeFile(input, 'export const value = 4;\n');
+        expect(expectSuccess(run(f, affectedArgs)).output).not.toContain('B_RAN');
+      });
     });
   }
 }

@@ -3,7 +3,6 @@ import { existsSync } from 'node:fs';
 import { mkdir, mkdtemp, readFile, realpath, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { fileURLToPath, pathToFileURL } from 'node:url';
 import { stripVTControlCharacters } from 'node:util';
 import { batchStatus, noAffectedTests } from './batch-policy.ts';
 import { auditFiles, firstBatch, remainingTests } from './bun-execution.ts';
@@ -22,19 +21,10 @@ import {
 import { openRecords, type StartSnapshot } from './records.ts';
 import { durationMs, readBunReport, type BunFileResult } from './bun-report.ts';
 import { assertObject } from './values.ts';
-import type * as Recorder from './record-modules.ts';
-
-function recorderModule(value: unknown): asserts value is typeof Recorder {
-  assertObject(value);
-  assert(
-    typeof value.recorderEnv === 'function' && typeof value.readRecords === 'function',
-    '記録器を読み込めません',
-  );
-}
 
 function batchRecorder(
   { root, config }: Pick<QualityRunInput, 'root' | 'config'>,
-  previous: Map<string, Set<string>>,
+  previous: ReadonlyMap<string, Set<string>>,
 ) {
   const states = new Map<string, FileUpdate>();
   async function apply(
@@ -253,9 +243,13 @@ export async function runBunTests(
     if (!retry && ready.kind === 'some' && stale.size > 0) {
       console.log(`依存記録が古いため、${stale.size}件のqualityを記録なしとして選びます`);
     }
-    const recorderFile = fileURLToPath(new URL('./record-modules.ts', import.meta.url));
-    const recorder: unknown = await import(pathToFileURL(recorderFile).href);
-    recorderModule(recorder);
+    const recorderFile = join(import.meta.dir, 'record-modules.ts');
+    const recorder = await import('./record-modules.ts');
+    assertObject(recorder);
+    assert(
+      typeof recorder.recorderEnv === 'function' && typeof recorder.readRecords === 'function',
+      '記録器を読み込めません',
+    );
     const dir = await mkdtemp(join(await realpath(tmpdir()), 'rein-'));
     const { states, apply } = batchRecorder({ root, config }, previous);
     let settled = false;

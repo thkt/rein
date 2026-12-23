@@ -28,7 +28,7 @@ import {
   stringRecord,
   tryRead,
 } from './values.ts';
-import { changesSince, gitOutput, gitText, untrackedOutsideRoot } from './git.ts';
+import { changesSinceMergeBase, gitOutput, gitText, untrackedOutsideRoot } from './git.ts';
 import { writePlaced } from './installed.ts';
 import { lockfileNames } from './lockfiles.ts';
 
@@ -327,33 +327,27 @@ export function openVerified(
   };
 }
 
-async function changedAfterRun(root: string, { mergeBaseCommit, gitRootPath }: AffectedChanges) {
+async function changedAfterRun(root: string, current: AffectedChanges) {
+  const expectTracked =
+    current.changedInRootAndAncestorLockfiles.length > current.untracked.length ||
+    current.otherChangedOutsideRoot.length > 0;
   try {
-    const [{ changedInRoot, changedOutsideRoot }, untracked] = await Promise.all([
-      changesSince(root, mergeBaseCommit),
-      untrackedOutsideRoot(root, gitRootPath),
+    const [changed, untracked] = await Promise.all([
+      changesSinceMergeBase(root, current.mergeBaseCommit, expectTracked),
+      untrackedOutsideRoot(root, current.gitRootPath),
     ]);
-    return [...changedInRoot, ...changedOutsideRoot, ...untracked];
+    return [...changed, ...untracked];
   } catch {
     return undefined;
   }
 }
-
-type Records = {
-  previous: Map<string, Set<string>>;
-  failing: Set<string>;
-  stale: Set<string>;
-  fullRunReason: string | undefined;
-  inputsOf(batch: Map<string, RecordedInputs>): Map<string, Set<string>>;
-  save(updates: ReadonlyMap<string, FileUpdate>, settled: boolean): Promise<void>;
-};
 
 export async function openRecords(
   root: string,
   current: AffectedChanges,
   testFiles: string[],
   start: StartSnapshot | undefined,
-): Promise<Records> {
+) {
   const untracked = await untrackedOutsideRoot(root, current.gitRootPath);
   const loaded = readDependencyRecords(root);
   const { workspace, contents, hash, basis } = start ?? snapshot(root, current);

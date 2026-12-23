@@ -1,7 +1,8 @@
 import { expect, test } from 'bun:test';
 import { writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import { files, installedFixture, run } from './support/rein-batch.ts';
+import { run } from './support/rein-batch.ts';
+import { fileFixture } from './support/runner-affected.ts';
 import { diagnosticExamples } from './support/improve.ts';
 import { expectFailure } from './support/command-exit.ts';
 import { useDefaultTimeout } from './support/default-timeout.ts';
@@ -10,7 +11,7 @@ useDefaultTimeout();
 
 for (const label of ['count', '--items'] as const) {
   test(`diagnoseは不正な入力が${label}であることとパス・理由を示す`, async () => {
-    await installedFixture(files, async (f) => {
+    await fileFixture({}, async (f) => {
       const { counts, input } = diagnosticExamples();
       const source = join(f.signalsOutsideRepo, 'source.json');
       const items = join(f.signalsOutsideRepo, 'results.json');

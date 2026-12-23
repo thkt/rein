@@ -28,11 +28,7 @@ export function fileUpdate(
     return 'keepPrevious';
   }
   if (!result || result.failed) {
-    const inputs = previous?.union(modules);
-    if (inputs === undefined && result?.failed !== true) {
-      return 'dropRecord';
-    }
-    return { inputs: inputs ?? modules, failed: true };
+    return { inputs: previous?.union(modules) ?? modules, failed: true };
   }
   return result.passed > 0 && (allowSkipped || result.skipped === 0)
     ? { inputs: modules, failed: false }

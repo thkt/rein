@@ -87,19 +87,9 @@ function slowestLine(cases: Bun.XML.Node[]) {
     );
 }
 
-export type BunFileResult = {
-  time: string | undefined;
-  suite: Bun.XML.Node;
-  slowestLine: () => LineTiming | undefined;
-  tests: number;
-  passed: number;
-  skipped: number;
-  unhandled: boolean;
-  failedCases: number;
-  failed: boolean;
-};
+export type BunFileResult = ReturnType<typeof suiteResult>;
 
-function suiteResult(root: string, owner: string, suite: Bun.XML.Node): BunFileResult {
+function suiteResult(root: string, owner: string, suite: Bun.XML.Node) {
   const file = suite.attributes.file;
   const suiteTests = junitCount(suite, 'tests');
   const suiteSkipped = junitCount(suite, 'skipped');

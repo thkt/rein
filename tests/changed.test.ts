@@ -6,6 +6,7 @@ import {
 } from './support/quality-records.ts';
 import { expectOutputToContain } from './support/command-output.ts';
 import { expect, test } from 'bun:test';
+import { changesSinceMergeBase, resolveCommit } from '../src/git.ts';
 import { existsSync } from 'node:fs';
 import { appendFile, mkdir, readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
@@ -26,6 +27,8 @@ import { expectFailure, expectSuccess } from './support/command-exit.ts';
 import { useDefaultTimeout } from './support/default-timeout.ts';
 
 useDefaultTimeout();
+
+const configuredFixture = reusableFixture(installedFixture, files);
 
 const environment = { CLAUDECODE: '1' };
 
@@ -83,7 +86,7 @@ for (const [name, env] of [
 }
 
 test('記録のないqualityと変更されたquality自身を選び、無関係qualityを除外する', async () => {
-  await installedFixture(files, async (f) => {
+  await configuredFixture(async (f) => {
     await recordEveryQuality(f, 'quality全件の理由: 未追跡: seed.txt', {});
     await writeFile(join(f.repo, 'test/b.test.ts'), `${files['test/b.test.ts']}\n`);
     await writeFile(
@@ -211,7 +214,7 @@ for (const { name, base, gitStepsOnWorkBranch, diagnostic } of [
 }
 
 test('indexが壊れていて、分岐点を求められても変更を読めなければ、gitの失敗をそのまま示し、分岐点の診断にしない', async () => {
-  await installedFixture(selection, async (f) => {
+  await selectionFixture(async (f) => {
     await writeFile(join(f.repo, 'src/imported.ts'), 'export const value = 2;\n');
     await writeFile(join(f.repo, '.git/index'), 'broken');
     const result = expectFailure(run(f, ['run', 'check:affected']));
@@ -377,6 +380,54 @@ test('check:affectedは位置引数を無視し、最後の--baseを使う', asy
   });
 }, 60000);
 
+test('実行中にHEADが別の枝へ移っても新しい分岐点から作業中の差分を取る', async () => {
+  await fixture({ 'common.txt': 'base' }, async ({ repo }) => {
+    git(repo, 'branch', 'topic');
+    await writeFile(join(repo, 'main.txt'), 'main');
+    commitFixture(repo, 'main only');
+    git(repo, 'tag', '-a', 'release', '-m', 'release');
+    const commit = resolveCommit(repo, 'release', 'base');
+    expect(commit).toBe(git(repo, 'rev-parse', 'main'));
+
+    git(repo, 'checkout', 'topic');
+    await writeFile(join(repo, 'common.txt'), 'edited');
+    await writeFile(join(repo, 'new.txt'), 'new');
+    const changes = await changesSinceMergeBase(repo, commit, false);
+    expect(changes).toEqual(['common.txt', 'new.txt']);
+  });
+});
+
+test('実行後の未追跡ファイルと内外の追跡ファイルを対象ディレクトリからのパスで返す', async () => {
+  await fixture({ 'pkg/input.ts': 'base', 'shared.ts': 'base' }, async ({ repo }) => {
+    const root = join(repo, 'pkg');
+    const base = git(repo, 'rev-parse', 'HEAD');
+    await writeFile(join(root, 'added.ts'), 'new');
+    expect(await changesSinceMergeBase(root, base, false)).toEqual(['added.ts']);
+    await writeFile(join(root, 'input.ts'), 'edited');
+    await writeFile(join(repo, 'shared.ts'), 'edited');
+    expect((await changesSinceMergeBase(root, base, false)).toSorted()).toEqual([
+      '../shared.ts',
+      'added.ts',
+      'input.ts',
+    ]);
+  });
+});
+
+test('実行後に分岐点が複数あっても従来のmerge-baseで差分を取る', async () => {
+  await fixture({ 'common.txt': 'base' }, async ({ repo }) => {
+    const tree = git(repo, 'rev-parse', 'HEAD^{tree}');
+    const commit = (message: string, ...parents: string[]) =>
+      git(repo, 'commit-tree', tree, '-m', message, ...parents.flatMap((id) => ['-p', id]));
+    const a = commit('a', 'HEAD');
+    const b = commit('b', 'HEAD');
+    const base = commit('left', a, b);
+    git(repo, 'checkout', '--detach', commit('right', b, a));
+    expect(git(repo, 'merge-base', '--all', base, 'HEAD').split('\n')).toHaveLength(2);
+    await writeFile(join(repo, 'common.txt'), 'edited');
+    expect(await changesSinceMergeBase(repo, base, true)).toEqual(['common.txt']);
+  });
+});
+
 test('--baseは、commitの文で指す参照（:/<文>）もcommitとして読む', async () => {
   await selectionFixture(async (f) => {
     await writeFile(join(f.repo, 'src/imported.ts'), 'export const value = 2;\n');
@@ -438,7 +489,7 @@ test('分岐点以降のcommit・未commit・未追跡を選び、mainだけが�
 });
 
 test('作業用ディレクトリの変更も未知入力として全qualityを選ぶ', async () => {
-  await installedFixture(files, async (f) => {
+  await configuredFixture(async (f) => {
     await recordEveryQuality(f, 'quality全件の理由: 未追跡: seed.txt', {});
     await mkdir(join(f.repo, '.claude/workspace/plan'), { recursive: true });
     await writeFile(join(f.repo, '.claude/workspace/plan/state.json'), 'draft\n');

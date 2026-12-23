@@ -4,8 +4,8 @@ import { spawnSync } from 'node:child_process';
 import { readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 
-import { setup } from './support/rein-batch.ts';
-import { baseEnv, fixture, header } from './support/runner-affected.ts';
+import { setup, snapshot } from './support/rein-batch.ts';
+import { baseEnv, checkoutFixture, fixture, header } from './support/runner-affected.ts';
 import type { Fixture } from './support/runner-affected.ts';
 import { mutatorVersion } from './support/rein-skill.ts';
 import { expectSuccess } from './support/command-exit.ts';
@@ -44,9 +44,21 @@ function run(f: Fixture, args: string[]) {
   return { code: result.status, output: result.stdout + result.stderr };
 }
 
-test('applyは関連実行をcheck:affectedの名前で接続し、test:affectedを接続しない', async () => {
-  await fixture(files, async (f) => {
+test('applyはcheckのscriptがなくても成功し、AGENTS.mdとCLAUDE.mdを作らない', async () => {
+  const pkg = JSON.stringify({ ...packageWithoutScripts, scripts: {} });
+  await checkoutFixture({ ...files, 'package.json': pkg }, async (f) => {
     expectSuccess(run(f, ['apply', '--feedback-command', 'bun run check:affected']));
+    const after = await snapshot(f.repo);
+    expect(after['AGENTS.md']).toBeUndefined();
+    expect(after['CLAUDE.md']).toBeUndefined();
+  });
+});
+
+test('applyは関連実行をcheck:affectedの名前で接続し、test:affectedを接続しない', async () => {
+  const instructions = { 'AGENTS.md': '# Project\n', 'CLAUDE.md': '# Claude\n' };
+  await fixture({ ...files, ...instructions }, async (f) => {
+    expectSuccess(run(f, ['apply', '--feedback-command', 'bun run check:affected']));
+    expect(await snapshot(f.repo)).toMatchObject(instructions);
     expect(JSON.parse(await readFile(join(f.repo, 'package.json'), 'utf8'))).toHaveProperty(
       'scripts',
       {

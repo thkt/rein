@@ -26,11 +26,14 @@ import {
   bunFailedLine,
   git,
   bunPassedLine,
+  reusableFixture,
 } from './support/runner-affected.ts';
 import { expectFailure, expectSuccess } from './support/command-exit.ts';
 import { useDefaultTimeout } from './support/default-timeout.ts';
 
 useDefaultTimeout();
+
+const configuredFixture = reusableFixture(installedFixture, files);
 
 test('成功したqualityは依存先を更新し、実行対象外のqualityの記録を残す', async () => {
   await seededFixture(
@@ -102,8 +105,14 @@ const filesWhereOnlyDeclaredDependencySelectsB = {
     "import { other } from '../src/other.ts'; test('c', () => expect(other).toBeGreaterThan(0));\n",
 };
 
+const declaredDependencyFixture = reusableFixture(
+  installedFixture,
+  filesWhereOnlyDeclaredDependencySelectsB,
+);
+
 test('明示依存だけで選んだqualityが成功したら、そのqualityと実行しなかったqualityの記録を保つ', async () => {
-  await seededFixture(filesWhereOnlyDeclaredDependencySelectsB, async (f) => {
+  await declaredDependencyFixture(async (f) => {
+    await recordEveryQualityLeavingInputChanged(f);
     await writeFile(join(f.repo, 'src/input.ts'), 'export const value = 3;\n');
     await writeFile(join(f.repo, 'data/input.json'), '{"changed":true}\n');
     const result = expectSuccess(run(f, ['run', 'check:affected']));
@@ -122,7 +131,8 @@ test('明示依存だけで選んだqualityが成功したら、そのqualityと
 });
 
 test('明示依存だけで選んだqualityが失敗したら、そのqualityは前の記録に読んだモジュールを足して残し、先に成功したqualityと実行しなかったqualityの記録を保つ', async () => {
-  await seededFixture(filesWhereOnlyDeclaredDependencySelectsB, async (f) => {
+  await declaredDependencyFixture(async (f) => {
+    await recordEveryQualityLeavingInputChanged(f);
     await writeFile(join(f.repo, 'src/input.ts'), 'export const value = 3;\n');
     await writeFile(join(f.repo, 'data/input.json'), '{"changed":true}\n');
     const result = run(f, ['run', 'check:affected'], { FAIL_FALLBACK: '1' });
@@ -170,7 +180,7 @@ async function recordedTests(f: Fixture) {
 }
 
 test('記録の無い状態で全件の実行が失敗したら、失敗を示して終え、次の実行は通ったqualityの記録から選ぶ', async () => {
-  await installedFixture(filesWhereOnlyDeclaredDependencySelectsB, async (f) => {
+  await declaredDependencyFixture(async (f) => {
     await writeFile(join(f.repo, 'src/input.ts'), 'export const value = 3;\n');
     const failed = run(f, ['run', 'check:affected'], { FAIL_FALLBACK: '1' });
     expect(failed.code, failed.output).toBe(1);
@@ -218,7 +228,7 @@ test('選んだqualityが失敗したら、Bunの--changedが外したqualityの
 
 for (const warm of [false, true]) {
   test(`バグを完全に戻したcheck:feedbackは失敗したqualityだけを一度再実行する（事前の成功記録: ${warm}）`, async () => {
-    await installedFixture(files, async (f) => {
+    await configuredFixture(async (f) => {
       if (warm) {
         await recordEveryQualityLeavingInputChanged(f);
       }
@@ -311,6 +321,30 @@ test('失敗したqualityは比較元に取り込まれても変更なし・除�
   );
 });
 
+test('新規テストの読み込み失敗は、同時に落ちた別のテストがコミット後に通っても再検査する', async () => {
+  await seededFixture(
+    {
+      ...files,
+      'test/d.test.ts':
+        header +
+        "import { value } from '../src/input.ts'; test('d', () => expect(process.env.FAIL_D ?? value).not.toBe('1'));\n",
+    },
+    async (f) => {
+      await writeFile(join(f.repo, 'src/input.ts'), 'export const value = 2;\n');
+      await writeFile(
+        join(f.repo, 'test/e.test.ts'),
+        header +
+          "import { value } from '../src/input.ts'; if (value === 2) throw new Error('LOAD_BROKEN'); test('e', () => expect(value).toBe(1));\n",
+      );
+      const affected = ['run', 'check:affected'];
+      const failed = expectFailure(run(f, affected, { FAIL_D: '1' }));
+      expectOutputToContain(failed, 'LOAD_BROKEN', bunFailedLine('d'));
+      commitFixture(f.repo, 'break');
+      expectOutputToContain(expectFailure(run(f, affected)), 'LOAD_BROKEN', bunPassedLine('d'));
+    },
+  );
+});
+
 test('--changedの実行で読み込み中に落ちたqualityは、壊した変更が比較元に入っても、届かない変更だけの次の実行で選ばれて失敗する', async () => {
   await seededFixture(
     {
@@ -362,7 +396,8 @@ test('--changedの実行で読み込み中に落ちたqualityは記録を残し�
 });
 
 test('Bunが0以外で終わってもJUnitに失敗が無ければ、実行を信じずにすべての記録を外す', async () => {
-  await seededFixture(filesWhereOnlyDeclaredDependencySelectsB, async (f) => {
+  await declaredDependencyFixture(async (f) => {
+    await recordEveryQualityLeavingInputChanged(f);
     await writeFile(join(f.repo, 'src/input.ts'), 'export const value = 3;\n');
     await writeFile(join(f.repo, 'test/b.test.ts'), "throw new Error('LOAD_FAILURE');\n");
     const failed = run(f, ['run', 'check:affected']);
@@ -446,7 +481,8 @@ test('worktreeごとに依存記録を分離し、それぞれの動的importか
 });
 
 test('記録ファイルが読めなければ診断して全qualityを実行し、保存できなければ非ゼロ終了する', async () => {
-  await seededFixture(files, async (f) => {
+  await configuredFixture(async (f) => {
+    await recordEveryQualityLeavingInputChanged(f);
     await unlink(internalRecordFile(f.repo));
     await mkdir(internalRecordFile(f.repo));
     const result = run(f, ['run', 'check:affected']);
@@ -492,42 +528,42 @@ function reviewIgnoredLine(path: string) {
   return `ignoredChangesに当たりますが、テストに届くため選択に使いました。ignoredChangesの指定を見直してください: ${path}`;
 }
 
-test('BunはignoredChangesに当たる変更がimportでqualityに届くなら、そのテストを実行し、宣言の見直しを案内する', async () => {
-  await installedFixture(
-    { ...files, '.rein.json': JSON.stringify({ ...config, ignoredChanges: ['src/**'] }) },
-    async (f) => {
+const ignoredImport = reusableFixture(
+  (initial, body) =>
+    installedFixture(initial, async (f) => {
       await recordEveryQuality(f);
       await writeFile(join(f.repo, 'src/input.ts'), 'export const value = 2;\n');
-      const result = expectSuccess(run(f, ['run', 'check:affected']));
-      expectPartialQuality(result, 1, [bunPassedLine('a')], [bunPassedLine('b')]);
-      expect(result.stdout.split('\n')).toContain(reviewIgnoredLine('src/input.ts'));
-    },
-  );
+      await body(f);
+    }),
+  { ...files, '.rein.json': JSON.stringify({ ...config, ignoredChanges: ['src/**'] }) },
+);
+
+test('BunはignoredChangesに当たる変更がimportでqualityに届くなら、そのテストを実行し、宣言の見直しを案内する', async () => {
+  await ignoredImport(async (f) => {
+    const result = expectSuccess(run(f, ['run', 'check:affected']));
+    expectPartialQuality(result, 1, [bunPassedLine('a')], [bunPassedLine('b')]);
+    expect(result.stdout.split('\n')).toContain(reviewIgnoredLine('src/input.ts'));
+  });
 });
 
 test('BunはignoredChangesに当たる変更がimportでqualityに届くなら、宣言の見直しをテストの出力より前に案内する', async () => {
-  await installedFixture(
-    { ...files, '.rein.json': JSON.stringify({ ...config, ignoredChanges: ['src/**'] }) },
-    async (f) => {
-      await recordEveryQuality(f);
-      await writeFile(join(f.repo, 'src/input.ts'), 'export const value = 2;\n');
-      const merged = join(f.signalsOutsideRepo, 'merged.log');
-      const descriptor = openSync(merged, 'w');
-      const result = spawnSync(process.execPath, ['run', 'check:affected'], {
-        cwd: f.repo,
-        timeout: 15000,
-        env: baseEnv(f),
-        stdio: ['ignore', descriptor, descriptor],
-      });
-      closeSync(descriptor);
-      const output = await readFile(merged, 'utf8');
-      expect(result.status, output).toBe(0);
-      const lines = output.split('\n');
-      const notice = lines.indexOf(reviewIgnoredLine('src/input.ts'));
-      expect(notice, output).toBeGreaterThanOrEqual(0);
-      expect(notice, output).toBeLessThan(lines.findIndex((line) => line.startsWith('bun test ')));
-    },
-  );
+  await ignoredImport(async (f) => {
+    const merged = join(f.signalsOutsideRepo, 'merged.log');
+    const descriptor = openSync(merged, 'w');
+    const result = spawnSync(process.execPath, ['run', 'check:affected'], {
+      cwd: f.repo,
+      timeout: 15000,
+      env: baseEnv(f),
+      stdio: ['ignore', descriptor, descriptor],
+    });
+    closeSync(descriptor);
+    const output = await readFile(merged, 'utf8');
+    expect(result.status, output).toBe(0);
+    const lines = output.split('\n');
+    const notice = lines.indexOf(reviewIgnoredLine('src/input.ts'));
+    expect(notice, output).toBeGreaterThanOrEqual(0);
+    expect(notice, output).toBeLessThan(lines.findIndex((line) => line.startsWith('bun test ')));
+  });
 });
 
 test('BunはignoredChangesに当たる変更をqualityがreadFileSyncで読むなら、そのテストを実行し、宣言の見直しを案内する', async () => {
@@ -550,7 +586,7 @@ test('b', () => expect(readFileSync('public/manifest.json', 'utf8')).toContain('
 });
 
 test('壊し方の記録ファイルだけの変更は、ignoredChangesに書かなくても全件の理由にせず、依存記録を残して終了0で終える', async () => {
-  await installedFixture(files, async (f) => {
+  await configuredFixture(async (f) => {
     await recordEveryQuality(f);
     const records = await readFile(internalRecordFile(f.repo), 'utf8');
     await writeFile(
@@ -602,7 +638,7 @@ test('b', () => expect(value).toBeGreaterThan(0));\n`,
 });
 
 test('Bunで依存記録がなければ、壊し方の記録ファイルだけの変更でも、全qualityを実行して終了0で終える', async () => {
-  await installedFixture(files, async (f) => {
+  await configuredFixture(async (f) => {
     await writeFile(join(f.repo, 'mutator.accepted.json'), mutantsRecord);
     const result = expectSuccess(run(f, ['run', 'check:affected']));
     expect(result.stdout.split('\n')).toContain('quality全件の理由: 依存記録がありません');
@@ -714,7 +750,7 @@ test('Bunは依存記録のある状態で全件の実行で確かめた中身�
 });
 
 test('Bunは依存記録のある状態で全件の実行で確かめた中身のままのpackage.jsonの変更を、次の実行で全件の理由にしない', async () => {
-  await installedFixture(files, async (f) => {
+  await configuredFixture(async (f) => {
     await recordEveryQuality(f);
     git(f.repo, 'checkout', '-b', 'feature');
     const path = join(f.repo, 'package.json');

@@ -26,6 +26,33 @@ function stopChildrenOnExit(source: string) {
     );
 }
 
+function includeInlineImports(source: string) {
+  const entries = 'const entries = spawnedEntries(root, command);';
+  assert(source.split(entries).length === 2, 'mutatorの子プロセスの読み込み先を判定できません');
+  return source.replace(
+    entries,
+    String.raw`${entries}
+            const [runtime, ...args] = command.argv;
+            if (/(?:^|[\\/])bun(?:\.exe)?$/.test(runtime)) {
+                for (const [index, flag] of args.entries()) {
+                    if (!flag.startsWith('-') || flag === '--') break;
+                    const code = flag === '-e' || flag === '--eval' ? args[index + 1] : flag.startsWith('--eval=') && flag.slice(7);
+                    if (!code) continue;
+                    const from = join(command.cwd, '[eval].tsx');
+                    let loads;
+                    try {
+                        loads = new Bun.Transpiler({ loader: 'tsx' }).scanImports(code).map(item => item.path);
+                    } catch {
+                        loads = scanImports(from, code).loads;
+                    }
+                    const argv = loads.map(specifier => resolve(from, specifier)).filter(Boolean);
+                    entries.push(...spawnedEntries(root, { cwd: command.cwd, argv }));
+                    break;
+                }
+            }`,
+  );
+}
+
 function insideTestRunner() {
   try {
     beforeEach(() => {});
@@ -63,8 +90,15 @@ if (
   });
 } else if (originalBunOptions !== undefined && process.env.MUTATOR_BUN_MANIFEST === undefined) {
   Bun.plugin({
-    name: 'rein-mutator-bun-cancel',
+    name: 'rein-mutator-bun',
     setup(build) {
+      build.onLoad(
+        { filter: /[\\/]@mizchi[\\/]mutator[\\/]dist[\\/]child-process\.js$/ },
+        ({ path }) => ({
+          contents: includeInlineImports(readFileSync(path, 'utf8')),
+          loader: 'js',
+        }),
+      );
       build.onLoad(
         { filter: /[\\/]@mizchi[\\/]mutator-bun[\\/]dist[\\/]session\.js$/ },
         ({ path }) => ({ contents: stopChildrenOnExit(readFileSync(path, 'utf8')), loader: 'js' }),

@@ -584,5 +584,11 @@ test('count', () => {
 }, 600000);
 
 test('Vitestの導入先で、壊したコードの子が終わらず、テストが子を同期で待つと、--keyは時間の上限でテストのプロセスと子を止め、unobservedを付けて終わる', async () => {
-  await expectChildTimeout(vitestFiles);
+  await expectChildTimeout({
+    ...vitestFiles,
+    '.rein.json': JSON.stringify({
+      ...repoConfig,
+      testArgs: ['--testTimeout=1500', '--hookTimeout=2000'],
+    }),
+  });
 }, 600000);
