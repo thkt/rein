@@ -18,7 +18,7 @@ import {
 } from 'node:fs';
 import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
-import { dirname, join, resolve, sep } from 'node:path';
+import { dirname, join, relative, resolve, sep } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { classification, mutationTestFiles } from './classification.ts';
 import type { Run } from './command.ts';
@@ -372,6 +372,10 @@ export async function mutation(
       });
     }
     files = mutatorFiles(root);
+    const freshInput = join(temporary, 'fresh-input.mjs');
+    writeFileSync(freshInput, 'export default [];\n');
+    const plugins = [`./${relative(root, freshInput)}`];
+    writeFileSync(files.config, JSON.stringify({ plugins }) + '\n');
     const runtime = bun ? 'bun' : 'node';
     const args = vitestArgs
       ? vitestArgs(tests, files.directory)
