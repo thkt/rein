@@ -8,7 +8,7 @@ rein は JavaScript / TypeScript プロジェクト向けの CLI と、Claude Co
 
 ## 導入する
 
-導入には Git 2.36 以上と Bun 1.5.0 以上が必要です。対象は npm・pnpm・Bun のいずれかと、Vitest または Bun テストを使うプロジェクトです。パッケージマネージャーは `package.json` の `packageManager` かロックファイルで指定します。
+導入には Git 2.36 以上と Bun 1.5.0 以上が必要です。対象は npm・pnpm・Bun のいずれかと、Vitest 5.1.2 以上または Bun テストを使うプロジェクトです。パッケージマネージャーは `package.json` の `packageManager` かロックファイルで指定します。
 
 rein の CLI と commit 前後の hook は Bun で動きます。エージェントと CI の PATH にも `bun` を通してください。hook が `bun` を見つけられないときは、標準エラーに理由を出し、検査を行わずに処理を続けます。Vitest の設定の読み込み、テストの実行、Vitest 用の mutator には、プロジェクトの PATH にある `node` を使います。
 

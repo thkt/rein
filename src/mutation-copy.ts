@@ -26,7 +26,8 @@ import { gitOutput } from './git.ts';
 import { recordsDirectory } from './records.ts';
 import { errorMessage, optionalObject, optionValues, tryRead } from './values.ts';
 import { failedVitestFiles } from './vitest-report.ts';
-import { excludeArgs, vitestPackage } from './vitest.ts';
+import { vitestPackage } from './vitest-package.ts';
+import { excludeArgs } from './vitest.ts';
 
 type CopyJudgment = 'killed' | 'unchanged' | { unobserved: string };
 

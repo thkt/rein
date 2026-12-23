@@ -9,7 +9,7 @@ import { matchesAny, mutantsRecordFile, readConfig } from './config.ts';
 import { gitText } from './git.ts';
 import { lockfileNames } from './lockfiles.ts';
 import { assertObject, errorMessage, existingText } from './values.ts';
-import { vitestPackage } from './vitest.ts';
+import { vitestPackage } from './vitest-package.ts';
 
 const outputLimit = 64 * 1024 * 1024;
 

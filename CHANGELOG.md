@@ -4,6 +4,8 @@
 
 ## 未リリース
 
+- Vitest を使う対象プロジェクトでは Vitest 5.1.2 以上が必要になりました。それより古い版では検査を始めずに終了します。更新前に対象の Vitest を上げてください。
+
 - `improve count` の `--local` を廃止しました。フラグを外すと従来と同じく手元で集計できます。
 
 - 報告用の空の雛形（`improve body lint`、`review`、`report`、セッション指定なしの `improve body tests`）を廃止しました。検証記録の表示には `improve body tests --session <ID>` を使ってください。
