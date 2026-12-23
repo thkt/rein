@@ -1,17 +1,25 @@
 import { expect, test } from 'bun:test';
 import assert from 'node:assert/strict';
-import { existsSync } from 'node:fs';
+import { existsSync, statSync } from 'node:fs';
 import { readFile, unlink, writeFile, symlink, readlink } from 'node:fs/promises';
 import { join } from 'node:path';
 import { expectFailure, expectSuccess } from './support/command-exit.ts';
 import { isRecord } from './support/json.ts';
-import { files, header, installedFixtureWithModules } from './support/rein-batch.ts';
-import { git } from './support/runner-affected.ts';
+import { config, files, header, installedFixtureWithModules } from './support/rein-batch.ts';
+import { sha256 } from '../src/values.ts';
+import {
+  changedTests,
+  testSnapshot,
+  workingPaths,
+  workingSnapshot,
+} from '../src/local-controls.ts';
+import { commitFixture, git } from './support/runner-affected.ts';
 import { useDefaultTimeout } from './support/default-timeout.ts';
 import {
   createConfiguredFixture,
   improve,
   parsed,
+  aTest,
   bTest,
   localFixture,
 } from './support/improve-cli.ts';
@@ -19,6 +27,52 @@ import {
 useDefaultTimeout();
 
 const configuredFixture = createConfiguredFixture();
+
+test('改名元と種別変更は作業差分に残し、追加・変更・未追跡だけをテストの根拠にする', async () => {
+  await configuredFixture(async ({ repo }) => {
+    const link = 'test/link.test.ts';
+    const renamed = 'test/new\nname.test.ts';
+    const untracked = 'test/untracked.test.ts';
+    await symlink('a.test.ts', join(repo, link));
+    commitFixture(repo, 'link');
+    git(repo, 'mv', 'test/a.test.ts', renamed);
+    await unlink(join(repo, link));
+    for (const path of [link, bTest, untracked]) {
+      await writeFile(join(repo, path), 'changed');
+    }
+    const paths = workingPaths(repo);
+    expect(paths.all).toEqual(['test/a.test.ts', bTest, link, renamed, untracked]);
+    expect(workingSnapshot(repo).tests).toEqual(testSnapshot(repo));
+    expect([...changedTests(repo, paths).keys()].toSorted()).toEqual([bTest, renamed, untracked]);
+  });
+});
+
+test('作業差分とテストの同時収集は削除・リンク・通常ファイルを区別し、編集後に読み直す', async () => {
+  await configuredFixture(async ({ repo }) => {
+    const input = 'input.txt';
+    const link = 'test/link.test.ts';
+    const file = join(repo, input);
+    await unlink(join(repo, aTest));
+    await symlink('b.test.ts', join(repo, link));
+    await writeFile(file, 'data');
+    await writeFile(join(repo, bTest), 'first');
+    await writeFile(join(repo, 'test/0.test.ts'), 'untracked');
+    const working = sha256(
+      JSON.stringify([
+        [input, statSync(file).mode, sha256('data')],
+        [aTest, null],
+        [link, 'b.test.ts'],
+      ]),
+    );
+    const first = workingSnapshot(repo);
+    expect(first).toEqual({ working, tests: testSnapshot(repo) });
+    expect(Object.keys(first.tests)).toEqual([bTest, 'test/0.test.ts']);
+    await writeFile(join(repo, bTest), 'second');
+    const next = workingSnapshot(repo);
+    expect(next).toEqual({ working, tests: testSnapshot(repo) });
+    expect(next.tests).not.toEqual(first.tests);
+  });
+});
 
 test('local tests は改名で HEAD の import が失敗すると今回の境界追加だけ戻す', async () => {
   const module = 'src/adult.ts';
@@ -106,19 +160,49 @@ function expectNovel(result: Record<string, unknown>, mixed: boolean, faultGain:
   ).toBe(true);
 }
 
-function setIndexFlag(repo: string, path: string, flag: string | undefined) {
-  if (flag === undefined) {
-    return undefined;
-  }
-  git(repo, 'update-index', '--' + flag, path);
-  const tag = flag === 'skip-worktree' ? 'S' : 'h';
-  return () => expect(git(repo, 'ls-files', '-v', '--', path)).toBe(tag + ' ' + path);
-}
+test.each([
+  { flag: 'assume-unchanged', target: aTest, tag: 'h' },
+  { flag: 'skip-worktree', target: aTest, tag: 'S' },
+  { flag: 'skip-worktree', target: 'scripts/collect.ts', tag: 'S' },
+])('local tests は HEAD 比較で $target の $flag を区別する', async ({ flag, target, tag }) => {
+  await configuredFixture(async (f) => {
+    const { start, edit, path } = await localFixture(f);
+    const a = join(f.repo, aTest);
+    const gain = '// gain new\n';
+    if (target === aTest) {
+      await writeFile(a, files[aTest] + gain);
+      commitFixture(f.repo, 'detect new in HEAD');
+      await writeFile(a, files[aTest]);
+    }
+    git(f.repo, 'update-index', '--' + flag, target);
+    const outcome = await edit(start(), gain);
+    expect(git(f.repo, 'ls-files', '-v', '--', target)).toBe(tag + ' ' + target);
+    expect(await readFile(a, 'utf8')).toBe(files[aTest]);
+    if (target !== aTest) {
+      const result = parsed(expectSuccess(outcome).stdout);
+      expect(result).toMatchObject({
+        complete: true,
+        delta: { gained: [{ key: 'new' }], gainedFaults: [] },
+      });
+      assert(isRecord(result.comparison));
+      expect(result.comparison.novel).toEqual(result.comparison.net);
+      expect(await readFile(path, 'utf8')).toBe(files[bTest] + gain);
+      return;
+    }
+    const held = parsed(expectFailure(outcome).stdout);
+    expect(held).toMatchObject({
+      complete: false,
+      confirmed: true,
+      missing: { modules: ['src/input.ts'], paths: [bTest] },
+    });
+    expect(held.reason).toContain('HEAD のテスト全体と現実装を比較できません');
+    expect(held.reason).toContain(aTest);
+    expect(held.reason).toContain(flag);
+    expect(await readFile(path, 'utf8')).toBe(files[bTest]);
+  });
+});
 
 const headCases = [
-  { name: 'assume-unchanged', flag: 'assume-unchanged', expected: 'unknown' },
-  { name: 'skip-worktree', flag: 'skip-worktree', expected: 'unknown' },
-  { name: '対象外のフラグ', flag: 'skip-worktree', change: 'weak', expected: 'new' },
   { name: 'B のみ', expected: 'restored' },
   { name: 'A にも空行', change: 'blank', expected: 'restored' },
   { name: 'HEAD から弱い', change: 'weak', expected: 'new' },
@@ -139,7 +223,7 @@ const headCases = [
 
 test.each(headCases)(
   'local tests は HEAD 全体で別ファイルの復活と新規を区別する（$name）',
-  async ({ change, expected, flag, fault = false, addSmall = false }) => {
+  async ({ change, expected, fault = false, addSmall = false }) => {
     const module = 'src/adult.ts';
     const a = 'test/a.test.ts';
     const c = 'test/c.test.ts';
@@ -149,9 +233,9 @@ test.each(headCases)(
     const weak = prefix + boundary.replace('(18)', '(24)').replace('(17)', '(12)');
     const before =
       prefix + "test('base',()=>{expect(adult(30)).toBe(true);expect(small(1)).toBe(true)});\n";
-    const source = 'export const adult=(n:number)=>n>=18;\nexport const small=(n:number)=>n<5;\n';
+    const small = addSmall ? 'n<5' : 'n===1';
+    const source = `export const adult=(n:number)=>n>=18;\nexport const small=(n:number)=>${small};\n`;
     const strong = prefix + boundary;
-    const flagged = change === 'weak' ? 'src/input.ts' : a;
     const headA = change === 'weak' ? weak : strong;
     const headSource = change === 'equivalent' ? source.replace('n>=18', '!(n<18)') : source;
     const broken = change === 'spec';
@@ -166,6 +250,7 @@ test.each(headCases)(
       {
         ...files,
         '.gitignore': 'node_modules\n',
+        '.rein.json': JSON.stringify({ ...config, collect: undefined }),
         [module]: headSource,
         [a]: broken ? headA + "test('old',()=>expect(small(4)).toBe(true));\n" : headA,
         [bTest]: before,
@@ -180,7 +265,6 @@ test.each(headCases)(
           git(f.repo, 'rm', '--cached', '-f', a);
         }
         await writeFile(join(f.repo, module), broken ? source.replace('n<5', 'n<4') : source);
-        const verifyFlag = setIndexFlag(f.repo, flagged, flag);
         const args = ['local', 'tests', '--module', module];
         if (fault) {
           await writeFile(join(f.repo, c), registered);
@@ -200,7 +284,6 @@ test.each(headCases)(
           ['local', 'tests', '--session', start.session, '--items', items],
           {},
         );
-        verifyFlag?.();
         if (fault) {
           expect(await readFile(join(f.repo, c), 'utf8')).toBe(registered);
         }
@@ -222,10 +305,6 @@ test.each(headCases)(
         expect(await readFile(join(f.repo, bTest), 'utf8')).toBe(before);
         if (expected === 'unknown') {
           expect(held.reason).toContain('HEAD のテスト全体と現実装を比較できません');
-          if (flag !== undefined) {
-            expect(held.reason).toContain(a);
-            expect(held.reason).toContain(flag);
-          }
           expect(held.missing).toMatchObject({ modules: [module], paths: [bTest] });
           return;
         }

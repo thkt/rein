@@ -3,7 +3,6 @@ import assert from 'node:assert/strict';
 import {
   appendFileSync,
   existsSync,
-  lstatSync,
   mkdirSync,
   readFileSync,
   realpathSync,
@@ -12,15 +11,16 @@ import {
 import { dirname, join, relative, resolve, sep } from 'node:path';
 import { isDeepStrictEqual, parseArgs } from 'node:util';
 import { commandRunner } from './command.ts';
-import { matchesAny, readConfig, repoPath } from './config.ts';
-import { gitDirectory, gitText } from './git.ts';
+import { readConfig, repoPath } from './config.ts';
+import { gitDirectory } from './git.ts';
+import { changedTests, testSnapshot } from './local-controls.ts';
 import { localLint } from './local-lint.ts';
 import { localTests, mutationItem } from './local-tests.ts';
 import { diagnose } from './improve-diagnose.ts';
 import { acceptMutation, withEdits } from './improve-files.ts';
 import { checkFaults } from './faults.ts';
 import { evaluateVerifications } from './verification.ts';
-import { fingerprint, preservedVersion, retainedEvidence } from './verification-versions.ts';
+import { preservedVersion, retainedEvidence } from './verification-versions.ts';
 import { speed } from './speed.ts';
 import { measure } from './measure.ts';
 import { probe } from './probe.ts';
@@ -230,8 +230,9 @@ function countFindings(source: Record<string, unknown>, items: unknown) {
   };
 }
 
-function fileOutsideCheckout(root: string, bodyFile: string, option: string) {
-  const top = realpathSync(gitText(root, ['rev-parse', '--show-toplevel']).replace(/\n$/, ''));
+type Target = { root: string; top: string; manager: PackageManager };
+
+function fileOutsideCheckout({ root, top }: Target, bodyFile: string, option: string) {
   const body = realpathSync(resolve(root, bodyFile));
   assert(
     relative(top, body).startsWith('..' + sep),
@@ -281,6 +282,7 @@ function localPlan(root: string, kind: Kind) {
       '指定モジュールごとに仕様と関連テストを調べる。間接利用、子プロセス、検証を飛ばす条件も確認する。',
       ...(runner === 'bun'
         ? [
+            'Bun.spawn・Bun.spawnSync の env 省略による選択漏れは、変異検査の前に修正前後を別々の隔離コピーで比較する。commit 禁止の例外は元の Git と独立した各コピー内での比較元作成だけ。全件成功後に入力だけを壊し、--audit --explain と通常選択の両方で --base HEAD を使う。共有ヘルパーは報告のみ。安全に環境を渡せて、見逃しが解消し他の検出も保てたテストだけに env: process.env を明示する。選択の改善は変異の検出に数えない。',
             '通常変異以外の故障案があれば {module,test:[関連テストのパス...],faults:[{from,to}]} を作る。置換が効くか分からない場合は未確認として報告する。',
           ]
         : []),
@@ -306,35 +308,6 @@ function evidenceEntries(path: string) {
       assertObject(entry);
       return entry;
     });
-}
-
-function changedTests(root: string) {
-  const changed = gitText(root, [
-    'diff',
-    '--name-only',
-    '--relative',
-    '-z',
-    '--no-renames',
-    '--diff-filter=AM',
-    'HEAD',
-    '--',
-    '.',
-  ]);
-  const added = gitText(root, ['ls-files', '--others', '--exclude-standard', '-z']);
-  const { testGlobs } = readConfig(root);
-  const tests = new Map<string, Buffer>();
-  for (const path of (changed + added).split('\0')) {
-    if (path && matchesAny(path, testGlobs) && lstatSync(join(root, path)).isFile()) {
-      tests.set(path, readFileSync(join(root, path)));
-    }
-  }
-  return tests;
-}
-
-function testSnapshot(root: string) {
-  return Object.fromEntries(
-    Array.from(changedTests(root), ([path, contents]) => [path, fingerprint(contents)]),
-  );
 }
 
 function verificationDetails(report: Record<string, unknown>) {
@@ -385,14 +358,9 @@ function verificationBody(entries: Record<string, unknown>[], tests: Map<string,
     .join('\n\n');
 }
 
-function applyLint(
-  root: string,
-  manager: PackageManager,
-  items: string,
-  command: string[],
-  change?: unknown,
-) {
-  return withEdits(root, 'lint', fileOutsideCheckout(root, items, '--items'), async (edits) => {
+function applyLint(target: Target, items: string, command: string[], change?: unknown) {
+  const { root, manager } = target;
+  return withEdits(root, 'lint', fileOutsideCheckout(target, items, '--items'), async (edits) => {
     if (change !== undefined) {
       assert(
         isDeepStrictEqual(
@@ -426,13 +394,13 @@ function applyLint(
 }
 
 async function verifyMutation(
-  root: string,
-  manager: PackageManager,
+  target: Target,
   module: string,
   key: string,
   items?: string,
   session?: string,
 ) {
+  const { root, manager } = target;
   checkModule(root, module);
   if (session !== undefined && items !== undefined) {
     const prior = evidenceEntries(evidencePath(root, session)).findLast(
@@ -449,7 +417,7 @@ async function verifyMutation(
   const verified = await withEdits(
     root,
     'tests',
-    items === undefined ? undefined : fileOutsideCheckout(root, items, '--items'),
+    items === undefined ? undefined : fileOutsideCheckout(target, items, '--items'),
     async (edits) => {
       const paths = edits.map(({ path }) => path);
       const preserved = Object.fromEntries(
@@ -491,7 +459,7 @@ async function verifyMutation(
 
 const isKind = (kind: string | undefined): kind is Kind => kind === 'tests' || kind === 'lint';
 
-export function improve(root: string, args: string[], targetManager: () => PackageManager) {
+export function improve(root: string, args: string[], targetFor: (root: string) => Target) {
   const separator = args.indexOf('--');
   const command = separator === -1 ? [] : args.slice(separator + 1);
   const { values: options, positionals } = parseArgs({
@@ -548,19 +516,20 @@ export function improve(root: string, args: string[], targetManager: () => Packa
     assert(action === 'verify' || (action === 'body' && kind === 'tests'), help);
     assert(existsSync(evidencePath(root, session)), 'local testsの記録がありません');
   }
-  const manager = targetManager();
+  const target = targetFor(root);
+  const { manager } = target;
 
   const actions = {
     speed() {
       assert(nonblank(kind) && only(), help);
       checkSpeedSetup(root);
-      return speed(root, fileOutsideCheckout(root, kind, '計画'), (argv) =>
+      return speed(root, fileOutsideCheckout(target, kind, '計画'), (argv) =>
         runMutation(root, manager, argv, undefined, true),
       );
     },
     measure() {
       assert(nonblank(kind) && nonblank(options.before) && only('before'), help);
-      return measure(root, kind, fileOutsideCheckout(root, options.before, '--before'));
+      return measure(root, kind, fileOutsideCheckout(target, options.before, '--before'));
     },
     faults() {
       assert(nonblank(kind) && (only('compare', 'review') || only('inspect')), help);
@@ -593,12 +562,12 @@ export function improve(root: string, args: string[], targetManager: () => Packa
     apply() {
       const { items } = options;
       assert(kind === 'lint' && nonblank(items) && only('items'), help);
-      return applyLint(root, manager, items, command);
+      return applyLint(target, items, command);
     },
     verify() {
       const { key, items } = options;
       assert(nonblank(kind) && nonblank(key) && only('key', 'items', 'session'), help);
-      return verifyMutation(root, manager, kind, key, items, session);
+      return verifyMutation(target, kind, key, items, session);
     },
     scan() {
       const { module: modules = [], 'timeout-ms': limit } = options;
@@ -642,14 +611,13 @@ export function improve(root: string, args: string[], targetManager: () => Packa
           fault:
             options.fault === undefined
               ? undefined
-              : fileOutsideCheckout(root, options.fault, '--fault'),
+              : fileOutsideCheckout(target, options.fault, '--fault'),
           items:
             options.items === undefined
               ? undefined
-              : fileOutsideCheckout(root, options.items, '--items'),
+              : fileOutsideCheckout(target, options.items, '--items'),
           mutation: (argv, cwd = root, env) =>
             runMutation(cwd, manager, argv, undefined, true, env),
-          snapshot: (cwd = root) => testSnapshot(cwd),
         });
       }
 
@@ -661,15 +629,15 @@ export function improve(root: string, args: string[], targetManager: () => Packa
           nonblank(edits),
         lintForm,
       );
-      const file = fileOutsideCheckout(root, edits, '--edits');
+      const file = fileOutsideCheckout(target, edits, '--edits');
       const result = localLint(
         root,
-        fileOutsideCheckout(root, count, '--count'),
-        fileOutsideCheckout(root, items, '--items'),
+        fileOutsideCheckout(target, count, '--count'),
+        fileOutsideCheckout(target, items, '--items'),
         file,
         approve,
       );
-      if (result.approval === undefined) {
+      if (result.severity === undefined) {
         process.exitCode = 1;
         return result;
       }
@@ -677,8 +645,7 @@ export function improve(root: string, args: string[], targetManager: () => Packa
         return result;
       }
       return applyLint(
-        root,
-        manager,
+        target,
         file,
         [
           join(root, 'node_modules', '.bin', 'ast-grep'),

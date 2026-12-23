@@ -224,7 +224,7 @@ export function localLint(
     return {
       report:
         '保留（sgconfig.yml に languageGlobs があるため、例と既存ファイルを同じ言語で検査できるか確認できません）',
-      approval: undefined,
+      severity: undefined,
     };
   }
   const rule = candidate(file);
@@ -258,7 +258,6 @@ export function localLint(
     existingExit: measured.exit,
   };
   const result = diagnose(source, evidence);
-  const approval = sha256(JSON.stringify([source, rule.edits, config, evidence]));
   if (result.severity && result.severity !== rule.severity) {
     return {
       report:
@@ -268,10 +267,13 @@ export function localLint(
         result.severity +
         'にして再検証してください）',
       evidence,
-      approval: undefined,
+      severity: undefined,
       change: rule.edits,
     };
   }
+  const approval = result.severity
+    ? sha256(JSON.stringify([source, rule.edits, config, evidence]))
+    : undefined;
   if (result.severity && approve !== undefined) {
     assert(approve === approval, '検証結果が変わりました。適用を保留します');
     for (const dir of project.ruleDirs) {
@@ -282,6 +284,6 @@ export function localLint(
     ...result,
     evidence,
     change: rule.edits,
-    approval: result.severity ? approval : undefined,
+    approval,
   };
 }

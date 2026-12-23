@@ -82,7 +82,7 @@ test('local tests は別ファイルだけで再検出できても検出元の�
     {
       ...files,
       '.gitignore': 'node_modules\n',
-      [module]: 'export const adult=(n:number)=>n>=18;\nexport const big=(n:number)=>n>=99;\n',
+      [module]: 'export const adult=(n:number)=>n>=18;\nexport const big=(n:number)=>n===99;\n',
       [bTest]: before,
     },
     async (f) => {

@@ -24,19 +24,20 @@ import { hasKey, optionValues, readObject, shellQuote, tryRead } from './values.
 
 let detected: PackageManager | undefined;
 function targetManager() {
-  return (detected ??= managerFor(process.cwd()));
+  return (detected ??= targetFor(process.cwd()).manager);
 }
 
-function managerFor(root: string) {
+function targetFor(root: string) {
+  const top = findGitRoot(root);
   const manager = detectPackageManager(
     root,
-    findGitRoot(root),
+    top,
     readObject(join(root, 'package.json')).packageManager,
   );
   if (manager.packageManager === null) {
     assert.fail(manager.reason);
   }
-  return manager.packageManager;
+  return { root, top, manager: manager.packageManager };
 }
 
 type Operation = 'affected' | 'classification' | 'changed' | 'mutation';
@@ -442,7 +443,7 @@ const operations: Record<Operation | 'improve', (root: string, args: string[]) =
   },
   async improve(root, args) {
     const { improve } = await import('./improve.ts');
-    const result = await improve(root, args, targetManager);
+    const result = await improve(root, args, targetFor);
     if (result !== undefined) {
       console.log(typeof result === 'string' ? result : JSON.stringify(result, null, 2));
     }

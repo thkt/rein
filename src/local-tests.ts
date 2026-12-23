@@ -4,8 +4,6 @@ import {
   readdirSync,
   mkdtempSync,
   rmSync,
-  lstatSync,
-  readlinkSync,
   mkdirSync,
   readFileSync,
   writeFileSync,
@@ -15,8 +13,8 @@ import { verificationPath } from './installed.ts';
 import { dirname, join } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
 import { commandRunner, FailureAlreadyReported } from './command.ts';
-import { readConfig, matchesAny } from './config.ts';
-import { controls, workingPaths } from './local-controls.ts';
+import { readConfig } from './config.ts';
+import { controls, testSnapshot, workingSnapshot } from './local-controls.ts';
 import { checkFaults } from './faults.ts';
 import { gitText } from './git.ts';
 import { checkApplied, replace, withEdits } from './improve-files.ts';
@@ -47,39 +45,20 @@ type Options = {
     cwd?: string,
     env?: NodeJS.ProcessEnv,
   ) => Promise<{ stdout: string; code: number | null }>;
-  snapshot: (cwd?: string) => Record<string, string>;
 };
 type Row = Record<string, unknown>;
 
-function workingInputs(root: string) {
-  const { testGlobs } = readConfig(root);
-  const changes = [];
-  for (const path of workingPaths(root)) {
-    const target = join(root, path);
-    const stat = lstatSync(target, { throwIfNoEntry: false });
-    if (!stat) {
-      changes.push([path, null]);
-      continue;
-    }
-    if (stat.isSymbolicLink()) {
-      changes.push([path, readlinkSync(target)]);
-      continue;
-    }
-    assert(stat.isFile(), '通常のファイルではありません: ' + path);
-    if (!matchesAny(path, testGlobs)) {
-      changes.push([path, stat.mode, sha256(readFileSync(target))]);
-    }
-  }
-  return sha256(JSON.stringify(changes));
-}
-
 function inputs(root: string, modules: string[]) {
-  const paths = [...modules, 'package.json', '.rein.json'];
-  return {
-    head: gitText(root, ['rev-parse', 'HEAD']),
-    sources: paths.map((path) => sha256(readFileSync(join(root, path)))),
-    working: workingInputs(root),
+  const head = gitText(root, ['rev-parse', 'HEAD']);
+  const { working, tests } = workingSnapshot(root);
+  const source = {
+    head,
+    sources: [...modules, 'package.json', '.rein.json'].map((path) =>
+      sha256(readFileSync(join(root, path))),
+    ),
+    working,
   };
+  return { source, tests };
 }
 
 export function mutationItem(
@@ -249,7 +228,7 @@ function versions(value: unknown): Row[] {
 }
 
 function loadSession(root: string, options: Options) {
-  const { id: session, start, file, snapshot } = options;
+  const { id: session, start, file } = options;
   const scripts = packageScripts(root);
   assert(
     readConfig(root).mutation && nonblank(scripts.mutation) && nonblank(scripts['check:feedback']),
@@ -278,13 +257,12 @@ function loadSession(root: string, options: Options) {
       (isRecord(fault) && nonblank(fault.module) && modules.includes(fault.module)),
     '対象外の故障定義です',
   );
-  const source = inputs(root, modules);
+  const { source, tests: initial } = inputs(root, modules);
   const history = start ? [] : versions(stored.history);
   assert(
     start || history.length === 1 || stored.headSuite === true,
     'HEAD 全体を検査していない旧形式のsessionです。再調査してください',
   );
-  const initial = snapshot();
   const index = history.findLastIndex((row) => isDeepStrictEqual(row.snapshot, initial));
   assert(
     start || (isDeepStrictEqual(source, stored.source) && index >= 0),
@@ -362,7 +340,7 @@ async function runSession(
   options: Options,
   loaded: ReturnType<typeof loadSession>,
 ) {
-  const { id: session, items, file, mutation, snapshot } = options;
+  const { id: session, items, file, mutation } = options;
   const { raw, source, modules, fault, history, initial, index, previous } = loaded;
   const decisions = ['仕様と期待値の根拠', '関連テストの範囲と追加故障案', '故障時の失敗理由'];
   function expectedTests(edits: Parameters<typeof checkApplied>[0]) {
@@ -370,11 +348,14 @@ async function runSession(
       return initial;
     }
     checkApplied(edits);
-    const applied = snapshot();
+    let applied: Record<string, string> | undefined;
     const expected = { ...initial };
     for (const edit of edits) {
       assert(edit.after !== null);
-      if (initial[edit.path] !== undefined && applied[edit.path] === undefined) {
+      if (
+        initial[edit.path] !== undefined &&
+        (applied ??= testSnapshot(root))[edit.path] === undefined
+      ) {
         const head = gitText(root, ['rev-parse', 'HEAD:./' + edit.path]);
         assert(
           gitText(root, ['hash-object', '--', edit.path]) === head ||
@@ -404,16 +385,18 @@ async function runSession(
     return { keys, faults };
   }
   async function check(tests: Record<string, string>) {
-    assert(
-      isDeepStrictEqual(snapshot(), tests) && isDeepStrictEqual(source, inputs(root, modules)),
-      '検査前に入力が変わりました',
-    );
+    if (items !== undefined) {
+      assert(
+        isDeepStrictEqual({ source, tests }, inputs(root, modules)),
+        '検査前に入力が変わりました',
+      );
+    }
     const missing: Row[] = [];
     const { keys, faults } = await inspectScope(root, fault, mutation, missing);
     const full = Object.keys(tests).length === 0;
     const feedback = options.start ? undefined : await runFeedback(root, manager, full);
     assert(
-      isDeepStrictEqual(tests, snapshot()) && isDeepStrictEqual(source, inputs(root, modules)),
+      isDeepStrictEqual({ source, tests }, inputs(root, modules)),
       '検査中に入力が変わりました',
     );
     if (missing.length > 0 || !faults) {
@@ -469,19 +452,14 @@ async function runSession(
       if (delta && edits.length) {
         const registered = [fault?.test].flat().filter(nonblank);
         const inspect = async (cwd: string, env: NodeJS.ProcessEnv, missing: string[]) => {
-          const tests = snapshot(cwd);
-          const controlSource = inputs(cwd, modules);
+          const before = inputs(cwd, modules);
           const remaining = registered.filter((path) => !missing.includes(path));
           const plan = fault && remaining.length ? { ...fault, test: remaining } : undefined;
           const { keys, faults } = await inspectScope(cwd, plan, (args) =>
             mutation(args, cwd, env),
           );
           assert(faults);
-          assert(
-            isDeepStrictEqual(tests, snapshot(cwd)) &&
-              isDeepStrictEqual(controlSource, inputs(cwd, modules)),
-            '対照の入力が変わりました',
-          );
+          assert(isDeepStrictEqual(before, inputs(cwd, modules)), '対照の入力が変わりました');
           checkTargets(result, keys, missing.length ? undefined : faults);
           return hits({ keys, faults });
         };
@@ -548,8 +526,7 @@ async function runSession(
         return [{ id: i + 1, files, valid: true }];
       });
       assert(
-        isDeepStrictEqual(result.snapshot, snapshot()) &&
-          isDeepStrictEqual(source, inputs(root, modules)),
+        isDeepStrictEqual({ source, tests: result.snapshot }, inputs(root, modules)),
         '検出元の確認中に入力が変わりました',
       );
       checkApplied(edits);

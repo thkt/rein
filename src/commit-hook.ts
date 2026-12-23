@@ -1,16 +1,18 @@
-import { type Entry, entriesAfter, isCommitEntry } from './reflog.ts';
+import { type Entry, entriesAfter, isCommitEntry, sameEntry } from './reflog.ts';
 import { commitTarget, unpairedMove } from './commit-target.ts';
+import { isUtf8 } from 'node:buffer';
 import { spawnSync } from 'node:child_process';
 import { createHash, randomUUID } from 'node:crypto';
 import {
+  type Stats,
   closeSync,
   existsSync,
   linkSync,
   lstatSync,
   mkdirSync,
   openSync,
-  readFileSync,
   readSync,
+  readdirSync,
   readlinkSync,
   realpathSync,
   renameSync,
@@ -19,9 +21,17 @@ import {
 } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
-import { gitOutput, gitText } from './git.ts';
+import { gitOutput } from './git.ts';
 import { detectPackageManager, packageScripts } from './inspect.ts';
-import { optionalObject, errorMessage, isRecord, readJson, tryRead, nonblank } from './values.ts';
+import {
+  optionalObject,
+  errorMessage,
+  isRecord,
+  isStringArray,
+  nonblank,
+  sha256,
+  tryRead,
+} from './values.ts';
 
 const configName = '.rein.json';
 const outputLimit = 64 * 1024 * 1024;
@@ -29,26 +39,71 @@ const keptHeadLength = 2000;
 const keptTailLength = 8000;
 const reasonOutputLimit = keptHeadLength + keptTailLength;
 
-function targetDirectories(top: string) {
-  const listed = gitOutput(top, [
-    'ls-files',
-    '--cached',
-    '--others',
-    '--exclude-standard',
-    '-z',
-    '--',
-    configName,
-    `*/${configName}`,
-  ]);
-  const configs = [...new Set((listed ?? '').split('\0'))].filter(
-    (path) => path.endsWith(configName) && existsSync(join(top, path)),
-  );
-  return configs
+const listFiles = ['ls-files', '--cached', '--others', '--exclude-standard', '-z'];
+
+type Inventory = { paths: Set<string>; links: Map<string, TreeEntry> };
+
+function gitPathList(top: string, args: string[]) {
+  const { status, error, stdout } = spawnSync('git', args, { cwd: top, maxBuffer: outputLimit });
+  if (status !== 0 || error || !isUtf8(stdout)) {
+    return undefined;
+  }
+  if (!stdout.length) {
+    return [];
+  }
+  return stdout.at(-1) === 0
+    ? stdout.toString('utf8', 0, stdout.length - 1).split('\0')
+    : undefined;
+}
+
+function inventory(top: string, staged: boolean): Inventory | undefined {
+  const rows = gitPathList(top, staged ? [...listFiles, '-t', '--stage'] : listFiles);
+  if (!rows || !rows.length) {
+    return undefined;
+  }
+  const links = new Map<string, TreeEntry>();
+  if (!staged) {
+    return { paths: new Set(rows), links };
+  }
+  const paths = new Set<string>();
+  for (const row of rows) {
+    if (row.startsWith('? ')) {
+      paths.add(row.slice(2));
+      continue;
+    }
+    const match = /^H (\d{6}) ([a-f0-9]+) 0\t/.exec(row);
+    if (!match) {
+      return undefined;
+    }
+    const path = row.slice(match[0].length);
+    paths.add(path);
+    if (match[1] === '160000' && match[2] !== undefined) {
+      links.set(path, { mode: match[1], oid: match[2] });
+    }
+  }
+  return { paths, links };
+}
+
+function targets(top: string, reuse = false, staged = false) {
+  const files = reuse ? inventory(top, staged) : undefined;
+  const paths =
+    files?.paths ??
+    new Set(
+      (gitOutput(top, [...listFiles, '--', configName, `*/${configName}`]) ?? '').split('\0'),
+    );
+  const directories = [...paths]
+    .filter(
+      (path) =>
+        (path === configName || path.endsWith('/' + configName)) && existsSync(join(top, path)),
+    )
     .map((path) => dirname(path))
     .filter(
-      (directory) => typeof packageScripts(join(top, directory))['check:feedback'] === 'string',
+      (directory) =>
+        typeof packageScripts(join(top, directory))['check:feedback'] === 'string' &&
+        hookEnabled(top, directory),
     )
-    .toSorted();
+    .sort();
+  return { directories, files };
 }
 
 function hookEnabled(top: string, directory: string) {
@@ -103,19 +158,11 @@ function checkDirectory(top: string, directory: string, failures: string[], noti
   return false;
 }
 
-function isEntry(value: unknown): value is Entry {
-  return (
-    isRecord(value) &&
-    typeof value.sha === 'string' &&
-    typeof value.selector === 'string' &&
-    typeof value.action === 'string'
-  );
-}
-
-function reflogEntries(top: string) {
+function reflogEntries(top: string, latestOnly = false) {
   const listed = gitOutput(top, [
     'reflog',
     'show',
+    ...(latestOnly ? ['-1'] : []),
     '--date=raw',
     '--format=%H%x00%gd%x00%gs',
     'HEAD',
@@ -141,22 +188,27 @@ function reflogEntries(top: string) {
 }
 
 function stateFile(session: string, top: string, kind: string) {
-  const key = createHash('sha256')
-    .update(JSON.stringify([session, top, kind]))
-    .digest('hex');
-  return join(tmpdir(), 'rein-commit-hook', key);
+  return join(tmpdir(), 'rein-commit-hook', sha256(JSON.stringify([session, top, kind])));
 }
 
-function writeState(path: string, text: string, replace: boolean) {
+function stateFiles(session: string | undefined, top: string) {
+  if (session === undefined) {
+    return undefined;
+  }
+  const path = (kind: string) => stateFile(session, top, kind);
+  return { cursor: path('cursor'), success: path('success'), unavailable: path('unavailable') };
+}
+
+function writeState(path: string, value: Record<string, unknown>, replace = true) {
   mkdirSync(dirname(path), { recursive: true });
   const temporary = `${path}.${randomUUID()}.tmp`;
-  writeFileSync(temporary, text);
+  writeFileSync(temporary, JSON.stringify(value));
   try {
     if (replace) {
       renameSync(temporary, path);
-      return true;
+    } else {
+      linkSync(temporary, path);
     }
-    linkSync(temporary, path);
     return true;
   } catch (error) {
     if (isRecord(error) && error.code === 'EEXIST') {
@@ -168,16 +220,24 @@ function writeState(path: string, text: string, replace: boolean) {
   }
 }
 
-function cursorText(entries: Entry[]) {
-  return JSON.stringify({ entry: entries.at(-1) ?? null });
+function writeCursor(path: string, entries: Entry[], replace = true) {
+  return writeState(path, { entry: entries.at(-1) ?? null }, replace);
 }
 
-function readCursor(path: string) {
-  const stored = tryRead(() => readJson(path));
-  if (!isRecord(stored) || !(stored.entry === null || isEntry(stored.entry))) {
-    return undefined;
+function readCursor(path: string): Entry | null | undefined {
+  const entry = optionalObject(path)?.entry;
+  if (entry === null) {
+    return null;
   }
-  return { entry: stored.entry };
+  if (
+    isRecord(entry) &&
+    typeof entry.sha === 'string' &&
+    typeof entry.selector === 'string' &&
+    typeof entry.action === 'string'
+  ) {
+    return { sha: entry.sha, selector: entry.selector, action: entry.action };
+  }
+  return undefined;
 }
 
 function guarded<T>(notices: string[], action: () => T) {
@@ -189,62 +249,213 @@ function guarded<T>(notices: string[], action: () => T) {
   }
 }
 
-function prepareCursor(session: string, top: string, notices: string[]) {
-  const prepared = guarded(notices, () => {
-    const path = stateFile(session, top, 'cursor');
-    if (existsSync(path)) {
-      return true;
-    }
-    const entries = reflogEntries(top);
-    if (entries === undefined) {
-      return false;
-    }
-    writeState(path, cursorText(entries), false);
-    return true;
-  });
-  return prepared === true;
+function prepareCursor(path: string, top: string, exists: boolean) {
+  const latest = reflogEntries(top, true);
+  if (!latest) {
+    return false;
+  }
+  if (!exists) {
+    return writeCursor(path, latest, false) && latest.length === 1;
+  }
+  const cursor = readCursor(path);
+  return cursor && latest[0] && sameEntry(cursor, latest[0]);
 }
 
-function fileDigest(path: string, size: number, buffer: Buffer) {
-  const hash = createHash('sha256');
+function blobHash(oid: string, size: number) {
+  return createHash(oid.length === 40 ? 'sha1' : 'sha256').update(`blob ${size}\0`);
+}
+
+function fileDigest(path: string, stat: Stats, buffer: Buffer, entry?: TreeEntry) {
+  const mode = (stat.mode & 0o100) === 0 ? '100644' : '100755';
+  if (entry && entry.mode !== mode) {
+    return undefined;
+  }
+  const { size } = stat;
+  const oid = entry?.oid;
+  const blob = oid === undefined ? undefined : blobHash(oid, size);
   const fd = openSync(path, 'r');
   try {
+    let count = readSync(fd, buffer, 0, buffer.length, null);
+    if (!entry && count === size && count < buffer.length) {
+      return sha256(buffer.subarray(0, count));
+    }
+    const hash = createHash('sha256');
     let total = 0;
-    for (;;) {
-      const count = readSync(fd, buffer, 0, buffer.length, null);
-      if (count === 0) {
-        break;
-      }
-      hash.update(buffer.subarray(0, count));
+    while (count > 0) {
+      const chunk = buffer.subarray(0, count);
+      hash.update(chunk);
+      blob?.update(chunk);
       total += count;
+      count = readSync(fd, buffer, 0, buffer.length, null);
     }
     if (total !== size) {
       throw new Error(`読み取り中にファイルサイズが変わりました: ${path}`);
     }
-    return hash.digest('hex');
+    return blob?.digest('hex') === oid ? hash.digest('hex') : undefined;
   } finally {
     closeSync(fd);
   }
 }
 
-function fingerprint(top: string) {
-  const listed = gitText(top, ['ls-files', '--cached', '--others', '--exclude-standard', '-z']);
+type TreeEntry = { mode: string; oid: string };
+
+function linkDigest(path: string, entry?: TreeEntry) {
+  const target = readlinkSync(path, 'buffer');
+  if (
+    entry &&
+    (entry.mode !== '120000' ||
+      blobHash(entry.oid, target.length).update(target).digest('hex') !== entry.oid)
+  ) {
+    return undefined;
+  }
+  return target.toString('base64');
+}
+
+function commitTree(top: string, sha: string) {
+  const tree = new Map<string, TreeEntry>();
+  const rows = gitPathList(top, ['ls-tree', '-rz', sha]);
+  if (!rows) {
+    return undefined;
+  }
+  for (const row of rows) {
+    const tab = row.indexOf('\t');
+    const [mode, type, oid] = row.slice(0, tab).split(' ');
+    if (
+      tab < 0 ||
+      (type !== 'blob' && !(type === 'commit' && mode === '160000')) ||
+      !nonblank(mode) ||
+      !nonblank(oid)
+    ) {
+      return undefined;
+    }
+    tree.set(row.slice(tab + 1), { mode, oid });
+  }
+  return tree;
+}
+
+function submoduleFiles(
+  root: string,
+  tree: Map<string, TreeEntry>,
+  buffer: Buffer,
+  prefix = '',
+): string | undefined {
+  const hash = createHash('sha256');
+  const names = readdirSync(join(root, prefix), { encoding: 'buffer' });
+  if (!names.every(isUtf8)) {
+    return undefined;
+  }
+  for (const name of names.map((bytes) => bytes.toString('utf8')).sort()) {
+    if (name === '.git' && !prefix) {
+      continue;
+    }
+    const path = prefix + name;
+    const full = join(root, path);
+    const stat = lstatSync(full);
+    if (name === '.git' || (!stat.isDirectory() && !stat.isFile())) {
+      return undefined;
+    }
+    const digest = stat.isDirectory()
+      ? submoduleFiles(root, tree, buffer, path + '/')
+      : fileDigest(full, stat, buffer, tree.get(path));
+    if (digest === undefined) {
+      return undefined;
+    }
+    hash.update(JSON.stringify([name, stat.mode, digest]));
+    if (stat.isFile()) {
+      tree.delete(path);
+    }
+  }
+  return hash.digest('hex');
+}
+
+function submoduleDigest(root: string, buffer: Buffer, entry?: TreeEntry) {
+  if (entry?.mode !== '160000') {
+    return undefined;
+  }
+  const metadata = lstatSync(join(root, '.git'), { throwIfNoEntry: false });
+  if (!metadata || (!metadata.isFile() && !metadata.isDirectory()) || realpathSync(root) !== root) {
+    return undefined;
+  }
+  const status = gitOutput(root, [
+    '--no-optional-locks',
+    '-c',
+    'core.fsmonitor=false',
+    'status',
+    '--porcelain=v2',
+    '--branch',
+    '-z',
+    '--untracked-files=all',
+    '--ignore-submodules=none',
+  ]);
+  const oid = status?.match(/^# branch\.oid ([a-f0-9]+)\0(?:# [^\0]*\0)*$/)?.[1];
+  if (oid !== entry.oid) {
+    return undefined;
+  }
+  const files = commitTree(root, oid);
+  if (!files) {
+    return undefined;
+  }
+  const digest = submoduleFiles(root, files, buffer);
+  return digest !== undefined && files.size === 0 ? [status, digest] : undefined;
+}
+
+function pathDigest(top: string, path: string, stat: Stats, buffer: Buffer, entry?: TreeEntry) {
+  const full = join(top, path);
+  if (stat.isSymbolicLink()) {
+    const target = linkDigest(full, entry);
+    return target === undefined ? undefined : ['link', target];
+  }
+  if (stat.isFile()) {
+    const content = fileDigest(full, stat, buffer, entry);
+    return content === undefined ? undefined : ['file', stat.mode & 0o111, content];
+  }
+  return stat.isDirectory() ? submoduleDigest(full, buffer, entry) : undefined;
+}
+
+function fingerprint(top: string, files: Inventory, tree = files.links) {
   const buffer = Buffer.alloc(256 * 1024);
-  const paths = [...new Set(listed.split('\0'))].filter((path) => path !== '').toSorted();
+  const paths = [...files.paths].sort();
   const hash = createHash('sha256');
   for (const path of paths) {
     const full = join(top, path);
     const stat = lstatSync(full, { throwIfNoEntry: false });
-    if (stat?.isSymbolicLink() === true) {
-      hash.update(JSON.stringify([path, 'link', readlinkSync(full)]));
-    } else if (stat?.isFile() === true) {
-      const content = fileDigest(full, stat.size, buffer);
-      hash.update(JSON.stringify([path, 'file', content]));
-    } else if (stat !== undefined) {
+    if (!stat) {
+      continue;
+    }
+    const digest = pathDigest(top, path, stat, buffer, tree.get(path));
+    if (digest === undefined) {
+      return undefined;
+    }
+    hash.update(JSON.stringify([path, digest]));
+    tree.delete(path);
+  }
+  return tree.size === 0 ? hash.digest('hex') : undefined;
+}
+
+function committedFingerprint(top: string, sha: string, changed: Set<string>, files: Inventory) {
+  if (
+    gitOutput(top, [
+      'diff',
+      '--cached',
+      '--quiet',
+      '--no-ext-diff',
+      '--ignore-submodules=none',
+      sha,
+      '--',
+    ]) !== ''
+  ) {
+    return undefined;
+  }
+  const tree = commitTree(top, sha);
+  if (!tree) {
+    return undefined;
+  }
+  for (const path of changed) {
+    if (!tree.has(path) && lstatSync(join(top, path), { throwIfNoEntry: false })) {
       return undefined;
     }
   }
-  return hash.digest('hex');
+  return fingerprint(top, files, tree);
 }
 
 function worktreeOf(cwd: string) {
@@ -252,30 +463,49 @@ function worktreeOf(cwd: string) {
   return found !== undefined && found !== '' ? realpathSync(found) : undefined;
 }
 
+function callKey(hook: HookInput) {
+  if (process.env.REIN_FULL !== undefined || process.env.REIN_BASE !== undefined) {
+    return undefined;
+  }
+  if (!nonblank(hook.call) || !nonblank(hook.session) || !nonblank(hook.command)) {
+    return undefined;
+  }
+  return sha256(JSON.stringify([hook.host, hook.call, hook.command]));
+}
+
+function takeSuccess(path: string, hook: HookInput) {
+  const claimed = `${path}.${randomUUID()}.tmp`;
+  const stored = tryRead(() => {
+    renameSync(path, claimed);
+    const value = optionalObject(claimed);
+    rmSync(claimed, { force: true });
+    return value;
+  });
+  if (!stored || !nonblank(stored.call) || stored.call !== callKey(hook)) {
+    return undefined;
+  }
+  const { print, directories } = stored;
+  return nonblank(print) && isStringArray(directories) ? { print, directories } : undefined;
+}
+
 function checkBeforeCommit(
   top: string,
-  directories: string[],
-  session: string | undefined,
-  failures: string[],
-  notices: string[],
+  { files, directories }: ReturnType<typeof targets>,
+  path: string | undefined,
+  call: string | undefined,
+  { failures, notices }: Findings,
 ) {
+  if (path !== undefined) {
+    guarded(notices, () => rmSync(path, { force: true }));
+  }
   const checking = checkingDirectories(top, directories, new Set(), failures);
   const print =
-    session !== undefined && checking.length > 0
-      ? guarded(notices, () => fingerprint(top))
+    files && call !== undefined && checking.length > 0
+      ? guarded(notices, () => fingerprint(top, files))
       : undefined;
-  for (const directory of checking) {
-    const passed = checkDirectory(top, directory, failures, notices);
-    if (session !== undefined) {
-      guarded(notices, () => {
-        const path = stateFile(session, top, `print:${directory}`);
-        if (passed && print !== undefined) {
-          writeState(path, print, true);
-        } else {
-          rmSync(path, { force: true });
-        }
-      });
-    }
+  const passed = checking.filter((directory) => checkDirectory(top, directory, failures, notices));
+  if (path !== undefined && print !== undefined && passed.length && !failures.length) {
+    guarded(notices, () => writeState(path, { call, print, directories: passed }));
   }
 }
 
@@ -283,18 +513,6 @@ type Findings = { failures: string[]; notices: string[] };
 
 function denyReason({ failures, notices }: Findings) {
   return [...failures, ...(notices.length ? [notices.join('\n')] : [])].join('\n\n');
-}
-
-function unavailableReflog(session: string, top: string) {
-  const head = gitOutput(top, ['rev-parse', '--verify', 'HEAD']);
-  const path = stateFile(session, top, 'unavailable');
-  if (head !== undefined) {
-    if (tryRead(() => readFileSync(path, 'utf8')) === head) {
-      return 'reported';
-    }
-    writeState(path, head, true);
-  }
-  return undefined;
 }
 
 function followsSavedCommit(top: string, saved: Entry, entries: Entry[]) {
@@ -308,49 +526,110 @@ function followsSavedCommit(top: string, saved: Entry, entries: Entry[]) {
   );
 }
 
-function newCommits(session: string, top: string) {
-  const path = stateFile(session, top, 'cursor');
+function comparisonNotice(top: string) {
+  return `rein commit hook: ${top} のreflogを比較できず、commitの有無を判定できません。対象のパッケージでcheck:feedbackを手動で実行してください`;
+}
+
+function initializeScan(
+  top: string,
+  state: { cursor: string; unavailable: string },
+  entries: Entry[] | undefined,
+  missingCursor: boolean,
+  notices: string[],
+) {
+  const { directories } = targets(top);
+  if (!directories.length) {
+    return undefined;
+  }
+  const head =
+    entries?.length === 0 || !entries
+      ? gitOutput(top, ['rev-parse', '--verify', 'HEAD'])
+      : undefined;
+  const recover = missingCursor && existsSync(state.cursor);
+  if (entries && (missingCursor || head !== undefined)) {
+    guarded(notices, () => writeCursor(state.cursor, entries, !missingCursor || recover));
+  }
+  if (recover) {
+    return {
+      directories,
+      commits: entries?.filter(isCommitEntry) ?? [],
+      recover,
+      files: undefined,
+    };
+  }
+  if (head !== undefined) {
+    if (optionalObject(state.unavailable)?.head === head) {
+      return undefined;
+    }
+    writeState(state.unavailable, { head });
+  } else if (entries) {
+    rmSync(state.unavailable, { force: true });
+    if (!missingCursor) {
+      return undefined;
+    }
+  }
+  notices.push(comparisonNotice(top));
+  return undefined;
+}
+
+function newCommits(
+  state: NonNullable<ReturnType<typeof stateFiles>>,
+  top: string,
+  notices: string[],
+  hasSuccess: boolean,
+) {
+  const { cursor: path, unavailable } = state;
   const cursor = readCursor(path);
-  const entries = reflogEntries(top);
-  if (entries === undefined) {
-    return unavailableReflog(session, top);
+  const entries = reflogEntries(top, cursor === undefined);
+  if (cursor === undefined || !entries || entries.length === 0) {
+    return initializeScan(top, state, entries, cursor === undefined, notices);
   }
-  if (entries.length === 0 && gitOutput(top, ['rev-parse', '--verify', 'HEAD']) !== undefined) {
-    writeState(path, cursorText(entries), true);
-    return unavailableReflog(session, top);
-  }
-  rmSync(stateFile(session, top, 'unavailable'), { force: true });
-  if (cursor === undefined) {
-    writeState(path, cursorText(entries), existsSync(path));
+  rmSync(unavailable, { force: true });
+  const added = entriesAfter(cursor, entries);
+  if (!added.length) {
     return undefined;
   }
-  const added = entriesAfter(cursor.entry, entries);
-  if (added.length === 0) {
-    return [];
+  const commits = added.filter(isCommitEntry);
+  const { directories, files } = targets(
+    top,
+    hasSuccess && commits.length === 1 && commits[0]?.action.startsWith('commit:') === true,
+  );
+  if (!directories.length) {
+    return undefined;
   }
-  writeState(path, cursorText(entries), true);
+  writeCursor(path, entries);
   if (
-    cursor.entry !== null &&
+    cursor !== null &&
     added.length === entries.length &&
-    !followsSavedCommit(top, cursor.entry, entries)
+    !followsSavedCommit(top, cursor, entries)
   ) {
+    notices.push(comparisonNotice(top));
     return undefined;
   }
-  return added.filter(isCommitEntry);
+  return commits.length ? { directories, commits, recover: false, files } : undefined;
 }
 
 function changedPaths(top: string, commits: Entry[]) {
   const paths = new Set<string>();
   for (const sha of new Set(commits.map((commit) => commit.sha))) {
-    const parent = gitOutput(top, ['rev-parse', '--verify', '--quiet', `${sha}^1`]);
-    const listed =
-      parent !== undefined && parent !== ''
-        ? gitText(top, ['diff', '--name-only', '--no-renames', '--no-relative', '-z', parent, sha])
-        : gitText(top, ['diff-tree', '-r', '--root', '--no-commit-id', '--name-only', '-z', sha]);
-    for (const path of listed.split('\0')) {
-      if (path !== '') {
-        paths.add(path);
-      }
+    const listed = gitPathList(top, [
+      'diff-tree',
+      '-r',
+      '--root',
+      '--diff-merges=first-parent',
+      '--no-commit-id',
+      '--name-only',
+      '--no-renames',
+      '--no-relative',
+      '-z',
+      sha,
+      '--',
+    ]);
+    if (!listed) {
+      return undefined;
+    }
+    for (const path of listed) {
+      paths.add(path);
     }
   }
   return paths;
@@ -375,9 +654,8 @@ function checkingDirectories(
   touched: Set<string> | undefined,
   beforeFailures?: string[],
 ) {
-  const enabled = directories.filter((directory) => hookEnabled(top, directory));
-  if (touched === undefined || enabled.every((directory) => touches(touched, directory))) {
-    return enabled;
+  if (touched === undefined || directories.every((directory) => touches(touched, directory))) {
+    return directories;
   }
   const status = gitOutput(
     top,
@@ -391,7 +669,7 @@ function checkingDirectories(
     { ...process.env, GIT_OPTIONAL_LOCKS: '0' },
   );
   if (status === undefined) {
-    return enabled;
+    return directories;
   }
   const entries = new Set(status.split('\0'));
   for (const entry of entries) {
@@ -403,7 +681,7 @@ function checkingDirectories(
     if (
       beforeFailures &&
       (/^[A-Z]{2}/.test(entry) || (entry.startsWith('D ') && entries.has(`?? ${path}`))) &&
-      enabled.some((directory) => directory === '.' || path.startsWith(`${directory}/`))
+      directories.some((directory) => directory === '.' || path.startsWith(`${directory}/`))
     ) {
       beforeFailures.push(
         `ステージと作業ツリーの内容が異なります: ${JSON.stringify(path)}。差分を確認し、両者を揃えてからcommitを単独で実行してください`,
@@ -411,26 +689,30 @@ function checkingDirectories(
       return [];
     }
   }
-  return enabled.filter((directory) => touches(touched, directory));
+  return directories.filter((directory) => touches(touched, directory));
 }
 
 function checkAfterCommit(
-  session: string,
+  success: ReturnType<typeof takeSuccess>,
   top: string,
-  directories: string[],
-  commits: Entry[],
+  { directories, commits, recover, files }: NonNullable<ReturnType<typeof newCommits>>,
   failures: string[],
   notices: string[],
 ) {
-  const touched = tryRead(() => changedPaths(top, commits));
-  const candidates = checkingDirectories(top, directories, touched);
+  const touched = recover ? undefined : tryRead(() => changedPaths(top, commits));
+  const candidates = checkingDirectories(top, directories, touched && new Set(touched));
   if (candidates.length === 0) {
     return;
   }
-  const print = guarded(notices, () => fingerprint(top));
+  const commit = commits[0];
+  const reusable =
+    touched !== undefined &&
+    success !== undefined &&
+    files !== undefined &&
+    commit !== undefined &&
+    guarded(notices, () => committedFingerprint(top, commit.sha, touched, files)) === success.print;
   for (const directory of candidates) {
-    const kept = tryRead(() => readFileSync(stateFile(session, top, `print:${directory}`), 'utf8'));
-    if (print === undefined || kept !== print) {
+    if (!reusable || !success.directories.includes(directory)) {
       checkDirectory(top, directory, failures, notices);
     }
   }
@@ -443,7 +725,9 @@ interface AfterFindings extends Findings {
 
 function blockReason({ top, commits, failures }: AfterFindings) {
   const shas = [...new Set(commits.map((commit) => commit.sha.slice(0, 7)))].join(',');
-  const headline = `rein commit hook: 次のcommitの後の作業ディレクトリで、check:feedbackが失敗しました: ${shas}（${top}）`;
+  const headline = shas
+    ? `rein commit hook: 次のcommitの後の作業ディレクトリで、check:feedbackが失敗しました: ${shas}（${top}）`
+    : `rein commit hook: cursorの復旧時にcheck:feedbackが失敗しました（${top}）`;
   return `${headline}\n${failures.join('\n\n')}`;
 }
 
@@ -557,22 +841,28 @@ function takeStart(path: string | undefined) {
     return undefined;
   }
   return tryRead(() => {
-    const start = readFileSync(path, 'utf8');
+    const start = optionalObject(path)?.cwd;
     rmSync(path);
-    return start;
+    return nonblank(start) ? start : undefined;
   });
 }
 
 function observedWorktrees(
-  selected: string | undefined,
+  target: {
+    selected: string | undefined;
+    directory: string | undefined;
+    destination?: string | undefined;
+  },
   origin: string | undefined,
   cwd: string,
-  destination?: string,
 ) {
+  const { selected, directory, destination } = target;
   const tops = new Set([selected]);
   if (origin !== undefined) {
     for (const location of new Set([origin, cwd])) {
-      tops.add(worktreeOf(location));
+      if (location !== directory && location !== destination) {
+        tops.add(worktreeOf(location));
+      }
     }
   }
   if (destination !== undefined) {
@@ -589,7 +879,7 @@ function resolveTarget(hook: HookInput, origin: string, missingStart: boolean) {
   }
   if (move === 'uncertain') {
     const selected = worktreeOf(origin);
-    return { selected, direct: false, uncertain: true };
+    return { selected, directory: origin, direct: false, uncertain: true };
   }
   const arrived = typeof move === 'object' ? move : undefined;
   const target = commitTarget(origin, command, arrived);
@@ -600,6 +890,7 @@ function resolveTarget(hook: HookInput, origin: string, missingStart: boolean) {
       (move !== undefined || (target.direct && target.directory !== origin)));
   return {
     selected,
+    directory: target?.directory,
     destination: target?.directory === target?.destination ? undefined : target?.destination,
     direct: hook.layer === 'front' && target?.direct === true,
     uncertain,
@@ -619,12 +910,7 @@ function inspectLocations(hook: HookInput, cwd: string, start: string | undefine
     return results;
   }
   const includeOrigin = hook.call !== undefined || (missingStart && uncertain);
-  const tops = observedWorktrees(
-    selected,
-    includeOrigin ? origin : undefined,
-    cwd,
-    target.destination,
-  );
+  const tops = observedWorktrees(target, includeOrigin ? origin : undefined, cwd);
   for (const top of tops) {
     if (top === undefined) {
       continue;
@@ -649,38 +935,39 @@ function inspectHook(hook: HookInput) {
     first &&
     results.every((r) => !r.failures.length)
   ) {
-    guarded(first.notices, () => writeState(path, cwd, true));
+    guarded(first.notices, () => writeState(path, { cwd }));
   }
   return results;
 }
 
 function inspectWorktree(hook: HookInput, top: string, direct: boolean): AfterFindings | undefined {
-  const { session } = hook;
-  const directories = targetDirectories(top);
-  if (!directories.some((directory) => hookEnabled(top, directory))) {
-    return undefined;
-  }
+  const state = stateFiles(hook.session, top);
   const notices: string[] = [];
   const failures: string[] = [];
-  if (hook.layer === 'back' && session !== undefined) {
-    const commits = guarded(notices, () => newCommits(session, top));
-    if (commits === 'reported') {
-      return undefined;
+  if (hook.layer === 'back' && state) {
+    const success = takeSuccess(state.success, hook);
+    const scan = guarded(notices, () => newCommits(state, top, notices, success !== undefined));
+    if (scan) {
+      checkAfterCommit(success, top, scan, failures, notices);
     }
-    if (!commits) {
-      notices.push(
-        `rein commit hook: ${top} のreflogを比較できず、commitの有無を判定できません。対象のパッケージでcheck:feedbackを手動で実行してください`,
-      );
-      return { top, commits: [], failures, notices };
-    }
-    if (commits.length) {
-      checkAfterCommit(session, top, directories, commits, failures, notices);
-    }
-    return { top, commits, failures, notices };
+    return { top, commits: scan?.commits ?? [], failures, notices };
   }
-  const tracked = session !== undefined && prepareCursor(session, top, notices);
+  const exists = state !== undefined && existsSync(state.cursor);
+  if (!direct && exists) {
+    return { top, commits: [], failures, notices };
+  }
+  const call = direct ? callKey(hook) : undefined;
+  const selected = targets(top, call !== undefined, true);
+  if (!selected.directories.length) {
+    return undefined;
+  }
+  const tracked =
+    state &&
+    (!exists || call !== undefined) &&
+    guarded(notices, () => prepareCursor(state.cursor, top, exists));
   if (direct) {
-    checkBeforeCommit(top, directories, tracked ? session : undefined, failures, notices);
+    const key = tracked === true ? call : undefined;
+    checkBeforeCommit(top, selected, state?.success, key, { failures, notices });
   }
   return { top, commits: [], failures, notices };
 }

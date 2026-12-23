@@ -36,6 +36,7 @@ type Listed = {
   rule: string;
   original: string;
   replacement: string;
+  childProcess?: true;
 };
 
 function isListed(value: unknown): value is Listed {
@@ -46,6 +47,7 @@ function isListed(value: unknown): value is Listed {
     typeof value.line === 'number' &&
     typeof value.rule === 'string' &&
     typeof value.original === 'string' &&
+    (value.childProcess === undefined || value.childProcess === true) &&
     typeof value.replacement === 'string'
   );
 }

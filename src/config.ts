@@ -11,31 +11,12 @@ import {
   isPositiveInteger,
 } from './values.ts';
 
-export type FeedbackConfig = {
-  runner: 'bun' | 'vitest';
-  base: string | undefined;
-  collect: string[] | undefined;
-  testGlobs: string[];
-  assurance: string[];
-  prepare: string[];
-  bunArgs: string[];
-  bunWorkers: number;
-  testArgs: string[];
-  allowSkipped: boolean;
-  mutation: boolean;
-  commitHook: boolean;
-  globalChanges: string[];
-  ignoredChanges: string[];
-  dependencies: {
-    inputs: string[];
-    tests: string[];
-  }[];
-};
+export type FeedbackConfig = ReturnType<typeof readConfig>;
 
 export const configExample = `Bunで **/*.test.ts を実行し、mutationを使わない場合の設定例です。runner（bun または vitest）とtestGlobsは通常のテストに合わせてください。
 {"runner":"bun","testGlobs":["**/*.test.ts"],"mutation":false}`;
 
-export function readConfig(root: string): FeedbackConfig {
+export function readConfig(root: string) {
   const path = join(root, '.rein.json');
   assert(
     existsSync(path),
@@ -122,11 +103,10 @@ export function readConfig(root: string): FeedbackConfig {
     testArgs,
     allowSkipped,
     mutation,
-    commitHook,
     globalChanges,
     ignoredChanges,
     dependencies,
-  };
+  } satisfies { runner: typeof runner } & Record<string, unknown>;
 }
 
 const globTokens: Record<string, string> = {

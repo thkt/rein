@@ -190,6 +190,8 @@ test('applyは既存のscript・設定・ローカル差分を保ち、接続し
   await fixture(files, async (f) => {
     await writeFile(join(f.repo, 'local.txt'), 'keep local changes');
     apply(f);
+    expect(existsSync(join(f.repo, 'AGENTS.md'))).toBe(false);
+    expect(existsSync(join(f.repo, 'CLAUDE.md'))).toBe(false);
     expect(object(await readFile(join(f.repo, 'package.json'), 'utf8'))).toMatchObject({
       scripts: {
         check: 'bun test test',

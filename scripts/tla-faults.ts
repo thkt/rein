@@ -162,7 +162,7 @@ export const suites: Record<string, Suite> = {
     implementation: 'reflog',
     faults: [
       ['scanInOrder', '保存位置を再度読む', 'slice(index + 1)', 'slice(index)'],
-      ['scanInOrder', 'selectorを無視', 'entry.selector === remembered.selector', 'true'],
+      ['scanInOrder', 'selectorを無視', 'a.selector === b.selector', 'true'],
     ],
   },
   retry: {
@@ -183,9 +183,9 @@ export const suites: Record<string, Suite> = {
       ],
       [
         'missingResult',
-        '報告がない初回実行を失敗として記録',
-        'inputs === undefined && result?.failed !== true',
-        'false',
+        '読み込んだ初回実行の報告がないときに失敗記録を破棄',
+        'if (!result || result.failed)',
+        "if (!result && !previous) return 'dropRecord'; if (!result || result.failed)",
       ],
       ['noPassingTests', '全件skipを採用', 'result.passed > 0', 'result.passed >= 0'],
     ],

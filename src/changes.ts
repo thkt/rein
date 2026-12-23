@@ -6,15 +6,7 @@ import { changesSince, defaultBase, gitOutput, isUntracked, resolveCommit } from
 import type { PackageManager } from './installed.ts';
 import { nearestLockfiles } from './lockfiles.ts';
 
-export type AffectedChanges = {
-  gitRootPath: string;
-  mergeBaseCommit: string;
-  changedInRootAndAncestorLockfiles: string[];
-  otherChangedOutsideRoot: string[];
-  untracked: string[];
-  changedAncestorLockfiles: string[];
-  existingAncestorLockfiles: string[];
-};
+export type AffectedChanges = Awaited<ReturnType<typeof affectedChanges>>;
 
 export type ComparisonBase = {
   diagnosticSubject: string;
@@ -91,11 +83,7 @@ export function comparisonBase(
   return { diagnosticSubject: '既定の比較元', ref: found.base, commit: found.commit };
 }
 
-export async function affectedChanges(
-  root: string,
-  base: ComparisonBase,
-  manager: PackageManager,
-): Promise<AffectedChanges> {
+export async function affectedChanges(root: string, base: ComparisonBase, manager: PackageManager) {
   const { mergeBaseCommit, changedInRoot, changedOutsideRoot, untracked, gitRootPath } =
     await changesSince(root, base);
   const { directory, files } = nearestLockfiles(

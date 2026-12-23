@@ -344,13 +344,17 @@ test('localは作業中の差分を保ち、認証なしで規則診断とrunner
   await configuredFixture(async (f) => {
     const gh = await fakeGh(f);
     await writeFile(join(f.repo, 'notes'), '作業中');
-    const plan = (kind: string, withFault = false) => {
+    const plan = (kind: string, bunTests = false) => {
       const parsedResult = parsed(expectSuccess(improve(f, ['local', kind], gh.env)).stdout);
       const { steps } = parsedResult;
       assert(isStringArray(steps));
       expect(parsedResult.proceed).toBe(true);
-      expect(steps.join(' ')).toContain('local ' + kind);
-      expect(steps.join(' ').includes('--fault')).toBe(withFault);
+      const instructions = steps.join(' ');
+      expect(instructions).toContain('local ' + kind);
+      expect(instructions.includes('--fault')).toBe(bunTests);
+      for (const hint of ['env: process.env', '--audit --explain', '--base HEAD']) {
+        expect(instructions.includes(hint)).toBe(bunTests);
+      }
       return parsedResult.session;
     };
     expect(plan('lint')).toBeUndefined();

@@ -4,7 +4,7 @@ import { writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { config, files, installedFixtureWithModules } from './support/rein-batch.ts';
 import type { Fixture } from './support/rein-batch.ts';
-import { baseEnv } from './support/runner-affected.ts';
+import { baseEnv, reusableFixture } from './support/runner-affected.ts';
 import { vitestConfig, vitestHeader } from './support/vitest.ts';
 import { useDefaultTimeout } from './support/default-timeout.ts';
 
@@ -38,15 +38,17 @@ for (const [runner, executable, project] of [
   ['Bun', process.execPath, files],
   ['Vitest', process.execPath, vitestFiles],
 ] as const) {
+  const runnerFixture = reusableFixture(installedFixtureWithModules, project);
+
   test(`${runner}の検査が通れば、出力の読み手が先に閉じてもaffectedの終了コードは0になる`, async () => {
-    await installedFixtureWithModules(project, async (f) => {
+    await runnerFixture(async (f) => {
       await writeFile(join(f.repo, 'src/input.ts'), 'export const value = 2;\n');
       expect(await affectedExitCode(f, executable)).toBe(0);
     });
   }, 120000);
 
   test(`${runner}の検査が落ちれば、出力の読み手が先に閉じてもaffectedの終了コードは非ゼロになる`, async () => {
-    await installedFixtureWithModules(project, async (f) => {
+    await runnerFixture(async (f) => {
       await writeFile(join(f.repo, 'src/input.ts'), 'export const value = 0;\n');
       expect(await affectedExitCode(f, executable)).toBeGreaterThan(0);
     });

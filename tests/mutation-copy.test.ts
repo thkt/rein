@@ -8,10 +8,11 @@ import {
   mkdirSync,
   mkdtempSync,
   realpathSync,
+  renameSync,
   rmSync,
   writeFileSync,
 } from 'node:fs';
-import { readFile } from 'node:fs/promises';
+import { readFile, readlink, stat } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { commandRunner, type Run } from '../src/command.ts';
@@ -23,15 +24,51 @@ import { useDefaultTimeout } from './support/default-timeout.ts';
 
 useDefaultTimeout();
 
-test('末尾に空白がある作業ツリーから変更中のファイルを写す', async () => {
+test('改行と末尾の空白がある作業ツリーから変更中のファイルを写す', async () => {
   await fixture({ 'input.txt': 'original' }, async (f) => {
-    const repo = f.repo + ' ';
+    const repo = f.repo + '\nlinked ';
     git(f.repo, 'worktree', 'add', '--detach', repo);
     writeFileSync(join(repo, 'input.txt'), 'edited');
     const contents = await bunTestCopies(repo)((copy) =>
       readFile(join(copy.root, 'input.txt'), 'utf8'),
     );
     expect(contents).toBe('edited');
+  });
+});
+
+test('作業中の実行権限と相対リンクを保ち、削除済みと無視したファイルは写さない', async () => {
+  await fixture({ 'bin/run': 'run', deleted: 'old', '.gitignore': 'ignored' }, async ({ repo }) => {
+    chmodSync(join(repo, 'bin/run'), 0o755);
+    rmSync(join(repo, 'deleted'));
+    writeFileSync(join(repo, 'ignored'), 'secret');
+    symlinkSync('../deleted', join(repo, 'bin/link'));
+    await bunTestCopies(repo)(async ({ root }) => {
+      expect((await stat(join(root, 'bin/run'))).mode & 0o777).toBe(0o755);
+      expect(await readlink(join(root, 'bin/link'))).toBe('../deleted');
+      expect(existsSync(join(root, 'deleted'))).toBe(false);
+      expect(existsSync(join(root, 'ignored'))).toBe(false);
+    });
+  });
+});
+
+test('追跡ディレクトリを移動して相対リンクに置き換えてもリンク先を写す', async () => {
+  await fixture({ 'src/input.ts': 'before' }, async ({ repo }) => {
+    renameSync(join(repo, 'src'), join(repo, 'real'));
+    symlinkSync('real', join(repo, 'src'));
+    await bunTestCopies(repo)(async ({ root }) => {
+      expect(await readlink(join(root, 'src'))).toBe('real');
+      expect(await readFile(join(root, 'src/input.ts'), 'utf8')).toBe('before');
+    });
+  });
+});
+
+test('HEAD と同名のタグがあっても写しのブランチを維持する', async () => {
+  await fixture({ 'input.txt': 'original' }, async (f) => {
+    git(f.repo, 'checkout', '-b', 'feature');
+    git(f.repo, 'update-ref', 'refs/tags/HEAD', 'HEAD');
+    await bunTestCopies(f.repo)(async (copy) => {
+      expect(git(copy.root, 'symbolic-ref', 'HEAD')).toBe('refs/heads/feature');
+    });
   });
 });
 
@@ -122,6 +159,7 @@ test('通常版と故障版のprepareとテストが書き換えた依存を次�
 for (const modules of ['node_modules', 'node_modules/lib/node_modules']) {
   if (existsSync(modules + '/.vitest-cache')) throw Error(modules);
 }
+if (!existsSync('draft/package.json') || existsSync('draft/node_modules')) throw Error('draft');
 if ((statSync('node_modules').mode & 0o777) !== 0o711) throw Error('mode');
 for (const path of ['node_modules/pkg/value', 'node_modules/lib/node_modules/dep']) {
   if (readFileSync(path, 'utf8') !== 'original') throw Error(path);
@@ -170,6 +208,9 @@ test('value', () => {
     }
     writeFileSync(join(repo, 'src.ts'), 'export const value = 2;');
     writeFileSync(join(repo, 'untracked'), 'new');
+    mkdirSync(join(repo, 'draft/node_modules'), { recursive: true });
+    writeFileSync(join(repo, 'draft/package.json'), '{}');
+    writeFileSync(join(repo, 'draft/node_modules/ignored'), 'ignored');
     const { results } = await checkFaults(repo, 'plan.json', undefined, 'review');
     expect(results).toMatchObject([
       { after: [{ failed: ['value'] }] },
@@ -322,16 +363,17 @@ test('cancel', () => {
   );
 });
 
-test.skipIf(process.platform !== 'darwin' || process.getuid?.() === 0)(
-  '並行コピーの一部が失敗したら他の依存のコピーも終えてから写しを消す',
-  async () => {
+for (const dir of ['src', 'node_modules']) {
+  test.skipIf(
+    (dir === 'node_modules' && process.platform !== 'darwin') || process.getuid?.() === 0,
+  )(`${dir}の並行コピーの一部が失敗しても全コピーが終わってから写しを消す`, async () => {
     await fixture({ 'package.json': '{}', '.gitignore': 'node_modules/' }, async (f) => {
-      const modules = join(f.repo, 'node_modules');
-      mkdirSync(modules);
-      writeFileSync(join(modules, '000'), 'denied', { mode: 0 });
+      const directory = join(f.repo, dir);
+      mkdirSync(directory);
+      writeFileSync(join(directory, '000'), 'denied', { mode: 0 });
       for (let i = 0; i < 100; i++) {
-        mkdirSync(join(modules, 'pkg' + i));
-        writeFileSync(join(modules, 'pkg' + i, 'index.js'), 'ok');
+        mkdirSync(join(directory, 'pkg' + i));
+        writeFileSync(join(directory, 'pkg' + i, 'index.js'), 'ok');
       }
       const result = spawnSync(
         process.execPath,
@@ -356,8 +398,8 @@ test.skipIf(process.platform !== 'darwin' || process.getuid?.() === 0)(
       expect(result.stderr).toContain('EACCES');
       expect(readdirSync(f.runnerTmpdirOutsideRepo)).toEqual([]);
     });
-  },
-);
+  });
+}
 
 for (const sync of [true, false]) {
   test.skipIf(!sync && process.platform !== 'darwin')(

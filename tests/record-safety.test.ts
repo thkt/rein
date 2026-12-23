@@ -5,17 +5,21 @@ import { chmod, readFile, rm, stat, symlink, utimes, writeFile } from 'node:fs/p
 import { join } from 'node:path';
 import { openRecords, openVerified, verifiedPath } from '../src/records.ts';
 import {
+  bunFailedLine,
   commitFixture,
   fixture,
   git,
   internalRecordFile,
   recordChanges,
+  reusableFixture,
 } from './support/runner-affected.ts';
 import { files, header, installedFixture, run, type Fixture } from './support/rein-batch.ts';
 import { expectFailure, expectSuccess } from './support/command-exit.ts';
 import { useDefaultTimeout } from './support/default-timeout.ts';
 
 useDefaultTimeout();
+
+const configuredFixture = reusableFixture(installedFixture, files);
 
 test('依存記録のハッシュは文字列とバイト列の範囲に対して従来のSHA-256と一致する', () => {
   for (const input of ['', '日本語😀', new Uint8Array([1, 0, 255, 2]).subarray(1, 3)]) {
@@ -103,8 +107,47 @@ test('Bunの全件確認と依存記録の開始処理の間に変化した入�
   });
 });
 
+const priorFixture = reusableFixture(installedFixture, {
+  ...files,
+  'prior.txt': 'prior',
+  'test/a.test.ts': `${header}import { readFileSync, writeFileSync } from 'node:fs';
+test('a', () => {
+  if (process.env.EDIT) writeFileSync('prior.txt', process.env.EDIT);
+  expect(process.env.FAIL).toBeUndefined();
+  expect(readFileSync('prior.txt', 'utf8')).toBe('prior');
+});`,
+});
+
+test('強制全件の開始時に古かった依存を実行中に書き換えても、失敗したテストを再試行する', async () => {
+  await priorFixture(async (f) => {
+    const args = ['run', 'check:affected'];
+    expectSuccess(run(f, args, { REIN_FULL: '1' }));
+    await write(f, 'prior.txt', 'new');
+    commitFixture(f.repo, 'update prior input');
+    expectFailure(run(f, args, { REIN_FULL: '1', EDIT: 'prior', FAIL: '1' }));
+    git(f.repo, 'restore', 'prior.txt');
+    expect(expectFailure(run(f, args, { FAIL: '1' })).output).toContain(bunFailedLine('a'));
+  });
+});
+
+test('強制全件の失敗では前回だけ読んだ入力も残し、実行中に変わった場合は記録を破棄する', async () => {
+  await priorFixture(async (f) => {
+    const full = (env = {}) => run(f, ['run', 'check:affected'], { REIN_FULL: '1', ...env });
+    const entry = () => {
+      const { tests } = readObject(internalRecordFile(f.repo));
+      assertObject(tests);
+      return tests[bounded];
+    };
+    expectSuccess(full());
+    expectFailure(full({ FAIL: '1' }));
+    expect(entry()).toMatchObject({ failed: true, inputs: { 'prior.txt': sha256('prior') } });
+    expectFailure(full({ FAIL: '1', EDIT: 'edited' }));
+    expect(entry()).toBeUndefined();
+  });
+});
+
 test('部分実行・全件のaudit・全件失敗は直前の全件成功記録を置き換えない', async () => {
-  await installedFixture(files, async (f) => {
+  await configuredFixture(async (f) => {
     const full = () => run(f, ['run', 'check:affected'], { REIN_FULL: '1' });
     const saved = () => readFile(verifiedPath(f.repo), 'utf8');
     await write(f, 'src/input.ts', 'export const value = 2;\n');
@@ -131,7 +174,7 @@ test('部分実行・全件のaudit・全件失敗は直前の全件成功記録
 });
 
 test('同じ入力を再検査しても、内容が同じ記録とGitの除外設定は書き直さない', async () => {
-  await installedFixture(files, async (f) => {
+  await configuredFixture(async (f) => {
     await write(f, 'src/input.ts', 'export const value = 2;\n');
     const full = () => expectSuccess(run(f, ['run', 'check:affected'], { REIN_FULL: '1' }));
     full();
@@ -154,7 +197,7 @@ test('同じ入力を再検査しても、内容が同じ記録とGitの除外�
 });
 
 test('Gitのディレクトリへ書けない環境でも、記録を更新して関連選択へ戻り、記録はgitの変更に現れない', async () => {
-  await installedFixture(files, async (f) => {
+  await configuredFixture(async (f) => {
     await write(f, 'src/input.ts', 'export const value = 2;\n');
     const gitDir = join(f.repo, '.git');
     await chmod(gitDir, 0o555);
@@ -246,6 +289,8 @@ test('a', () => { console.log('A_RAN'); expect(value).toBeGreaterThan(0); });\n`
   [unrelated]: unrelatedTest,
 };
 
+const branchFixture = reusableFixture(installedFixture, branchFiles);
+
 function expectBranchChangesSelected(result: ReturnType<typeof run>) {
   expect(result.code, result.output).toBe(0);
   expect(result.output).not.toContain('quality全件の理由:');
@@ -257,7 +302,7 @@ function expectBranchChangesSelected(result: ReturnType<typeof run>) {
 
 for (const amend of [false, true]) {
   test(`記録後のcommit${amend ? 'を書き換えた' : 'を作った'}後も変更が届くqualityだけを選ぶ`, async () => {
-    await installedFixture(branchFiles, async (f) => {
+    await branchFixture(async (f) => {
       git(f.repo, 'checkout', '-b', 'topic');
       await write(f, 'src/input.ts', 'export const value = 2;\n');
       expectSuccess(affected(f));
@@ -301,7 +346,7 @@ test('ファイルの読み込みで依存先を決める入力を比較元の�
 }, 60000);
 
 test('記録の後に、あるテストだけが読むファイルを比較元の中身へ戻し、ほかのテストが読むファイルを変えると、全件にせずその2つのテストを選ぶ', async () => {
-  await installedFixture(branchFiles, async (f) => {
+  await branchFixture(async (f) => {
     await write(f, 'src/input.ts', 'export const value = 2;\n');
     expectSuccess(affected(f));
 
@@ -315,7 +360,7 @@ test('記録の後に、あるテストだけが読むファイルを比較元�
 }, 60000);
 
 test('記録の後に、どの記録にも無いファイルの変更を比較元へ取り込んでも、次の実行は全件にならない', async () => {
-  await installedFixture(branchFiles, async (f) => {
+  await branchFixture(async (f) => {
     await write(f, 'src/input.ts', 'export const value = 2;\n');
     expectSuccess(affected(f));
     await write(f, 'README.md', 'readme\n');
@@ -347,7 +392,7 @@ for (const { version, body } of [
   },
 ]) {
   test(`version: ${version}の記録のファイルは採用せず、全件にする`, async () => {
-    await installedFixture(branchFiles, async (f) => {
+    await branchFixture(async (f) => {
       await write(f, 'src/input.ts', 'export const value = 2;\n');
       expectSuccess(affected(f));
       const path = internalRecordFile(f.repo);

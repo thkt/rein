@@ -99,11 +99,10 @@ export function missingResult() {
   const modules = new Set(['new']);
   const previous = failedA ? new Set(['old']) : undefined;
   const update = fileUpdate(modules, previous, undefined, false);
-  if (!failedA) return update === 'dropRecord';
   return (
     typeof update === 'object' &&
     update.failed &&
-    update.inputs.has('old') &&
+    update.inputs.has('old') === failedA &&
     update.inputs.has('new')
   );
 }

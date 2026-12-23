@@ -1,9 +1,9 @@
 import assert from 'node:assert/strict';
-import { lstatSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { type Stats, lstatSync, readFileSync, readlinkSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
 import { FailureAlreadyReported } from './command.ts';
-import { errorMessage } from './values.ts';
+import { errorMessage, sha256 } from './values.ts';
 import { matchesAny, readConfig } from './config.ts';
 import { gitText } from './git.ts';
 import { bunTestCopies } from './mutation-copy.ts';
@@ -16,7 +16,7 @@ type Observation = { snapshot: unknown; hits: Set<string> };
 export function workingPaths(root: string) {
   const changed = gitText(root, [
     'diff',
-    '--name-only',
+    '--name-status',
     '--relative',
     '--no-renames',
     '-z',
@@ -24,8 +24,78 @@ export function workingPaths(root: string) {
     '--',
     '.',
   ]);
-  const other = gitText(root, ['ls-files', '--others', '--exclude-standard', '-z']);
-  return (changed + other).split('\0').filter(Boolean).sort();
+  const all: string[] = [];
+  const addedOrModified = new Set<string>();
+  const fields = changed.split('\0');
+  for (let i = 0; i < fields.length - 1; i += 2) {
+    const status = fields[i];
+    const path = fields[i + 1];
+    assert(path !== undefined && path !== '');
+    all.push(path);
+    if (status === 'A' || status === 'M') {
+      addedOrModified.add(path);
+    }
+  }
+  const other = gitText(root, ['ls-files', '--others', '--exclude-standard', '-z'])
+    .split('\0')
+    .filter(Boolean);
+  for (const path of other) {
+    addedOrModified.add(path);
+  }
+  return { all: all.concat(other).sort(), addedOrModified };
+}
+
+function workingChange(path: string, target: string, stat: Stats | undefined) {
+  if (!stat || stat.isSymbolicLink()) {
+    return [path, stat ? readlinkSync(target) : null];
+  }
+  assert(stat.isFile(), '通常のファイルではありません: ' + path);
+  return [path, stat.mode, sha256(readFileSync(target))];
+}
+
+function scan(root: string, paths: ReturnType<typeof workingPaths>, includeWorking: boolean) {
+  const { testGlobs } = readConfig(root);
+  const tests = new Map<string, Buffer>();
+  const changes = [];
+  for (const path of includeWorking ? paths.all : paths.addedOrModified) {
+    const test = matchesAny(path, testGlobs);
+    if (!test && !includeWorking) {
+      continue;
+    }
+    const target = join(root, path);
+    const eligible = test && paths.addedOrModified.has(path);
+    const stat = eligible ? lstatSync(target) : lstatSync(target, { throwIfNoEntry: false });
+    if (test && stat?.isFile() === true) {
+      if (eligible) {
+        tests.set(path, readFileSync(target));
+      }
+    } else if (includeWorking) {
+      changes.push(workingChange(path, target, stat));
+    }
+  }
+  return { tests, changes, order: paths.addedOrModified };
+}
+
+export function changedTests(root: string, paths = workingPaths(root)) {
+  return scan(root, paths, false).tests;
+}
+
+function fingerprints({ tests, order }: ReturnType<typeof scan>) {
+  return Object.fromEntries(
+    Array.from(order).flatMap((path) => {
+      const contents = tests.get(path);
+      return contents ? [[path, fingerprint(contents)] as const] : [];
+    }),
+  );
+}
+
+export function testSnapshot(root: string) {
+  return fingerprints(scan(root, workingPaths(root), false));
+}
+
+export function workingSnapshot(root: string) {
+  const result = scan(root, workingPaths(root), true);
+  return { working: sha256(JSON.stringify(result.changes)), tests: fingerprints(result) };
 }
 
 export function controls(
@@ -161,7 +231,7 @@ export function controls(
         );
       }
     }
-    const deleted = workingPaths(root).filter(
+    const deleted = workingPaths(root).all.filter(
       (path) => matchesAny(path, testGlobs) && final[path] === undefined,
     );
     for (const path of deleted) {

@@ -12,7 +12,7 @@ import {
   run,
 } from './support/rein-batch.ts';
 import type { Fixture } from './support/rein-batch.ts';
-import { commitFixture } from './support/runner-affected.ts';
+import { commitFixture, reusableFixture } from './support/runner-affected.ts';
 import { expectSuccess } from './support/command-exit.ts';
 import { useDefaultTimeout } from './support/default-timeout.ts';
 
@@ -189,6 +189,7 @@ test('checked', () => { console.log('RAN_CHECKED'); expect(existsSync('data/chec
   'test/flag.test.ts': `${header}import { existsSync } from 'node:fs';
 test('flag', () => { console.log('RAN_FLAG'); expect(typeof existsSync('data/flag.txt')).toBe('boolean'); });\n`,
 };
+const listingFixture = reusableFixture(installedFixture, listingFiles);
 const listingMarkers = ['RAN_LISTING', 'RAN_TREE', 'RAN_CHECKED', 'RAN_FLAG', 'RAN_OTHER'];
 
 function expectFullRunFor(result: ReturnType<typeof run>, path: string) {
@@ -197,7 +198,7 @@ function expectFullRunFor(result: ReturnType<typeof run>, path: string) {
 }
 
 test('一覧したディレクトリに、どのテストも読まないファイルを足すと全件にし、Gitが無視するファイルを足しても一覧したテストを選ばない。有無を確かめた無いファイルを足すと、確かめたテストを選ぶ', async () => {
-  await installedFixture(listingFiles, async (f) => {
+  await listingFixture(async (f) => {
     await recordEveryQuality(f, 'quality選択: 5件');
 
     await writeFile(join(f.repo, 'data/dir/b.txt'), 'b\n');
@@ -225,7 +226,7 @@ test('一覧したディレクトリに、どのテストも読まないファ�
 }, 90000);
 
 test('有無だけを確かめたディレクトリに、どのテストも読まないファイルを足すと全件にする', async () => {
-  await installedFixture(listingFiles, async (f) => {
+  await listingFixture(async (f) => {
     await recordEveryQuality(f, 'quality選択: 5件');
 
     await writeFile(join(f.repo, 'data/checked/b.txt'), 'b\n');
@@ -238,7 +239,7 @@ for (const { label, path, marker } of [
   { label: 'recursiveの一覧の下の階層', path: 'data/tree/sub/deeper/c.txt', marker: 'RAN_TREE' },
 ]) {
   test(`記録の後に、一覧したディレクトリの${label}へファイルを足す変更を比較元へ取り込むと、ほかのソースを変えた実行は一覧したテストを選ぶ`, async () => {
-    await installedFixture(listingFiles, async (f) => {
+    await listingFixture(async (f) => {
       await recordEveryQuality(f, 'quality選択: 5件');
 
       await mkdir(join(f.repo, path, '..'), { recursive: true });

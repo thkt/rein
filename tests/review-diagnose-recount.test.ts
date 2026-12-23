@@ -1,7 +1,7 @@
 import { expect, test } from 'bun:test';
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import { files, installedFixture, run } from './support/rein-batch.ts';
+import { files, fixture, run } from './support/rein-batch.ts';
 import { diagnosticExamples, fakeGh } from './support/improve.ts';
 import { expectFailure, expectSuccess } from './support/command-exit.ts';
 import { useDefaultTimeout } from './support/default-timeout.ts';
@@ -9,7 +9,7 @@ import { useDefaultTimeout } from './support/default-timeout.ts';
 useDefaultTimeout();
 
 test('最新のcountを渡せば再集計後の不足を示し、診断は保存しない', async () => {
-  await installedFixture(files, async (f) => {
+  await fixture(files, async (f) => {
     const { input } = diagnosticExamples();
     const gh = await fakeGh(f);
     const cli = (...args: string[]) =>

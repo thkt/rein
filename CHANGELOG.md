@@ -8,6 +8,8 @@
 
 - 報告用の空の雛形（`improve body lint`、`review`、`report`、セッション指定なしの `improve body tests`）を廃止しました。検証記録の表示には `improve body tests --session <ID>` を使ってください。
 
+- `apply` が導入する `@mizchi/mutator` を 0.5.13 に更新しました。既に別のバージョンを使っている場合は、`apply` の再実行前に 0.5.13 にそろえてください。
+
 - 改善担当の起動と GitHub 操作を tack に移しました。更新前に[旧版の完了と CI の移行](README.md#旧版からの移行)を確認してください。
 
 - CLI を共有 checkout または Git のコミットに固定した開発依存から実行できるようにしました。各プロジェクトへの実行部のコピーと `.mjs` の生成を廃止しました。

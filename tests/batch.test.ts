@@ -3,7 +3,7 @@ import { expect, test } from 'bun:test';
 import { existsSync } from 'node:fs';
 import { chmod, mkdir, readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import { baseEnv, commitFixture, git } from './support/runner-affected.ts';
+import { baseEnv, commitFixture, git, reusableFixture } from './support/runner-affected.ts';
 import {
   writeConfig,
   applyFeedback,
@@ -26,6 +26,8 @@ import { useDefaultTimeout } from './support/default-timeout.ts';
 import { vitestConfig } from './support/vitest.ts';
 
 useDefaultTimeout();
+
+const configuredFixture = reusableFixture(installedFixture, files);
 
 const names = ['a', 'b', 'c', 'd', 'e'];
 
@@ -277,7 +279,8 @@ test('全件実行の理由は変更ファイルをrepo相対パスで1回ずつ
 });
 
 test('Bunはどのテストにも届かない未追跡のファイルを未追跡の理由として表示し、扱い方を案内する', async () => {
-  await seededFixture(files, async (f) => {
+  await configuredFixture(async (f) => {
+    await recordEveryQualityLeavingInputChanged(f);
     await writeFile(join(f.repo, 'debug.har'), '{}\n');
     const affected = expectSuccess(run(f, ['run', 'check:affected']));
     const lines = affected.stdout.split('\n');
@@ -289,7 +292,8 @@ test('Bunはどのテストにも届かない未追跡のファイルを未追�
 });
 
 test('Bunは未追跡のファイルのパスをgitの引数に渡さずに、未追跡の理由を求める', async () => {
-  await seededFixture(files, async (f) => {
+  await configuredFixture(async (f) => {
+    await recordEveryQualityLeavingInputChanged(f);
     const bin = join(f.signalsOutsideRepo, 'bin');
     await mkdir(bin);
     const shim = join(bin, 'git');
@@ -359,7 +363,8 @@ test('b', () => expect(value).toBeGreaterThan(0));\n`,
 });
 
 test('Bunは区切りの記号を含むパスだけを引用符で囲んで、全件の理由に示す', async () => {
-  await seededFixture(files, async (f) => {
+  await configuredFixture(async (f) => {
+    await recordEveryQualityLeavingInputChanged(f);
     await writeFile(join(f.repo, 'a, b.txt'), 'a\n');
     await writeFile(join(f.repo, 'plain.txt'), 'plain\n');
     const affected = expectSuccess(run(f, ['run', 'check:affected']));
@@ -387,7 +392,7 @@ test('quality候補が0件なら成功とせず非ゼロ終了する', async () 
 });
 
 test('収集と分岐点の取得の両方が失敗したら、完了の順によらず収集の診断を返す', async () => {
-  await installedFixture(files, async (f) => {
+  await configuredFixture(async (f) => {
     const baseThatReadsAsCommitButHasNoMergeBase = 'unrelated';
     git(f.repo, 'checkout', '-q', '--orphan', baseThatReadsAsCommitButHasNoMergeBase);
     commitFixture(f.repo, 'unrelated');
@@ -410,8 +415,10 @@ const mappedToEveryQuality = {
   }),
 };
 
+const mappedFixture = reusableFixture(installedFixture, mappedToEveryQuality);
+
 test('Bunは依存記録が無いとき、変更が明示依存で全qualityへ届いても、どのテストにも届かない未追跡のファイルの扱い方を案内しない', async () => {
-  await installedFixture(mappedToEveryQuality, async (f) => {
+  await mappedFixture(async (f) => {
     await writeFile(join(f.repo, 'data/input.json'), '{"changed":true}\n');
     await writeFile(join(f.repo, 'debug.har'), '{}\n');
     const result = expectSuccess(run(f, ['run', 'check:affected']));
@@ -423,7 +430,7 @@ test('Bunは依存記録が無いとき、変更が明示依存で全qualityへ�
 });
 
 test('依存記録がなければ、明示依存が全qualityへ届いても全件の理由に示し、次回は部分選択へ戻る', async () => {
-  await installedFixture(mappedToEveryQuality, async (f) => {
+  await mappedFixture(async (f) => {
     await writeFile(join(f.repo, 'data/input.json'), '{"changed":true}\n');
     const result = expectSuccess(run(f, ['run', 'check:affected']));
     expect(result.output).toContain('quality全件の理由: 依存記録がありません');
@@ -447,7 +454,8 @@ for (const { label, body } of [
   },
 ]) {
   test(`依存記録が${label}なら、明示依存が全qualityへ届いても全件の理由に示し、次回は部分選択へ戻る`, async () => {
-    await seededFixture(mappedToEveryQuality, async (f) => {
+    await mappedFixture(async (f) => {
+      await recordEveryQualityLeavingInputChanged(f);
       await writeFile(join(f.repo, 'src/input.ts'), files['src/input.ts']);
       await writeFile(internalRecordFile(f.repo), body);
       await writeFile(join(f.repo, 'data/input.json'), '{"changed":true}\n');

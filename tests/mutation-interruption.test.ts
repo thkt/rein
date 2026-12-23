@@ -6,7 +6,7 @@ import { join } from 'node:path';
 import { config, files, header, installedFixtureWithModules } from './support/rein-batch.ts';
 import type { Fixture } from './support/rein-batch.ts';
 import { leftLocations, leftLog, mutatorFiles, temporaryEntries } from './support/mutator.ts';
-import { baseEnv } from './support/runner-affected.ts';
+import { baseEnv, reusableFixture } from './support/runner-affected.ts';
 import { vitestConfig, vitestHeader } from './support/vitest.ts';
 import { useDefaultTimeout } from './support/default-timeout.ts';
 
@@ -29,6 +29,7 @@ test('adult', () => expect(isAdult(30)).toBe(true));
 `,
   'test/beat.test.ts': beating,
 };
+const interruptionFixture = reusableFixture(installedFixtureWithModules, interruptionFiles);
 
 async function cancelDuringMutants(
   f: Fixture,
@@ -74,7 +75,7 @@ async function cancelDuringMutants(
 
 for (const signal of ['SIGHUP', 'SIGTERM', 'SIGINT'] as const) {
   test(`${signal}で取り消すと、mutatorが起こしたテストのプロセスも止まり、標準出力に何も書かず非ゼロで終わる`, async () => {
-    await installedFixtureWithModules(interruptionFiles, async (f) => {
+    await interruptionFixture(async (f) => {
       const { stderr } = await cancelDuringMutants(
         f,
         [
@@ -143,6 +144,10 @@ test('beat', async () => {
 }, 30000);
 `,
 };
+const vitestInterruptionFixture = reusableFixture(
+  installedFixtureWithModules,
+  vitestInterruptionFiles,
+);
 
 async function nodeAndGitOnly(f: Fixture) {
   const bin = join(f.signalsOutsideRepo, 'bin');
@@ -157,7 +162,7 @@ async function nodeAndGitOnly(f: Fixture) {
 
 for (const signal of ['SIGHUP', 'SIGTERM', 'SIGINT'] as const) {
   test(`Vitestの導入先で、壊し方の実行中に${signal}で取り消すと、psの無いPATHでもVitestのテストのプロセスが止まり、標準出力に何も書かず非ゼロで終わる`, async () => {
-    await installedFixtureWithModules(vitestInterruptionFiles, async (f) => {
+    await vitestInterruptionFixture(async (f) => {
       const bin = await nodeAndGitOnly(f);
       await cancelDuringMutants(
         f,

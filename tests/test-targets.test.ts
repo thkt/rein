@@ -1,7 +1,8 @@
+import { checkoutFixture } from './support/runner-affected.ts';
 import { expect, test } from 'bun:test';
 import { chmod, mkdir, readFile, symlink, writeFile } from 'node:fs/promises';
 import { delimiter, dirname, join } from 'node:path';
-import { fixture, run, setup, snapshot } from './support/rein-batch.ts';
+import { run, setup, snapshot } from './support/rein-batch.ts';
 import type { Fixture } from './support/rein-batch.ts';
 import { useDefaultTimeout } from './support/default-timeout.ts';
 
@@ -121,7 +122,7 @@ function report(f: Fixture, args: string[], env: NodeJS.ProcessEnv = {}) {
 const bunFirst = { PATH: [dirname(process.execPath), process.env.PATH].join(delimiter) };
 
 test('tsconfigとlintの未指定を示し、tsconfigのexcludeとreferencesから型検査の対象を判定する', async () => {
-  await fixture(files, async (f) => {
+  await checkoutFixture(files, async (f) => {
     await installBunTools(f, 'tsc');
     expect(report(f, [])).toEqual({
       typecheck: { unchecked: '型検査のtsconfigが指定されていません' },
@@ -157,7 +158,7 @@ const directoryProject = {
 };
 
 test('ディレクトリを渡したtsconfigは、その下のtsconfig.jsonとして調べ、referencesをそのディレクトリから解決する', async () => {
-  await fixture({ ...files, ...directoryProject }, async (f) => {
+  await checkoutFixture({ ...files, ...directoryProject }, async (f) => {
     await installBunTools(f, 'tsc');
     expect(report(f, ['--tsconfig', 'cfg', '--tsconfig', 'cfg/tsconfig.json'])).toMatchObject({
       typecheck: {
@@ -173,7 +174,7 @@ test('ディレクトリを渡したtsconfigは、その下のtsconfig.jsonと�
 });
 
 test('bun checkでも、ディレクトリを渡したtsconfigはその下のtsconfig.jsonとして示す', async () => {
-  await fixture(files, async (f) => {
+  await checkoutFixture(files, async (f) => {
     expect(report(f, ['--tsconfig', '.'], bunFirst)).toMatchObject({
       typecheck: {
         checker: 'bun check',
@@ -185,7 +186,7 @@ test('bun checkでも、ディレクトリを渡したtsconfigはその下のtsc
 });
 
 test('tscがなくrunnerがbunのrepoは、bun checkの一覧で型検査の対象を調べ、referencesの参照先のテストを対象の中とする', async () => {
-  await fixture(files, async (f) => {
+  await checkoutFixture(files, async (f) => {
     expect(report(f, ['--tsconfig', 'tsconfig.json'], bunFirst)).toMatchObject({
       typecheck: {
         checker: 'bun check',
@@ -200,7 +201,7 @@ test('tscがなくrunnerがbunのrepoは、bun checkの一覧で型検査の対�
 });
 
 test('tscがなくrunnerがbunでないrepoは、型検査の対象を確かめられない理由を示して終了0になる', async () => {
-  await fixture(
+  await checkoutFixture(
     {
       ...files,
       '.rein.json': JSON.stringify({
@@ -223,7 +224,7 @@ test('tscがなくrunnerがbunでないrepoは、型検査の対象を確かめ�
 });
 
 test('bun lintでignorePatternsに当たるテストのファイルだけを、lintの対象の外として示す', async () => {
-  await fixture(
+  await checkoutFixture(
     { ...files, '.oxlintrc.json': JSON.stringify({ ignorePatterns: ['tests/e2e/**'] }) },
     async (f) => {
       await installBunTools(f, 'oxlint');
@@ -235,7 +236,7 @@ test('bun lintでignorePatternsに当たるテストのファイルだけを、l
 });
 
 test('lintのコマンドが検査するパスの外にあるテストのファイルは、lintを走らせずに対象の外とする', async () => {
-  await fixture({ ...files, 'srcx/c.test.ts': 'export const c = 1;\n' }, async (f) => {
+  await checkoutFixture({ ...files, 'srcx/c.test.ts': 'export const c = 1;\n' }, async (f) => {
     await fakeTool(f, 'oxlint', 'process.exit(9);\n');
     const config = { runner: 'bun', testGlobs: ['tests/**/*.test.*', 'srcx/*.test.ts'] };
     await writeFile(join(f.repo, '.rein.json'), JSON.stringify(config));
@@ -251,7 +252,7 @@ test('lintのコマンドが検査するパスの外にあるテストのファ�
 const oxlintArgs = ['--linter', 'oxlint', '--lint-path', 'tests'];
 
 test('Oxlintが全件を検査した場合と全件除外した場合は一括実行だけで判定する', async () => {
-  await fixture(files, async (f) => {
+  await checkoutFixture(files, async (f) => {
     const paths = ['tests/e2e/b.test.ts', 'tests/unit/a.test.ts'];
     for (const count of [2, 0]) {
       await fakeTool(
@@ -270,7 +271,7 @@ test('Oxlintが全件を検査した場合と全件除外した場合は一括�
 });
 
 test('Oxlintの検査件数と一覧から、違反ありと違反なしの両方を対象に残す', async () => {
-  await fixture({ ...files, 'tests/unit/c.test.ts': 'debugger;\n' }, async (f) => {
+  await checkoutFixture({ ...files, 'tests/unit/c.test.ts': 'debugger;\n' }, async (f) => {
     const log = join(f.runnerTmpdirOutsideRepo, 'calls');
     await fakeTool(
       f,
@@ -304,7 +305,7 @@ for (const [label, included, excluded] of [
   ['バックスラッシュ', 't/a\\b.test.ts', 't/a/b.test.ts'],
 ] as const) {
   test(`Oxlintの候補に${label}があれば個別に照会し、一覧で区別できないパスの除外を取り違えない`, async () => {
-    await fixture(
+    await checkoutFixture(
       {
         'package.json': files['package.json'],
         '.rein.json': JSON.stringify({ runner: 'bun', testGlobs: ['**/*.test.ts'] }),
@@ -343,7 +344,7 @@ for (const [label, included, excluded] of [
 }
 
 test('Oxlintの検査件数と一覧が一致しなければ個別に確かめる', async () => {
-  await fixture(files, async (f) => {
+  await checkoutFixture(files, async (f) => {
     await fakeTool(
       f,
       'oxlint',
@@ -363,7 +364,7 @@ test('Oxlintの検査件数と一覧が一致しなければ個別に確かめ�
 });
 
 test('Oxlintの終了1で設定エラーと違反を区別し、診断に除外の文言があっても対象に残す', async () => {
-  await fixture(files, async (f) => {
+  await checkoutFixture(files, async (f) => {
     const single = ['--linter', 'oxlint', '--lint-path', 'tests/unit'];
     await fakeTool(
       f,
@@ -389,7 +390,7 @@ test('Oxlintの終了1で設定エラーと違反を区別し、診断に除外�
 });
 
 test('Oxlintを起動できなければ対象外とせず失敗する', async () => {
-  await fixture(files, async (f) => {
+  await checkoutFixture(files, async (f) => {
     await writeFile(join(await binDirectory(f), 'oxlint'), '#!/bin/sh\nexit 0\n', { mode: 0o644 });
     const result = testTargets(f, oxlintArgs);
     expect(result.code).toBe(1);
@@ -399,7 +400,7 @@ test('Oxlintを起動できなければ対象外とせず失敗する', async ()
 });
 
 test('Oxlintの設定を上書きすると同じファイルの対象判定が変わる', async () => {
-  await fixture(files, async (f) => {
+  await checkoutFixture(files, async (f) => {
     await installBunTools(f, 'oxlint');
     for (const directory of ['unit', 'e2e']) {
       await writeFile(
@@ -416,7 +417,7 @@ test('Oxlintの設定を上書きすると同じファイルの対象判定が�
 });
 
 test('oxlintが終了2でも、無視の案内を標準出力に出したファイルは対象外になる', async () => {
-  await fixture(files, async (f) => {
+  await checkoutFixture(files, async (f) => {
     const options = ['--linter', 'oxlint', '--lint-path', 'tests'];
     await fakeTool(f, 'oxlint', "console.log('No files found to lint'); process.exit(2);");
     expect(report(f, options)).toMatchObject({
@@ -434,7 +435,7 @@ for (const { linter, body, crash } of [
   { linter: 'biome', body: fakeBiome, crash: 'Biome encountered an unexpected error' },
 ]) {
   test(`${linter}が無視したと表示したテストのファイルだけを、lintの対象の外として示し、違反の終了1と異常終了2を区別する`, async () => {
-    await fixture(
+    await checkoutFixture(
       {
         ...files,
         'tests/unit/a.test.ts': 'export const a = 1; // VIOLATION\n',
@@ -458,7 +459,7 @@ for (const { linter, body, crash } of [
 }
 
 test('ESLintが無視しなかったファイルでも、有効な規則が1つも無い設定のものはlintの対象の外とする', async () => {
-  await fixture(
+  await checkoutFixture(
     {
       ...files,
       'tests/unit/a.test.js': 'export const a = 1;\n',
@@ -475,7 +476,7 @@ test('ESLintが無視しなかったファイルでも、有効な規則が1つ�
 });
 
 test('確かめられないlintの名前を渡すと、その名前と確かめられるlintの名前を示す', async () => {
-  await fixture(files, async (f) => {
+  await checkoutFixture(files, async (f) => {
     expect(report(f, ['--linter', 'standard', '--lint-path', '.'])).toMatchObject({
       lint: {
         unchecked: 'standardの対象は確かめられません。確かめられるのはoxlint・ESLint・Biomeです',
@@ -485,7 +486,7 @@ test('確かめられないlintの名前を渡すと、その名前と確かめ�
 });
 
 test('lintの実行ファイルがrepoからGitのルートまでに無ければ、lintの対象を確かめられない理由を示す', async () => {
-  await fixture(files, async (f) => {
+  await checkoutFixture(files, async (f) => {
     expect(report(f, ['--linter', 'biome', '--lint-path', '.'])).toMatchObject({
       lint: {
         unchecked: 'node_modules/.bin/biomeが見つからないため、lintの対象は確かめられません',
@@ -512,7 +513,7 @@ test('repoがGitのルートの下にあり、tscとlintの実行ファイルが
     ...files,
     '.oxlintrc.json': JSON.stringify({ ignorePatterns: ['tests/e2e/**'] }),
   };
-  await fixture(nested('workspace', inner), async (f) => {
+  await checkoutFixture(nested('workspace', inner), async (f) => {
     await installBunTools(f, 'tsc', 'oxlint');
     expect(
       report(inDirectory(f, 'workspace'), [
@@ -533,7 +534,7 @@ test('repoがGitのルートの下にあり、tscとlintの実行ファイルが
 });
 
 test('lintの実行ファイルがGitのルートの外にだけあれば、それを使わずにlintの対象を確かめられない理由を示す', async () => {
-  await fixture(files, async (f) => {
+  await checkoutFixture(files, async (f) => {
     await fakeTool({ ...f, repo: dirname(f.repo) }, 'biome', fakeBiome);
     expect(report(f, ['--linter', 'biome', '--lint-path', '.'])).toMatchObject({
       lint: {
@@ -544,7 +545,7 @@ test('lintの実行ファイルがGitのルートの外にだけあれば、そ�
 });
 
 test('--linterを渡して--lint-pathを渡さないと、引数の誤りとして終了1になる', async () => {
-  await fixture(files, async (f) => {
+  await checkoutFixture(files, async (f) => {
     const result = testTargets(f, ['--linter', 'oxlint']);
     expect(result.code, result.output).toBe(1);
     expect(result.stderr).toContain('--lint-path');
@@ -553,7 +554,7 @@ test('--linterを渡して--lint-pathを渡さないと、引数の誤りとし�
 });
 
 test('tscとbun checkとlintで調べても、repoのファイルを変えない', async () => {
-  await fixture(
+  await checkoutFixture(
     { ...files, '.oxlintrc.json': JSON.stringify({ ignorePatterns: ['tests/e2e/**'] }) },
     async (f) => {
       const lintArgs = ['--linter', 'oxlint', '--lint-path', '.'];
