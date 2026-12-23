@@ -126,6 +126,32 @@ test('unread-inputsは、Vitestでは、関連するテストが無いファイ�
 }, 120_000);
 
 test.each([
+  ['5.1.1', false],
+  ['5.1.2', true],
+])(
+  'unread-inputsがVitest %sを受け付けるかは%s',
+  async (version, accepted) => {
+    await fixture(vitestFiles, async (f) => {
+      await applyVitest(f);
+      const vitest = join(f.repo, 'node_modules/vitest');
+      await unlink(vitest);
+      await mkdir(vitest, { recursive: true });
+      await writeFile(
+        join(vitest, 'package.json'),
+        JSON.stringify({ version, bin: { vitest: './cli.mjs' } }),
+      );
+      await writeFile(join(vitest, 'cli.mjs'), "console.error('Vitestを起動');process.exit(1);\n");
+
+      const { stderr } = expectFailure(unreadInputs(f));
+
+      expect(stderr.includes('Vitest 5.1.2以上を導入してください（現在: 5.1.1）')).toBe(!accepted);
+      expect(stderr.includes('Vitestを起動')).toBe(accepted);
+    });
+  },
+  120_000,
+);
+
+test.each([
   ['結果のファイルを書かずに終了0で終わる', '', '.gitignoreが結果を書きませんでした'],
   [
     '結果にファイルの一覧を書かない',

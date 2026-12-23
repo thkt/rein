@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { mkdtempSync, readFileSync, writeFileSync, rmSync } from 'node:fs';
+import { mkdtempDisposableSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
 import { commandRunner, type Run } from './command.ts';
@@ -331,11 +331,11 @@ async function review(
 export async function speed(root: string, file: string, scan: Scan) {
   const plan = planFor(root, file);
   assertRepoRelativePath(plan.path);
-  const dir = mkdtempSync(join(dirname(file), 'rein-speed-'));
+  using directory = mkdtempDisposableSync(join(dirname(file), 'rein-speed-'));
   const events: unknown[] = [];
   const summary: Summary = { rounds: [], mutations: [], faults: [] };
   try {
-    await review(root, plan, dir, scan, events, summary);
+    await review(root, plan, directory.path, scan, events, summary);
     return { complete: true, summary, events };
   } catch (error) {
     process.exitCode = 1;
@@ -347,7 +347,5 @@ export async function speed(root: string, file: string, scan: Scan) {
       events,
       reason: errorMessage(error),
     };
-  } finally {
-    rmSync(dir, { recursive: true, force: true });
   }
 }

@@ -4,8 +4,7 @@ import { spawnSync } from 'node:child_process';
 import {
   writeFileSync,
   existsSync,
-  mkdtempSync,
-  rmSync,
+  mkdtempDisposableSync,
   readFileSync,
   readdirSync,
   realpathSync,
@@ -245,28 +244,24 @@ async function compareTests(root: string, argv: string[]) {
   assert(config.runner === 'bun', 'compare-testsはBunだけで使用できます');
   const run = commandRunner('rein setup compare-testsを同じ引数で再実行');
   const { all } = await classification(root, config, run);
-  const temp = mkdtempSync(join(tmpdir(), 'rein-compare-'));
-  try {
-    const report = join(temp, 'junit.xml');
-    await run([...argv, '--reporter=junit', '--reporter-outfile', report], {
-      cwd: root,
-      stdout: 'capture',
-      allowFailure: true,
-    });
-    const { suites } = readBunSuites(readJunit(report), root);
-    for (const [file, suite] of suites) {
-      if (suite.attributes.tests === '0') {
-        suites.delete(file);
-      }
+  using directory = mkdtempDisposableSync(join(tmpdir(), 'rein-compare-'));
+  const report = join(directory.path, 'junit.xml');
+  await run([...argv, '--reporter=junit', '--reporter-outfile', report], {
+    cwd: root,
+    stdout: 'capture',
+    allowFailure: true,
+  });
+  const { suites } = readBunSuites(readJunit(report), root);
+  for (const [file, suite] of suites) {
+    if (suite.attributes.tests === '0') {
+      suites.delete(file);
     }
-    const listed = new Set(all);
-    const missing = [...listed.difference(suites)];
-    const extra = [...suites.keys()].filter((path) => !listed.has(path)).sort();
-    console.log(JSON.stringify({ missing, extra }));
-    process.exitCode = missing.length + extra.length === 0 ? 0 : 1;
-  } finally {
-    rmSync(temp, { recursive: true, force: true });
   }
+  const listed = new Set(all);
+  const missing = [...listed.difference(suites)];
+  const extra = [...suites.keys()].filter((path) => !listed.has(path)).sort();
+  console.log(JSON.stringify({ missing, extra }));
+  process.exitCode = missing.length + extra.length === 0 ? 0 : 1;
 }
 
 async function verifyProject(repo: string, top: string) {
@@ -275,45 +270,42 @@ async function verifyProject(repo: string, top: string) {
   const run = commandRunner('rein setup verifyを同じ引数で再実行');
   async function check(script: 'check:classification' | 'check:affected' | 'check:feedback') {
     const operation = script === 'check:classification' ? 'classification' : 'affected';
-    const directory = mkdtempSync(join(tmpdir(), 'rein-verify-'));
-    try {
-      const runtimeDir = join(directory, 'runtime');
-      const { code, stdout } = await run([packageManager, 'run', script], {
-        cwd: repo,
-        stdout: 'capture',
-        allowFailure: true,
-        env: {
-          ...process.env,
-          REIN_VERIFY_DIR: directory,
-          REIN_VERIFY_RUNTIME_DIR: runtimeDir,
-          ...(operation === 'affected' ? { [fullVariable]: '1' } : {}),
-        },
-      });
-      assert(code === 0, `${script}が失敗しました\n${stdout}`);
-      const expected =
-        operation === 'classification' ? '分類' : 'check:affectedによる全qualityの実行';
-      const receipts = verificationPath(runtimeDir, repo, operation);
-      const status = receiptStatus(
-        existsSync(verificationPath(directory, repo, operation)),
-        () => (existsSync(receipts) ? readdirSync(receipts) : []),
-        (file) => readObject(join(receipts, file)),
-        runtime,
+    using temporary = mkdtempDisposableSync(join(tmpdir(), 'rein-verify-'));
+    const directory = temporary.path;
+    const runtimeDir = join(directory, 'runtime');
+    const { code, stdout } = await run([packageManager, 'run', script], {
+      cwd: repo,
+      stdout: 'capture',
+      allowFailure: true,
+      env: {
+        ...process.env,
+        REIN_VERIFY_DIR: directory,
+        REIN_VERIFY_RUNTIME_DIR: runtimeDir,
+        ...(operation === 'affected' ? { [fullVariable]: '1' } : {}),
+      },
+    });
+    assert(code === 0, `${script}が失敗しました\n${stdout}`);
+    const expected =
+      operation === 'classification' ? '分類' : 'check:affectedによる全qualityの実行';
+    const receipts = verificationPath(runtimeDir, repo, operation);
+    const status = receiptStatus(
+      existsSync(verificationPath(directory, repo, operation)),
+      () => (existsSync(receipts) ? readdirSync(receipts) : []),
+      (file) => readObject(join(receipts, file)),
+      runtime,
+    );
+    assert(
+      status !== 'legacy',
+      `${script}で実行先を照合できません。旧版のReinまたは環境変数の引き継ぎ漏れがないか、対象とworkspaceのnode_modules/.bin、PATH、scriptsを確認してください`,
+    );
+    assert(
+      status !== 'missing',
+      `${script}は終了0でしたが、このpackageで${expected}を確認できません。package.jsonのscriptsと環境変数の引き継ぎを確認してください。reinの導入とPATHを確認してください`,
+    );
+    if (status !== 'verified') {
+      assert.fail(
+        `${script}で起動したReinまたはBunがsetupと異なります。対象のnode_modules/.binとPATHを確認してください。実行先: ${JSON.stringify(status.mismatch)}、期待: ${JSON.stringify(runtime)}`,
       );
-      assert(
-        status !== 'legacy',
-        `${script}で実行先を照合できません。旧版のReinまたは環境変数の引き継ぎ漏れがないか、対象とworkspaceのnode_modules/.bin、PATH、scriptsを確認してください`,
-      );
-      assert(
-        status !== 'missing',
-        `${script}は終了0でしたが、このpackageで${expected}を確認できません。package.jsonのscriptsと環境変数の引き継ぎを確認してください。reinの導入とPATHを確認してください`,
-      );
-      if (status !== 'verified') {
-        assert.fail(
-          `${script}で起動したReinまたはBunがsetupと異なります。対象のnode_modules/.binとPATHを確認してください。実行先: ${JSON.stringify(status.mismatch)}、期待: ${JSON.stringify(runtime)}`,
-        );
-      }
-    } finally {
-      rmSync(directory, { recursive: true, force: true });
     }
   }
   await check('check:classification');

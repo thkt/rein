@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdtempDisposableSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { sha256 } from '../src/values.ts';
@@ -52,45 +52,42 @@ async function checkRecords(root: string, commit: string, overlap: boolean) {
 type Fault = keyof ReturnType<typeof setup> | 'overlap';
 async function trial(fault: Fault, omit: boolean) {
   const start = performance.now();
-  const cwd = mkdtempSync(join(tmpdir(), 'rein-selection-'));
-  try {
-    const faults = setup(cwd, omit);
-    const git = (...args: string[]) =>
-      execFileSync(
-        'git',
-        [
-          '-c',
-          'core.hooksPath=/dev/null',
-          '-c',
-          'user.name=test',
-          '-c',
-          'user.email=test@example.org',
-          ...args,
-        ],
-        { cwd, env },
-      );
-    git('init', '-q');
-    git('add', '.');
-    git('commit', '--no-gpg-sign', '-qm', 'baseline');
-    const baseline = run(cwd, affected, true);
-    assert(baseline.valid && baseline.failed.length === 0, baseline.log);
-    await checkRecords(cwd, git('rev-parse', 'HEAD').toString().trim(), fault === 'overlap');
-    faults[fault === 'overlap' ? 'child' : fault]();
-    const selected = run(cwd, affected);
-    writeFileSync(join(cwd, '.git', 'selected.json'), JSON.stringify(selected));
-    const full = run(cwd, all);
-    const ms = performance.now() - start;
-    return {
-      selected,
-      full,
-      outcome: outcome(selected, full),
-      ms,
-      overheadMs: ms - selected.ms,
-      baselineMs: baseline.ms,
-    };
-  } finally {
-    rmSync(cwd, { recursive: true, force: true });
-  }
+  using directory = mkdtempDisposableSync(join(tmpdir(), 'rein-selection-'));
+  const cwd = directory.path;
+  const faults = setup(cwd, omit);
+  const git = (...args: string[]) =>
+    execFileSync(
+      'git',
+      [
+        '-c',
+        'core.hooksPath=/dev/null',
+        '-c',
+        'user.name=test',
+        '-c',
+        'user.email=test@example.org',
+        ...args,
+      ],
+      { cwd, env },
+    );
+  git('init', '-q');
+  git('add', '.');
+  git('commit', '--no-gpg-sign', '-qm', 'baseline');
+  const baseline = run(cwd, affected, true);
+  assert(baseline.valid && baseline.failed.length === 0, baseline.log);
+  await checkRecords(cwd, git('rev-parse', 'HEAD').toString().trim(), fault === 'overlap');
+  faults[fault === 'overlap' ? 'child' : fault]();
+  const selected = run(cwd, affected);
+  writeFileSync(join(cwd, '.git', 'selected.json'), JSON.stringify(selected));
+  const full = run(cwd, all);
+  const ms = performance.now() - start;
+  return {
+    selected,
+    full,
+    outcome: outcome(selected, full),
+    ms,
+    overheadMs: ms - selected.ms,
+    baselineMs: baseline.ms,
+  };
 }
 
 async function evaluate(groupName: string, fault: Fault, omit = fault === 'overlap') {
