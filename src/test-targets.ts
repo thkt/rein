@@ -139,12 +139,34 @@ function linted(linter: string, ignored: string, bin: string, path: string, repo
   if (excluded || linter !== 'eslint') {
     return !excluded;
   }
-  const printed = commandJson(bin, 'eslint', ['--print-config', path], repo);
-  const rules = isRecord(printed) && isRecord(printed.rules) ? printed.rules : {};
+  return hasActiveRule(commandJson(bin, 'eslint', ['--print-config', path], repo));
+}
+
+function hasActiveRule(config: unknown) {
+  const rules = isRecord(config) && isRecord(config.rules) ? config.rules : {};
   return Object.values(rules).some((rule) => {
     const severity: unknown = Array.isArray(rule) ? rule[0] : rule;
     return severity !== 'off' && severity !== 0;
   });
+}
+
+function bunLint(repo: string, lintPaths: string[], tests: string[]) {
+  const flags = ['lint', '--no-script'];
+  const { stdout } = execute(
+    process.execPath,
+    [...flags, '--list-files', '--', ...lintPaths],
+    repo,
+  );
+  const listed = new Set(listedFiles(stdout));
+  const included = (path: string) => {
+    if (!listed.has(canonical(join(repo, path)))) {
+      return false;
+    }
+    const config = commandJson(process.execPath, 'bun', [...flags, `--print-config=${path}`], repo);
+    const oxlintConfig = isRecord(config) && 'categories' in config;
+    return oxlintConfig || hasActiveRule(config);
+  };
+  return { linter: 'bun lint', outside: tests.filter((path) => !included(path)) };
 }
 
 function oxlintReport(bin: string, repo: string, paths: string[], message: string) {
@@ -206,10 +228,13 @@ function lint(repo: string, top: string, options: TestTargetOptions, tests: stri
   if (linter === undefined) {
     return { unchecked: 'lintのコマンドが指定されていません' };
   }
+  if (linter === 'bun') {
+    return bunLint(repo, lintPaths, tests);
+  }
   const ignored = ignoreMessages.get(linter);
   if (ignored === undefined) {
     return {
-      unchecked: `${linter}の対象は確かめられません。確かめられるのはoxlint・ESLint・Biomeです`,
+      unchecked: `${linter}の対象は確かめられません。確かめられるのはoxlint・ESLint・Biome・bunです`,
     };
   }
   const bin = nearestFile(repo, `node_modules/.bin/${linter}`, top);

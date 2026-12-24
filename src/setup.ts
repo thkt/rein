@@ -350,7 +350,7 @@ const usage = `使い方: rein setup <操作> --repo <package.jsonがあるデ�
 
   test-targets  testGlobsに当たるファイルのうち、型検査とlintの対象の外のものをJSONで表示します。ファイルは変更しません
                 --tsconfig <型検査が使うtsconfigの--repoからの相対パス>（複数指定可）
-                --linter <oxlint|biome|eslint>
+                --linter <oxlint|biome|eslint|bun>（bunはbun lint）
                 --lint-path <lintのコマンドが検査するパスの--repoからの相対パス>（複数指定可、--linterと併用）
 
   tools  registryの公開日時から採用できる安定版の候補を新しい版から表示します

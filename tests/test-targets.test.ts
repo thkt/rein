@@ -475,11 +475,83 @@ test('ESLintが無視しなかったファイルでも、有効な規則が1つ�
   );
 });
 
+const bunLintArgs = ['--linter', 'bun', '--lint-path', 'src', '--lint-path', 'tests'];
+
+for (const { name, config, outside } of [
+  { name: '設定がない場合', config: {}, outside: ['other/d.test.ts', 'tests/ignored.test.ts'] },
+  {
+    name: 'Oxlintの設定でignorePatternsに当たる場合',
+    config: {
+      '.oxlintrc.json': JSON.stringify({
+        ignorePatterns: ['tests/e2e/**'],
+        categories: { correctness: 'off' },
+        overrides: [{ files: ['tests/unit/**'], rules: { 'no-debugger': 'error' } }],
+      }),
+    },
+    outside: ['other/d.test.ts', 'tests/e2e/b.test.ts', 'tests/ignored.test.ts'],
+  },
+  {
+    name: 'ESLintの設定で無視されるか、有効な規則がない場合',
+    config: {
+      'eslint.config.js': `export default [
+  { ignores: ['tests/e2e/**'] },
+  { files: ['**/*.ts'], rules: { 'no-debugger': 'error' } },
+  { files: ['tests/off/**'], rules: { 'no-debugger': 'off' } },
+];\n`,
+    },
+    outside: ['other/d.test.ts', 'tests/e2e/b.test.ts', 'tests/off/c.test.ts'],
+  },
+]) {
+  test(`bun lintは、${name}に、実際に検査しないテストのファイルだけを対象の外として示し、PATHの別のBunを使わない`, async () => {
+    await checkoutFixture(
+      {
+        ...files,
+        ...config,
+        'package.json': JSON.stringify({ private: true, scripts: { lint: 'exit 9' } }),
+        '.rein.json': JSON.stringify({ runner: 'bun', testGlobs: ['**/*.test.ts'] }),
+        '.gitignore': 'tests/ignored.test.ts\n',
+        'tests/unit/a.test.ts': 'debugger;\n',
+        'tests/off/c.test.ts': 'export const c = 1;\n',
+        'tests/ignored.test.ts': 'export const ignored = 1;\n',
+        'other/d.test.ts': 'export const d = 1;\n',
+      },
+      async (f) => {
+        const oldBun = join(f.runnerTmpdirOutsideRepo, 'old-bun');
+        await mkdir(oldBun);
+        await writeFile(join(oldBun, 'bun'), '#!/bin/sh\nexit 9\n', { mode: 0o755 });
+        const oldBunFirst = { PATH: [oldBun, process.env.PATH].join(delimiter) };
+        const before = await snapshot(f.repo);
+        expect(report(f, bunLintArgs, oldBunFirst)).toMatchObject({
+          lint: { linter: 'bun lint', outside },
+        });
+        expect(await snapshot(f.repo)).toEqual(before);
+      },
+    );
+  });
+}
+
+test('bun lintの設定が壊れているか、指定したパスがなければ、対象外とせず失敗する', async () => {
+  await checkoutFixture(files, async (f) => {
+    const missing = testTargets(f, ['--linter', 'bun', '--lint-path', 'missing']);
+    await writeFile(join(f.repo, '.oxlintrc.json'), '{ broken');
+    const broken = testTargets(f, bunLintArgs);
+    for (const [result, message] of [
+      [missing, 'No files matching the pattern "missing" were found'],
+      [broken, 'Failed to parse oxlint config'],
+    ] as const) {
+      expect(result.code, result.output).toBe(1);
+      expect(result.stderr).toContain(message);
+      expect(result.stdout).toBe('');
+    }
+  });
+});
+
 test('確かめられないlintの名前を渡すと、その名前と確かめられるlintの名前を示す', async () => {
   await checkoutFixture(files, async (f) => {
     expect(report(f, ['--linter', 'standard', '--lint-path', '.'])).toMatchObject({
       lint: {
-        unchecked: 'standardの対象は確かめられません。確かめられるのはoxlint・ESLint・Biomeです',
+        unchecked:
+          'standardの対象は確かめられません。確かめられるのはoxlint・ESLint・Biome・bunです',
       },
     });
   });
