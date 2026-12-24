@@ -530,7 +530,9 @@ git config core.hooksPath .githooks
 bun run check
 ```
 
-`core.hooksPath` を設定すると、commit の直前に、ステージ済みの TypeScript を `bun fmt` で整形して再びステージします。同じファイルに未ステージの変更がある場合は整形せずに commit を止めます。`git commit <パス>` では整形せず、対象ディレクトリに未整形のファイルがあれば止めるので、`bun run format` を実行してください。`check:feedback` は整形を検査しません。整形の検査は `bun run check` と CI で行います。
+rein 自身を開発するときは、編集したファイルを先に整形し、差分を確認してからステージします。たとえば `src/runtime.ts` を変更した場合は、`bun fmt --no-script src/runtime.ts`、`git diff -- src/runtime.ts`、`git add -- src/runtime.ts` の順に進めます。ステージした内容を確認して `git commit` を単独で実行すると、rein の事前 hook が有効なエージェントでは `check:feedback` が整形後の作業ツリーを検査します。同じファイルにステージ済みと未ステージの変更が残っている場合、事前 hook は commit を止めます。
+
+このリポジトリの Git pre-commit hook は、手動 commit や整形忘れに備えるものです。`core.hooksPath` を設定すると、対象ディレクトリのステージ済みファイルを `bun fmt --staged` で整形して再ステージします。同じファイルに未ステージの変更があれば commit を止めます。`git commit <パス>` では対象ディレクトリ全体の整形を検査し、未整形のファイルがあれば止めます。CI では `bun run check` が整形を検査します。rein を導入する他のリポジトリでは、整形の方法とタイミングを各プロジェクトで決められます。
 
 子プロセスも PATH 上の Bun を使います。CI の検査は[ワークフロー](.github/workflows/ci.yml)、個別のコマンドは[package.json](package.json)を参照してください。
 
