@@ -12,6 +12,8 @@
   - `fetch` に渡した `file:` URL、`toMatchFileSnapshot` の比較先
   - `?raw` などのクエリを付けた import、実行時に決まるパスでのテキストなどの import
 
+- `rein setup test-targets` で、`bun lint` の対象から外れるテストを確認できるようにしました。`--linter bun` を指定してください。
+
 - `improve count` の `--local` を廃止しました。フラグを外すと従来と同じく手元で集計できます。
 
 - 報告用の空の雛形（`improve body lint`、`review`、`report`、セッション指定なしの `improve body tests`）を廃止しました。検証記録の表示には `improve body tests --session <ID>` を使ってください。
