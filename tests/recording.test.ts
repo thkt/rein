@@ -12,6 +12,7 @@ import {
   installedFixture,
   run,
 } from './support/rein-batch.ts';
+import { recordedInputs } from '../src/records.ts';
 import { reusableFixture } from './support/runner-affected.ts';
 import { expectFailure, expectSuccess } from './support/command-exit.ts';
 import { useDefaultTimeout } from './support/default-timeout.ts';
@@ -364,6 +365,172 @@ test('source', () => {
       await writeFile(join(f.repo, 'src/input.ts'), 'export const value = 2;\n');
       const result = expectSuccess(run(f, ['run', 'check:affected']));
       expectPartialQuality(result, 1, ['RAN_SOURCE'], ['RAN_OTHER']);
+    },
+  );
+});
+
+for (const [name, expression] of [
+  [
+    'fetchにfile: URLの文字列を渡す',
+    "await (await fetch(new URL('../data/input.txt', import.meta.url).href)).text()",
+  ],
+  [
+    'fetchにfile: URLのRequestを渡す',
+    "await (await fetch(new Request(new URL('../data/input.txt', import.meta.url)))).text()",
+  ],
+  [
+    'fetchにfile:のURLを渡す',
+    "await (await fetch(new URL('../data/input.txt', import.meta.url))).text()",
+  ],
+  ['?rawを付けてimportする', "(await import('../data/input.txt?raw')).default"],
+  [
+    'pathsの別名と?rawを使ってimportする',
+    "(await import(['@', 'data', 'input.txt?raw'].join('/'))).default",
+  ],
+  [
+    '実行時に決まるパスでテキストをimportする',
+    "(await import(['..', 'data', 'input.txt'].join('/'))).default",
+  ],
+] as const) {
+  test(`${name}テストを、同じ入力を読む別のテストがあっても選ぶ`, async () => {
+    await expectReaderSelected(`expect(${expression}).toBe('before');`);
+  });
+}
+
+for (const [specifier, input] of [
+  ["'../data/LICENSE?raw'", 'data/LICENSE'],
+  ["['..', 'data', 'LICENSE'].join('/')", 'data/LICENSE'],
+  ["'../data/LICENSE-2.0?raw'", 'data/LICENSE-2.0'],
+  ["['..', 'data', 'baseline._old?x=/../..'].join('/')", 'data/baseline._old'],
+] as const) {
+  test(`英字で始まる拡張子がないファイルを${specifier}でimportするテストを、同じ入力を読む別のテストがあっても選ぶ`, async () => {
+    await expectReaderSelected(
+      `expect((await import(${specifier}, { with: { type: 'text' } })).default).toBe('before');`,
+      input,
+    );
+  });
+}
+
+test('記録のための確認で例外が起きても、テストのfetchとimportの結果を変えない', async () => {
+  await installedFixture(
+    {
+      ...base,
+      'data/LICENSE': 'text',
+      'data/value.txt': 'value',
+      'test/errors.test.ts': `${header}import { mock } from 'bun:test';
+const target = new URL('../data/value.txt', import.meta.url).href;
+const { URL: NativeURL, Request: NativeRequest } = globalThis;
+test('replaced globals', async () => {
+  Object.assign(globalThis, { URL: undefined, Request: undefined });
+  const result = await fetch(target).then((response) => response.text(), String);
+  Object.assign(globalThis, { URL: NativeURL, Request: NativeRequest });
+  expect(result).toBe('value');
+});
+test('unresolvable import', async () => {
+  const specifier = ['..', 'data', 'LICENSE', 'deep'].join('/');
+  const error = await import(specifier).catch((reason) => reason);
+  expect(error.code).toBe('ERR_MODULE_NOT_FOUND');
+});
+test('mocked long path', async () => {
+  const specifier = '/' + 'z'.repeat(300);
+  mock.module(specifier, () => ({ value: 1 }));
+  expect((await import(specifier)).value).toBe(1);
+});\n`,
+    },
+    async (f) => {
+      await recordEveryQuality(f, 'quality選択: 1');
+    },
+  );
+});
+
+test('拡張子を省いたimportでは、解決したファイルだけを依存記録に残す', async () => {
+  await installedFixture(
+    {
+      ...base,
+      'src/input.ts': 'export const value = 1;\n',
+      'test/omitted.test.ts': `${header}import { value } from '../src/input';
+test('omitted', () => expect(value).toBe(1));\n`,
+    },
+    async (f) => {
+      await recordEveryQuality(f, 'quality選択: 1');
+      expect(recordedInputs(f.repo)).toEqual(new Set(['src/input.ts', 'test/omitted.test.ts']));
+    },
+  );
+});
+
+test('事前読み込みでfetchをmockにしたプロジェクトでも、依存を記録する実行でmockのまま使える', async () => {
+  await installedFixture(
+    {
+      ...base,
+      'mocked.ts':
+        "import { mock } from 'bun:test';\nglobalThis.fetch = mock(async () => 'mocked');\n",
+      'test/fetch.test.ts': `${header}test('fetch', async () => {
+  expect(await fetch('https://example.com')).toBe('mocked');
+  expect(fetch).toHaveBeenCalledTimes(1);
+});\n`,
+    },
+    async (f) => {
+      await recordEveryQuality(f, 'quality選択: 1', {
+        BUN_OPTIONS: `--preload=${join(f.repo, 'mocked.ts')}`,
+      });
+    },
+  );
+});
+
+test('toMatchFileSnapshotで比べるテストを、同じ入力を読む別のテストがあっても選ぶ', async () => {
+  await expectReaderSelected("await compare(expect('before'));");
+});
+
+async function expectReaderSelected(
+  assertion: string,
+  input = 'data/input.txt',
+  contents = (value: string) => value,
+) {
+  await installedFixture(
+    {
+      ...base,
+      'tsconfig.json': '{ "compilerOptions": { "paths": { "@/*": ["./*"] } } }',
+      [input]: contents('before'),
+      'test/support/deep/compare.ts':
+        "export const compare = (actual) => actual.toMatchFileSnapshot('../data/input.txt');\n",
+      'test/reader.test.ts': `${header}import { compare } from './support/deep/compare.ts';
+test('reader', async () => { console.log('RAN_READER'); ${assertion} });\n`,
+      'test/shared.test.ts': `${header}import { readFileSync } from 'node:fs';
+test('shared', () => { console.log('RAN_SHARED'); expect(readFileSync('${input}', 'utf8')).not.toBe(''); });\n`,
+      'test/other.test.ts': `${header}test('other', () => { console.log('RAN_OTHER'); expect(1).toBe(1); });\n`,
+    },
+    async (f) => {
+      await recordEveryQuality(f, 'quality選択: 3');
+
+      await writeFile(join(f.repo, input), contents('after'));
+      const changed = expectFailure(run(f, ['run', 'check:affected']));
+      expectOutputToContain(changed, 'RAN_READER', 'RAN_SHARED', '(fail) reader');
+      expectOutputNotToContain(changed, 'RAN_OTHER', 'quality全件の理由:', 'record-modules.ts');
+    },
+  );
+}
+
+test('クエリを付けて実行時に読むモジュールの変更で、読んだテストだけを選ぶ', async () => {
+  await expectReaderSelected(
+    "expect((await import(['..', 'src', 'input.ts?fresh=1'].join('/'))).default).toBe('before');",
+    'src/input.ts',
+    (value) => `export default '${value}';\n`,
+  );
+});
+
+test('読めないfile: URLや文字列にできない値をfetchに渡しても、依存を記録する実行で同期的に例外を投げない', async () => {
+  await installedFixture(
+    {
+      ...base,
+      'test/invalid.test.ts': `${header}test('invalid', async () => {
+  const inputs = ['file://host/a.txt', 'file:///a%2Fb.txt', '/a.txt', Object.create(null)];
+  const results = inputs.map((input) => fetch(input));
+  const settled = await Promise.allSettled(results);
+  expect(settled.map(({ status }) => status)).toEqual(inputs.map(() => 'rejected'));
+});\n`,
+    },
+    async (f) => {
+      await recordEveryQuality(f, 'quality選択: 1');
     },
   );
 });
