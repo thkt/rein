@@ -1,5 +1,5 @@
 import { plugin } from 'bun';
-import { afterAll, mock } from 'bun:test';
+import { afterAll, expect, mock } from 'bun:test';
 import * as fs from 'node:fs';
 import fsObject from 'node:fs';
 import * as fsPromises from 'node:fs/promises';
@@ -15,11 +15,13 @@ import { createRequire } from 'node:module';
 import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
+const { URL, Request } = globalThis;
+
 const recordDirVariable = 'REIN_RECORD_DIR';
 const recordTopVariable = 'REIN_RECORD_TOP';
 const recordOwnerVariable = 'REIN_RECORD_TEST';
 
-const recordedPattern = /^(?!.*[\\/]node_modules[\\/]).*\.(?:[cm]?[jt]sx?)$/;
+const recordedPattern = /^(?!.*[\\/]node_modules[\\/])/;
 
 const listingReaders = ['readdir', 'opendir'];
 const pairedReaders = ['copyFile', 'open', ...listingReaders, 'stat', 'lstat', 'exists', 'access'];
@@ -133,12 +135,29 @@ export async function readRecords(
   return records;
 }
 
+function attempt<T>(read: () => T): T | undefined {
+  try {
+    return read();
+  } catch {
+    return undefined;
+  }
+}
+
+function fetchedUrl(input: unknown): unknown {
+  const target = input instanceof Request ? input.url : input;
+  return typeof target === 'string' ? URL.parse(target) : target;
+}
+
+function moduleFile(path: string): string {
+  return path.replace(/\?.*$/s, '');
+}
+
 function pathOf(target: unknown): string | undefined {
   if (typeof target === 'string') {
     return resolve(target);
   }
   if (target instanceof URL) {
-    return target.protocol === 'file:' ? fileURLToPath(target) : undefined;
+    return target.protocol === 'file:' ? attempt(() => fileURLToPath(target)) : undefined;
   }
   return target instanceof Uint8Array ? resolve(Buffer.from(target).toString()) : undefined;
 }
@@ -181,8 +200,11 @@ function wrappedReaders(target: unknown, names: string[], onRead: ReadListener) 
     const original = isReader(unwrapped) ? unwrapped : current;
     const wrapper: Reader = function (this: unknown, ...args: unknown[]) {
       const done = onRead(name, args);
+      if (!done) {
+        return original.apply(this, args);
+      }
       const result = original.apply(this, args);
-      return done?.(result) ?? result;
+      return done(result) ?? result;
     };
     const descriptors: PropertyDescriptorMap = Object.getOwnPropertyDescriptors(original);
     delete descriptors.prototype;
@@ -300,12 +322,32 @@ async function register(recordDir: string, top: string) {
   }
 
   await assertReplaced(recordRead);
+  const recordFetch: ReadListener = (name, [input]) => recordRead(name, [fetchedUrl(input)]);
+  if (!('mock' in globalThis.fetch)) {
+    Object.assign(globalThis, wrappedReaders(globalThis, ['fetch'], recordFetch));
+  }
+  if (inTestRunner) {
+    const matchers = Reflect.getPrototypeOf(expect(undefined)) ?? {};
+    const recordSnapshot: ReadListener = (name, [path]) => {
+      if (typeof path === 'string') {
+        recordRead(name, [resolve(dirname(Bun.main), path)]);
+      }
+    };
+    Object.assign(matchers, wrappedReaders(matchers, ['toMatchFileSnapshot'], recordSnapshot));
+  }
 
   plugin({
     name: 'record-modules',
     setup(build) {
+      build.onResolve({ filter: /^(?:[./\\]|[a-z]:)/i }, ({ path: specifier, importer }) => {
+        const path = resolve(dirname(importer), moduleFile(specifier));
+        if (attempt(() => originalStat(path).isFile()) === true) {
+          record(path);
+        }
+        return undefined;
+      });
       build.onLoad({ filter: recordedPattern }, (args) => {
-        const path = args.path;
+        const path = moduleFile(args.path);
         const isRunningTestFile = path === Bun.main;
         if (ownerSetByParentProcess === undefined && inTestRunner && isRunningTestFile) {
           owner = path;
