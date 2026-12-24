@@ -8,6 +8,10 @@
       "tests": ["tests/distribution.test.ts"]
     },
     {
+      "inputs": [".githooks/pre-commit", ".oxfmtrc.json"],
+      "tests": ["tests/pre-commit.test.ts"]
+    },
+    {
       "inputs": ["sgconfig.yml", "ast-grep/rules/verification-no-io.yml"],
       "tests": ["tests/verification-no-io.test.ts"]
     },

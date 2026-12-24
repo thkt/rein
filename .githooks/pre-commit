@@ -1,0 +1,6 @@
+#!/bin/sh
+case "$GIT_INDEX_FILE" in
+  *next-index-*) mode=--check ;;
+  *) mode=--staged ;;
+esac
+exec bun fmt --no-script "$mode" models scripts src tests

@@ -526,8 +526,11 @@ bun_path=$(npm exec --package="$version" -- sh -c 'command -v bun')
 export PATH="$(dirname "$bun_path"):$PATH"
 bun --revision
 bun install --frozen-lockfile --ignore-scripts
+git config core.hooksPath .githooks
 bun run check
 ```
+
+`core.hooksPath` を設定すると、commit の直前に、ステージ済みの TypeScript を `bun fmt` で整形して再びステージします。同じファイルに未ステージの変更がある場合は整形せずに commit を止めます。`git commit <パス>` では整形せず、対象ディレクトリに未整形のファイルがあれば止めるので、`bun run format` を実行してください。`check:feedback` は整形を検査しません。整形の検査は `bun run check` と CI で行います。
 
 子プロセスも PATH 上の Bun を使います。CI の検査は[ワークフロー](.github/workflows/ci.yml)、個別のコマンドは[package.json](package.json)を参照してください。
 
