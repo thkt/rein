@@ -532,6 +532,17 @@ test('再実行の案内は、package.jsonでruntimeを呼ぶscriptの名前を�
       'npxが設定するnpxという名前は、同じ操作を呼ぶscriptでないので使わない',
     ).toEqual(['bun run quality:changed']);
 
+    await withScripts({ ci: `echo before && ${affected}`, 'check quality': affected });
+    const [retry] = hints(directRuntimeArgs('affected'));
+    expect(retry).toBe("bun run 'check quality'");
+    assert(retry !== undefined);
+    const rerun = spawnSync('sh', ['-c', retry], {
+      cwd: f.repo,
+      env: baseEnv(f),
+      encoding: 'utf8',
+    });
+    expect(rerun.status, rerun.stdout + rerun.stderr).toBe(0);
+
     const runtime = 'rein';
     assert(affected.includes(runtime), affected);
     await withScripts({

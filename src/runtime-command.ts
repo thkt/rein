@@ -41,7 +41,7 @@ export function retryCommand(root: string, operation: Operation, options: string
   if (operation === 'changed') {
     const name = process.env.npm_lifecycle_event ?? '';
     return callsOperation(packageScripts(root)[name], operation)
-      ? `${targetManager()} run ${name}`
+      ? `${targetManager()} run ${shellQuote(name)}`
       : directCommand();
   }
   const scripts = packageScripts(root);
@@ -59,7 +59,7 @@ export function retryCommand(root: string, operation: Operation, options: string
   const suffix = options.length
     ? argumentSeparator[targetManager()] + ' ' + options.map(shellQuote).join(' ')
     : '';
-  return `${targetManager()} run ${name}${suffix}`;
+  return `${targetManager()} run ${shellQuote(name)}${suffix}`;
 }
 
 export function runnerFor(
