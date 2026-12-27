@@ -13,9 +13,20 @@ import { isDeepStrictEqual } from 'node:util';
 import { probeCases, probeCommand } from './bun-report.ts';
 import { commandRunner } from './command.ts';
 import { matchesAny, readConfig, repoPath } from './config.ts';
-import { withTemporaryDirectory } from './mutation-copy.ts';
-import type { ProbeFault, ProbeTarget } from './record-modules.ts';
+import { withTemporaryDirectory } from './process-environment.ts';
+import type { ProbeFault, ProbeTarget, probeChild, probeJson } from './probe-preload.ts';
 import { assertRepoRelativePath, readObject, assertObject, nonblank } from './values.ts';
+
+function preloadCall(
+  ...call:
+    | ['probeChild', ...Parameters<typeof probeChild>]
+    | ['probeJson', ...Parameters<typeof probeJson>]
+) {
+  const [name, ...args] = call;
+  const module = new URL('./probe-preload.ts', import.meta.url).href;
+  const invoke = name === 'probeChild' ? 'await ' : '';
+  return `import { ${name} } from ${JSON.stringify(module)}; ${invoke}${name}(...${JSON.stringify(args)});`;
+}
 
 export async function probe(
   root: string,
@@ -41,12 +52,8 @@ export async function probe(
   using directory = mkdtempDisposableSync(join(tmpdir(), 'rein-probe-'));
   const dir = directory.path;
   function writePreload(target: ProbeTarget, log: string, preload: string) {
-    const recorder = new URL('./record-modules.ts', import.meta.url).href;
     if (target.fault === 'value') {
-      writeFileSync(
-        log + '.ts',
-        `import {probeJson} from ${JSON.stringify(recorder)}; probeJson(${JSON.stringify(log)});`,
-      );
+      writeFileSync(log + '.ts', preloadCall('probeJson', log));
     }
     if (target.fault === 'output') {
       writeFileSync(
@@ -57,7 +64,7 @@ export async function probe(
 
     writeFileSync(
       preload,
-      `import { probeChild } from ${JSON.stringify(recorder)}; await probeChild(${JSON.stringify([join(root, child), ...args])},${JSON.stringify(target)},${JSON.stringify(log)},${JSON.stringify(join(root, file))});`,
+      preloadCall('probeChild', [join(root, child), ...args], target, log, join(root, file)),
     );
   }
   async function execute(target?: ProbeTarget, name?: string) {

@@ -16,7 +16,7 @@ import {
   skillDirectories,
   skillSetup as setup,
 } from './support/rein-skill.ts';
-import { applyFeedback, files, fixture, run } from './support/rein-batch.ts';
+import { applyFeedback, files, fixture, run, snapshot } from './support/rein-batch.ts';
 import { envWithoutOuterRecorder, commitFixture, git } from './support/runner-affected.ts';
 import type { Fixture } from './support/runner-affected.ts';
 import { expectFailure, expectSuccess } from './support/command-exit.ts';
@@ -173,7 +173,7 @@ test('Node.jsで起動すると、必要なバージョンと現在のバージ�
     expect(result.error).toBeUndefined();
     expect(result.status).toBe(1);
     expect(result.stderr).toContain('Bun 1.5.0以上で起動してください（現在: Node.js');
-    expect(existsSync(join(f.repo, 'scripts/rein'))).toBe(false);
+    expect(await snapshot(f.repo)).toEqual(files);
   });
 });
 

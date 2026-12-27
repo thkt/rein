@@ -1,47 +1,34 @@
+import { withTemporaryDirectory } from './process-environment.ts';
 import {
   compareDetections,
-  mutationOutcome,
   type Item,
   type Verdict,
   type Judged,
   type Comparison,
 } from './mutation-comparison.ts';
 import assert from 'node:assert/strict';
-import type { MteReport } from '@mizchi/mutator';
-import {
-  existsSync,
-  mkdtempSync,
-  readFileSync,
-  realpathSync,
-  rmSync,
-  writeFileSync,
-} from 'node:fs';
+import { existsSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
-import { dirname, join, relative, resolve, sep } from 'node:path';
+import { dirname, join, relative } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { classification, mutationTestFiles } from './classification.ts';
 import type { Run } from './command.ts';
 import { bunfigHasSettingsOutsideInstall } from './bunfig.ts';
 import { isFile, mutantsRecordFile, readConfig, repoPath } from './config.ts';
 import type { FeedbackConfig } from './config.ts';
-import { writePlaced } from './installed.ts';
-import {
-  bunDefaultTimeoutMs,
-  mutationEnvironment,
-  judgeInCopy,
-  withTemporaryDirectory,
-} from './mutation-copy.ts';
+import { writeWithParents } from './installed.ts';
+import { bunDefaultTimeoutMs, mutationEnvironment, judgeInCopy } from './mutation-copy.ts';
 import { vitestRunnerArgs } from './mutator-vitest.ts';
-import { recordsDirectory, recordsDirectoryName } from './records.ts';
+import { recordsDirectory } from './records.ts';
 import {
   dependencyManifest,
-  readObject,
   readJson,
   assertObject,
   assertRepoRelativePath,
   isRecord,
 } from './values.ts';
+import { readJudged, previousDetections } from './mutator-report.ts';
 
 export type MutationRequest = {
   module: string;
@@ -61,15 +48,12 @@ export type KeyReport = Item & { unobserved?: string } & (
     | { verdict: Verdict }
   );
 
-const childProcessReason = 'possibly reached in a child process';
 const timeoutFactor = 3;
 const baselineFailureExitCode = 4;
 const preloadOriginalVariable = 'REIN_MUTATION_BUN_OPTIONS';
 const instrumentationPreloadVariable = 'REIN_MUTATOR_BUN_PRELOAD';
 const userPreloadsVariable = 'REIN_MUTATION_USER_PRELOADS';
 const userPreloadPrefix = '--preload=';
-const wrappingGuide =
-  'setup-reinスキルの「ファイルの配置と接続」のとおり、環境変数はcheck:affectedとmutationのscriptを包んで渡してください';
 
 function escapeGlob(path: string) {
   return path.replace(/[*?[\]{}()]/g, '[$&]');
@@ -95,10 +79,10 @@ function resolveInstrumentationPreload(mutatorEntry: string) {
 function mutatorFiles(root: string) {
   const directory = join(recordsDirectory(root), 'mutator');
   const config = join(directory, 'mutator.config.json');
-  writePlaced(config, '{}\n');
+  writeWithParents(config, '{}\n');
   const report = join(directory, 'report');
   rmSync(report, { recursive: true, force: true });
-  writePlaced(join(root, '.mutator', '.gitignore'), '*\n');
+  writeWithParents(join(root, '.mutator', '.gitignore'), '*\n');
   return { directory, config, report };
 }
 
@@ -132,7 +116,7 @@ function bunTestEnvironment(root: string, config: FeedbackConfig) {
   const offending = config.bunArgs.find((arg) => !arg.startsWith('-') || /\s/.test(arg));
   assert(
     offending === undefined,
-    `bunArgsの「${offending}」は、mutationでは渡せません。壊し方を実行せずに止めます。bunArgsの各要素は-で始め、空白を含めず、値を取る引数は--env-file=.env.testのように=でつないでください。スクリプトなら、${wrappingGuide}`,
+    `bunArgsの「${offending}」は、mutationでは渡せません。壊し方を実行せずに止めます。bunArgsの各要素は-で始め、空白を含めず、値を取る引数は--env-file=.env.testのように=でつないでください。スクリプトで環境変数を設定する場合は、package.jsonのcheck:affectedとmutationの両方で同じスクリプトを経由してください。`,
   );
   const options = [
     `"--preload=${mutationPreloadPath}"`,
@@ -154,112 +138,6 @@ function bunTestEnvironment(root: string, config: FeedbackConfig) {
     'bunfig.tomlが[install]のほかの設定を持つため、壊し方を実行せずに止めます。mutationは導入先のbunfig.tomlを引き継がず、[install]だけのbunfig.tomlで動きます',
   );
   return env;
-}
-
-interface MteMutant extends Pick<
-  MteReport['files'][string]['mutants'][number],
-  'id' | 'mutatorName' | 'replacement' | 'location' | 'status'
-> {
-  statusReason?: unknown;
-}
-
-function offset(lineStarts: number[], { line, column }: { line: number; column: number }) {
-  const start = lineStarts[line - 1];
-  assert(start !== undefined, `mutatorの報告の行がソースにありません: ${line}`);
-  return start + column - 1;
-}
-
-function readJudged(file: string, path: string): Judged[] {
-  assert(
-    existsSync(file),
-    'mutatorが報告を書かずに終わりました。標準エラーのmutatorの診断を確かめてください（壊す前のテストの失敗など）',
-  );
-  const report = readObject(file);
-  assertObject(report.files);
-  const entry = report.files[path];
-  if (entry === undefined) {
-    return [];
-  }
-  assertObject(entry);
-  assert(typeof entry.source === 'string' && Array.isArray(entry.mutants));
-  const { source } = entry;
-  const mutants: unknown[] = entry.mutants;
-  assertMteMutants(mutants);
-  const starts = [0, ...Array.from(source.matchAll(/\n/g), (match) => match.index + 1)];
-  return mutants.map((mutant) => {
-    const range = {
-      start: offset(starts, mutant.location.start),
-      end: offset(starts, mutant.location.end),
-    };
-    return {
-      item: {
-        key: mutant.id,
-        path,
-        line: mutant.location.start.line,
-        rule: mutant.mutatorName,
-        original: source.slice(range.start, range.end),
-        replacement: mutant.replacement,
-        ...(typeof mutant.statusReason === 'string' &&
-        mutant.statusReason.startsWith(childProcessReason)
-          ? { childProcess: true as const }
-          : {}),
-      },
-      range,
-      source,
-      status: mutant.status,
-      outcome: mutationOutcome(mutant.status) ?? {
-        reason: `mutatorが判定を返しませんでした（${mutant.status}${typeof mutant.statusReason === 'string' ? `: ${mutant.statusReason}` : ''}）`,
-      },
-    };
-  });
-}
-
-function previousDetections(root: string, path: string, file: string | undefined) {
-  if (file === undefined) {
-    return undefined;
-  }
-  const input = resolve(root, file);
-  assert(isFile(input), `比較元のmutation.jsonを読めません: ${file}`);
-  const saved = realpathSync(input);
-  const output = join(root, recordsDirectoryName, 'mutator', 'report');
-  assert(
-    !existsSync(output) || !saved.startsWith(realpathSync(output) + sep),
-    '比較元をmutatorの出力先から別の場所にコピーしてください',
-  );
-  const entries = readJudged(saved, path);
-  assert(
-    new Set(entries.map(({ item }) => item.key)).size === entries.length,
-    '比較元の壊し方の鍵が重複しています',
-  );
-  const before = entries.filter(({ status }) => status === 'Killed');
-  assert(before.length > 0, `比較元に${path}で検出した壊し方がありません`);
-  assert(
-    before[0]?.source === readFileSync(join(root, path), 'utf8'),
-    `比較元と実装が異なります: ${path}`,
-  );
-  return before;
-}
-
-function assertMteMutants(mutants: unknown[]): asserts mutants is MteMutant[] {
-  for (const value of mutants) {
-    assertObject(value);
-    assert(
-      typeof value.id === 'string' &&
-        typeof value.mutatorName === 'string' &&
-        typeof value.replacement === 'string' &&
-        typeof value.status === 'string' &&
-        isRecord(value.location),
-      'mutatorの報告の壊し方の形が想定と違います',
-    );
-    const { start, end } = value.location;
-    assert(isRecord(start) && isRecord(end));
-    assert(
-      typeof start.line === 'number' &&
-        typeof start.column === 'number' &&
-        typeof end.line === 'number' &&
-        typeof end.column === 'number',
-    );
-  }
 }
 
 type Callable = (...args: unknown[]) => unknown;

@@ -1,3 +1,4 @@
+import assert from 'node:assert/strict';
 import { expect, test } from 'bun:test';
 import { spawnSync } from 'node:child_process';
 
@@ -54,21 +55,21 @@ test('applyはcheckのscriptがなくても成功し、AGENTS.mdとCLAUDE.mdを�
   });
 });
 
-test('applyは関連実行をcheck:affectedの名前で接続し、test:affectedを接続しない', async () => {
+test('applyは既存のcheckと指示ファイルを保って検査を接続する', async () => {
   const instructions = { 'AGENTS.md': '# Project\n', 'CLAUDE.md': '# Claude\n' };
   await fixture({ ...files, ...instructions }, async (f) => {
     expectSuccess(run(f, ['apply', '--feedback-command', 'bun run check:affected']));
-    expect(await snapshot(f.repo)).toMatchObject(instructions);
-    expect(JSON.parse(await readFile(join(f.repo, 'package.json'), 'utf8'))).toHaveProperty(
-      'scripts',
-      {
-        check: 'bun test test',
-        'check:affected': 'rein affected',
-        'check:classification': 'rein classification',
-        'check:feedback': 'bun run check:affected',
-        mutation: 'rein mutation',
-      },
-    );
+    const after = await snapshot(f.repo);
+    const manifest = after['package.json'];
+    assert(typeof manifest === 'string');
+    expect(after).toEqual({ ...files, ...instructions, 'package.json': manifest });
+    expect(JSON.parse(manifest)).toHaveProperty('scripts', {
+      check: 'bun test test',
+      'check:affected': 'rein affected',
+      'check:classification': 'rein classification',
+      'check:feedback': 'bun run check:affected',
+      mutation: 'rein mutation',
+    });
   });
 });
 

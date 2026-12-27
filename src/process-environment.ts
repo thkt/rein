@@ -1,0 +1,19 @@
+const gitLocationVariables = new Set([
+  'GIT_DIR',
+  'GIT_WORK_TREE',
+  'GIT_INDEX_FILE',
+  'GIT_COMMON_DIR',
+  'GIT_OBJECT_DIRECTORY',
+  'GIT_ALTERNATE_OBJECT_DIRECTORIES',
+  'GIT_PREFIX',
+]);
+
+export function withTemporaryDirectory(env: NodeJS.ProcessEnv, directory: string) {
+  return { ...env, TMPDIR: directory, TMP: directory, TEMP: directory };
+}
+
+export function withoutGitLocation(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
+  return Object.fromEntries(
+    Object.entries(env).filter(([name]) => !gitLocationVariables.has(name)),
+  );
+}

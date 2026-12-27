@@ -1,46 +1,25 @@
 import { verificationAction } from './verified.ts';
 import { changesSince } from './git.ts';
-import { detectPackageManager, gitRoot as findGitRoot, packageScripts } from './inspect.ts';
 import assert from 'node:assert/strict';
-import { basename, join } from 'node:path';
+import { join } from 'node:path';
 import { parseArgs } from 'node:util';
-import {
-  affectedChanges,
-  baseVariable,
-  comparisonBase,
-  fullVariable,
-  runtimeBase,
-  runtimeFull,
-} from './changes.ts';
-import type { ComparisonBase, RuntimeBase } from './changes.ts';
+import { affectedChanges, comparisonBase, runtimeBase, runtimeFull } from './changes.ts';
+import type { ComparisonBase } from './changes.ts';
 import { classification } from './classification.ts';
 import { isAssurance, isFile, readConfig } from './config.ts';
-import { callsOperation, executionRuntime, verificationPath, writePlaced } from './installed.ts';
-import type { PackageManager } from './installed.ts';
+import { executionRuntime, verificationPath, writeWithParents } from './installed.ts';
 import { runVitestTests } from './vitest.ts';
-import { commandRunner, handleFailure } from './command.ts';
-import type { KeyReport, MutationReport, MutationRequest } from './mutator.ts';
-import { hasKey, optionValues, readObject, shellQuote, tryRead } from './values.ts';
-
-let detected: PackageManager | undefined;
-function targetManager() {
-  return (detected ??= targetFor(process.cwd()).manager);
-}
-
-function targetFor(root: string) {
-  const top = findGitRoot(root);
-  const manager = detectPackageManager(
-    root,
-    top,
-    readObject(join(root, 'package.json')).packageManager,
-  );
-  if (manager.packageManager === null) {
-    assert.fail(manager.reason);
-  }
-  return { root, top, manager: manager.packageManager };
-}
-
-type Operation = 'affected' | 'classification' | 'changed' | 'mutation';
+import { handleFailure } from './command.ts';
+import { hasKey, optionValues, tryRead } from './values.ts';
+import { mutationRequest, reportMutation } from './mutation-cli.ts';
+import {
+  type Operation,
+  targetFor,
+  targetManager,
+  argumentSeparator,
+  retryCommand,
+  runnerFor,
+} from './runtime-command.ts';
 
 const verificationDir = process.env.REIN_VERIFY_RUNTIME_DIR ?? process.env.REIN_VERIFY_DIR;
 delete process.env.REIN_VERIFY_RUNTIME_DIR;
@@ -49,42 +28,8 @@ delete process.env.REIN_VERIFY_DIR;
 function confirmVerification(root: string, operation: 'classification' | 'affected') {
   if (verificationDir !== undefined && verificationDir !== '') {
     const directory = verificationPath(verificationDir, root, operation);
-    writePlaced(join(directory, String(process.pid)), JSON.stringify(executionRuntime()));
+    writeWithParents(join(directory, String(process.pid)), JSON.stringify(executionRuntime()));
   }
-}
-
-const argumentSeparator: Record<PackageManager, string> = { bun: '', npm: ' --', pnpm: '' };
-
-function directCommand() {
-  return [basename(process.execPath), ...process.argv.slice(1)].map(shellQuote).join(' ');
-}
-
-function retryCommand(root: string, operation: Operation, options: string[]) {
-  if (operation === 'mutation') {
-    return directCommand();
-  }
-  if (operation === 'changed') {
-    const name = process.env.npm_lifecycle_event ?? '';
-    return callsOperation(packageScripts(root)[name], operation)
-      ? `${targetManager()} run ${name}`
-      : directCommand();
-  }
-  const scripts = packageScripts(root);
-  const connected = `check:${operation}`;
-  let name = connected;
-  if (typeof scripts[connected] !== 'string') {
-    const candidates = [
-      process.env.npm_lifecycle_event ?? '',
-      `test:${operation}`,
-      ...Object.keys(scripts),
-    ];
-    name =
-      candidates.find((candidate) => callsOperation(scripts[candidate], operation)) ?? connected;
-  }
-  const suffix = options.length
-    ? argumentSeparator[targetManager()] + ' ' + options.map(shellQuote).join(' ')
-    : '';
-  return `${targetManager()} run ${name}${suffix}`;
 }
 
 function showBase(base: ComparisonBase, evenWhenNotGivenAtRuntime = false) {
@@ -314,82 +259,6 @@ async function runAffected(root: string, args: string[]) {
   ];
   const subjects = reasons.filter(([paths]) => paths.length > 0).map(([, label]) => label);
   console.log(`変更なし: ${subjects.join('と')}だけのため、テストを実行していません`);
-}
-
-function mutationRequest(args: string[]): MutationRequest {
-  const usage = `mutationは「mutation <モジュール> [--with-assurance]」か「mutation <モジュール> --key <鍵> [--with-assurance]」か「mutation <モジュール> --compare <変更前のmutation.json> [--with-assurance]」の形で呼びます: ${args.join(' ')}`;
-  const given = args.filter((arg) => arg !== '--');
-  const [module, ...options] = given;
-  const rest = options.filter((option) => option !== '--with-assurance');
-  const withAssurance = rest.length < options.length;
-  assert(
-    module !== undefined && !module.startsWith('-') && options.length - rest.length <= 1,
-    usage,
-  );
-  const [flag, key, ...extra] = rest;
-  if (flag === undefined) {
-    return { module, key: undefined, withAssurance };
-  }
-  assert(
-    (flag === '--key' || flag === '--compare') &&
-      key !== undefined &&
-      key !== '' &&
-      extra.length === 0,
-    usage,
-  );
-  if (flag === '--compare') {
-    return { module, compare: key, withAssurance };
-  }
-  return { module, key, withAssurance };
-}
-
-function reportMutation(report: MutationReport | KeyReport) {
-  console.log(JSON.stringify(report, null, 2));
-  if ('verdict' in report) {
-    assert(
-      report.unobserved === undefined,
-      `既存のテストがこの壊し方を拾っているかを判定できませんでした（${report.unobserved}）: ${report.key}`,
-    );
-    assert(
-      report.verdict !== 'survived' && report.verdict !== 'uncovered',
-      `テストは、この壊し方を拾いません（${report.verdict}）: ${report.key}`,
-    );
-    if (report.verdict === 'error') {
-      assert.fail(`壊し方を判定できませんでした: ${report.reason}`);
-    }
-    return;
-  }
-  if (report.comparison) {
-    const { lost, uncertain } = report.comparison;
-    assert(
-      lost.length === 0,
-      `以前検出した壊し方を${lost.length}件見逃しました。comparison.lostを確認してください`,
-    );
-    assert(
-      uncertain.length === 0,
-      `以前検出した壊し方のうち${uncertain.length}件は判定できません。comparison.uncertainを確認してください`,
-    );
-  }
-  assert(
-    report.errors.length === 0,
-    `mutatorが判定を返さなかった壊し方が${report.errors.length}件あります。errorsのreasonを確かめてください`,
-  );
-  if (report.survived.length + report.uncovered.length === 0) {
-    console.error(`テストをすり抜けた壊し方は0件です（時間切れ${report.timedOut.length}件）`);
-  }
-}
-
-function runnerFor(
-  root: string,
-  operation: Operation,
-  options: string[],
-  specified?: RuntimeBase,
-  full = false,
-) {
-  const envAssignmentsForRetry =
-    (full ? `${fullVariable}=1 ` : '') +
-    (specified?.from === 'environment' ? `${baseVariable}=${shellQuote(specified.ref)} ` : '');
-  return commandRunner(envAssignmentsForRetry + retryCommand(root, operation, options));
 }
 
 const operations: Record<Operation | 'improve', (root: string, args: string[]) => Promise<void>> = {

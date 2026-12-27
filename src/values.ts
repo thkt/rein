@@ -117,7 +117,7 @@ export function* optionValues(args: string[], ...names: string[]) {
 }
 
 export function shellQuote(argument: string) {
-  return /^[\w./-]+$/.test(argument) ? argument : `'${argument.replaceAll("'", "'\\''")}'`;
+  return /^[\w.:/-]+$/.test(argument) ? argument : `'${argument.replaceAll("'", "'\\''")}'`;
 }
 
 export function errorMessage(error: unknown) {
