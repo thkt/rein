@@ -44,8 +44,6 @@ async function packageJson(f: Fixture) {
   return { scripts: pkg.scripts, devDependencies: pkg.devDependencies };
 }
 
-const preloadPath = 'scripts/rein/mutation-preload.ts';
-const improveTestsPath = 'scripts/rein/improve-tests.md';
 async function applyWithFakeNpm(f: Fixture) {
   const { log, env } = await fakePackageManager(f, 'npm');
   const result = applyFeedback(f, 'npm run check:affected', (target, args) =>
@@ -55,49 +53,38 @@ async function applyWithFakeNpm(f: Fixture) {
 }
 
 const npmInstall = ['install', '--save-dev', '--save-exact', `@mizchi/mutator@${mutatorVersion}`];
-const bunMutation = 'rein mutation';
-const vitestMutation = 'rein mutation';
+const mutationCommand = 'rein mutation';
+const runnerConfigs = [
+  ['Bunテスト', cliConfig],
+  ['Vitest', vitestConfig(cliConfig)],
+] as const;
 
-test('mutationを省略したBunテストのrepoでは、applyが@mizchi/mutatorをreinのpackage.jsonと同じ固定版で入れ、check:affectedと同じ実行系でmutationを接続し、preloadを置かない', async () => {
-  await fixture(npmRepo(cliConfig), async (f) => {
-    const { result, log } = await applyWithFakeNpm(f);
-    expect(result.code, result.output).toBe(0);
-    expect(completionLines(result.output)).toEqual(withMutation);
-    expect(JSON.parse(await readFile(log, 'utf8'))).toEqual(npmInstall);
-    const pkg = await packageJson(f);
-    expect(pkg.devDependencies).toEqual({ '@mizchi/mutator': mutatorVersion });
-    expect(pkg.scripts.mutation).toBe(bunMutation);
-    expect(result.output).toContain(`"mutation":${JSON.stringify(bunMutation)}`);
-    expect(existsSync(join(f.repo, improveTestsPath))).toBe(false);
-    expect(existsSync(join(f.repo, preloadPath))).toBe(false);
+for (const [runner, runnerConfig] of runnerConfigs) {
+  test(`mutationを省略した${runner}のrepoでは、applyが固定版のmutatorを入れて検査を接続する`, async () => {
+    await fixture(npmRepo(runnerConfig), async (f) => {
+      const { result, log } = await applyWithFakeNpm(f);
+      expect(result.code, result.output).toBe(0);
+      expect(completionLines(result.output)).toEqual(withMutation);
+      expect(JSON.parse(await readFile(log, 'utf8'))).toEqual(npmInstall);
+      const pkg = await packageJson(f);
+      expect(pkg.devDependencies).toEqual({ '@mizchi/mutator': mutatorVersion });
+      expect(pkg.scripts.mutation).toBe(mutationCommand);
+      expect(result.output).toContain(`"mutation":${JSON.stringify(mutationCommand)}`);
+      expect(pkg.scripts['check:affected']).toBe('rein affected');
+      expect(pkg.scripts['check:classification']).toBe('rein classification');
+    });
   });
-});
+}
 
-test('mutationを省略したVitestのrepoでは、applyが@mizchi/mutatorを同じ固定版で入れ、Bunでmutationを接続し、改善の手順とpreloadを置かない', async () => {
-  await fixture(npmRepo(vitestConfig(cliConfig)), async (f) => {
-    const { result, log } = await applyWithFakeNpm(f);
-    expect(result.code, result.output).toBe(0);
-    expect(completionLines(result.output)).toEqual(withMutation);
-    expect(JSON.parse(await readFile(log, 'utf8'))).toEqual(npmInstall);
-    const pkg = await packageJson(f);
-    expect(pkg.devDependencies).toEqual({ '@mizchi/mutator': mutatorVersion });
-    expect(pkg.scripts.mutation).toBe(vitestMutation);
-    expect(pkg.scripts['check:affected']).toBe('rein affected');
-    expect(pkg.scripts['check:classification']).toBe('rein classification');
-    expect(existsSync(join(f.repo, improveTestsPath))).toBe(false);
-    expect(existsSync(join(f.repo, preloadPath))).toBe(false);
-  });
-});
-
-test('Vitestのrepoでmutationをtrueと明示すると、applyはmutationを接続し、apply --updateは改善の手順とpreloadを置かない', async () => {
+test('Vitestのrepoでmutationをtrueと明示すると、applyはmutationを接続し、apply --updateはファイルを変更しない', async () => {
   await fixture(npmRepo({ ...vitestConfig(cliConfig), mutation: true }), async (f) => {
     const { result } = await applyWithFakeNpm(f);
     expect(result.code, result.output).toBe(0);
-    expect((await packageJson(f)).scripts.mutation).toBe(vitestMutation);
+    expect((await packageJson(f)).scripts.mutation).toBe(mutationCommand);
     commitFixture(f.repo, 'applied');
+    const before = await snapshot(f.repo);
     expectSuccess(run(f, [setup, 'apply', '--update', '--repo', f.repo]));
-    expect(existsSync(join(f.repo, improveTestsPath))).toBe(false);
-    expect(existsSync(join(f.repo, preloadPath))).toBe(false);
+    expect(await snapshot(f.repo)).toEqual(before);
   });
 });
 
@@ -109,16 +96,11 @@ for (const field of ['devDependencies', 'dependencies']) {
         const { result, log } = await applyWithFakeNpm(f);
         expect(result.code, result.output).toBe(0);
         expect(existsSync(log)).toBe(false);
-        expect((await packageJson(f)).scripts.mutation).toBe(bunMutation);
+        expect((await packageJson(f)).scripts.mutation).toBe(mutationCommand);
       },
     );
   });
 }
-
-const runnerConfigs = [
-  ['Bunテスト', cliConfig],
-  ['Vitest', vitestConfig(cliConfig)],
-] as const;
 
 function expectRefusedApply(files: Record<string, string>, diagnostic: string) {
   return fixture(files, async (f) => {
@@ -144,32 +126,30 @@ for (const [installed, [runner, runnerConfig]] of [
   });
 }
 
-const placedLine = 'package scriptsを設定しました';
+const scriptsLine = 'package scriptsを設定しました';
 const checkLine =
   '導入したブランチでcheck:affectedとcheck:feedbackを実行し、check:affectedが全qualityで成功してassuranceを実行しないこと、check:feedbackが全段通ることを確かめてください';
 const mutationLine =
   'mutationを接続しました。qualityが読むソースを1つ選び、mutation <そのパス>を実行して、一覧のJSONを読めることを確かめてください';
 const handoverLine = '静的検査・通常check・CIの接続は導入担当が完了してください';
 
-const withMutation = [placedLine, checkLine, mutationLine, handoverLine];
+const withMutation = [scriptsLine, checkLine, mutationLine, handoverLine];
 
 function completionLines(output: string) {
   return output.split('\n').filter((line) => withMutation.includes(line));
 }
 
 for (const [runner, runnerConfig] of runnerConfigs) {
-  test(`${runner}のrepoでmutationがfalseなら、applyは@mizchi/mutatorを入れず、mutationを接続せず、改善の手順とpreloadを置かない`, async () => {
+  test(`${runner}のrepoでmutationがfalseなら、applyは@mizchi/mutatorを入れず、mutationを接続しない`, async () => {
     await fixture(npmRepo({ ...runnerConfig, mutation: false }), async (f) => {
       const { result, log } = await applyWithFakeNpm(f);
       expect(result.code, result.output).toBe(0);
       expect(existsSync(log)).toBe(false);
       const pkg = await packageJson(f);
-      expect(completionLines(result.output)).toEqual([placedLine, checkLine, handoverLine]);
+      expect(completionLines(result.output)).toEqual([scriptsLine, checkLine, handoverLine]);
       expect(pkg.devDependencies).toBeUndefined();
       expect(pkg.scripts).not.toHaveProperty('mutation');
       expect(pkg.scripts).toHaveProperty('check:affected');
-      expect(existsSync(join(f.repo, improveTestsPath))).toBe(false);
-      expect(existsSync(join(f.repo, preloadPath))).toBe(false);
     });
   });
 }
@@ -261,7 +241,7 @@ test('mutationを接続していない導入済みのrepoで、applyを同じ引
     await writeFile(join(f.repo, '.rein.json'), JSON.stringify(cliConfig));
     expectSuccess(apply());
     expect(JSON.parse(await readFile(log, 'utf8'))).toEqual(npmInstall);
-    expect((await packageJson(f)).scripts.mutation).toBe(bunMutation);
+    expect((await packageJson(f)).scripts.mutation).toBe(mutationCommand);
   });
 });
 

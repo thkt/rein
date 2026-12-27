@@ -4,7 +4,7 @@ rein は JavaScript / TypeScript プロジェクト向けの CLI と、Claude Co
 
 `check:feedback` は静的検査と、Git の差分に関係するテストを実行します。CI では全テストを実行します。
 
-[導入](#導入する) · [使い方](#変更を確かめる) · [移行](#旧版からの移行) · [更新](#更新する) · [変更履歴](CHANGELOG.md)
+[導入](#導入する) · [使い方](#変更を確かめる) · [更新](#更新する) · [変更履歴](CHANGELOG.md)
 
 ## 導入する
 
@@ -121,7 +121,7 @@ if (candidate) {
 
 一覧は `survived`、`uncovered`、`timedOut`、`errors` に分かれます。再検査で検出を示すのは `verdict === 'killed'` です。時間切れは `timedOut`、子プロセスでの検出を確認できない場合は `unobserved` に理由が入ります。正常版の失敗、鍵の不一致、依存不足などで検査が成立しない場合は Promise が reject されます。対象の `.rein-records/mutator/report/mutation.json` は実行ごとに更新されるため、同じ対象は順番に検査してください。
 
-テストを改善する場合、Claude Code では `/rein:improve-tests src/shipping.ts`、Codex では `$improve-tests src/shipping.ts` を使います。Bun と Vitest のどちらも `mutation` と `check:feedback` を接続しておきます。作業中の差分があっても、担当エージェントが手元で検証し、結果を会話に返します。tack、`gh`、子エージェントは不要です。commit や外部投稿は行いません。
+テストを改善する場合、Claude Code では `/rein:improve-tests src/shipping.ts`、Codex では `$improve-tests src/shipping.ts` を使います。Bun と Vitest のどちらも `mutation` と `check:feedback` を接続しておきます。作業中の差分を保って手元で検証し、結果を会話に返します。commit や外部投稿は行いません。
 
 Bun で通常の変異にない故障を調べるには、[故障定義](#子プロセス内の実装に固有の故障を比べるとき)に `filter` なしの置換を1件書き、関連テストごとに `rein improve faults faults.json --inspect` を実行します。`CI=true` での実行範囲と失敗理由を確認し、モックや生成物で置換の効果が分からない場合は編集を見送ります。
 
@@ -400,7 +400,7 @@ rein improve faults faults.json --review --compare "$dir/before.json" 2> "$dir/a
 
 `conditions` で Bun の版、OS、CPU アーキテクチャ、fixture 一覧と、プロジェクト配下の Git 管理ファイル・無視されていない未追跡ファイルの指紋を照合します。指定したテストと fixture は指紋から除きます。隔離コピーにディレクトリごと入る submodule や未登録の入れ子リポジトリは、内部で無視されたファイルも含めて作業ツリーを再帰的に照合します。親のインデックスの gitlink と子の HEAD も照合します。リンクはリンク先の文字列だけを記録し、外部の内容や `.git` 内の管理ファイルは指紋に含めません。未初期化の submodule など入力を取得できない場合は、採取時から理由付きの `incomparable` になります。
 
-依存グラフで対象を絞らないため、無関係な文書の変更でも比較不能になるため、結果とログは上の例のように外部へ保存します。テストファイル一覧（順序を含む）が違う場合や、旧形式で条件や失敗情報がない場合は `incomparable` です。変更前に戻して採り直してください。旧 `retained` は前後に失敗があったことだけを示します。
+無関係な文書の変更でも比較条件が変わるため、結果とログはプロジェクトの外に保存します。テストファイルの一覧や順序が違う場合や、比較条件や失敗情報が不足している場合は `incomparable` です。変更前の状態で比較元を採り直してください。
 
 `changes` の `added` と `removed` はファイル別の実行名の増減です。同一実行の正常版と故障版で一覧が変わると比較不能です。`failures` はケース名と JUnit の失敗メッセージの SHA-256 を記録します。ファイルをまたいで同名のケースは同じ名前として扱い、片側だけにある名前は改名の可能性があるため照合から外します。
 
@@ -426,7 +426,7 @@ rein improve faults faults.json --review --compare "$dir/before.json" 2> "$dir/a
 
 初期化済みの submodule でも、親が記録した参照先と子の HEAD が一致し、子に未コミットの変更や未追跡ファイルがなく、検査前後で内容が一致すれば成功を再利用できます。子では Git が無視するファイルも含めて走査するため、大きな依存ディレクトリがあると照合に時間がかかります。子にシンボリックリンクや入れ子のリポジトリがある場合、または状態を確認できない場合は再検査します。
 
-単独利用では同梱の hook を使います。tack などで固定版を使う場合はこの動作を確認した SHA に更新し、各イベントで一度だけ `bun --no-env-file "$REIN_ROOT/src/commit-hook.ts"` を起動します。ホストの JSON をそのまま標準入力に渡し、標準出力をそのまま返してください。事前・事後で同じ一時ディレクトリを使い、`session_id` と `tool_use_id`（agy では `conversationId` と `toolCall.id`）を保持します。事後の `cwd` は開始位置に書き換えません。成功・失敗の事後イベントまで確認してから、呼び出し側の開始位置の保存、二度目の起動、通知の合成を外します。単独版と固定版の重複登録も避けてください。
+単独利用では同梱の hook を使います。tack などで固定版を使う場合はこの動作を確認した SHA に更新し、各イベントで一度だけ `bun --no-env-file "$REIN_ROOT/src/commit-hook.ts"` を起動します。ホストの JSON をそのまま標準入力に渡し、標準出力をそのまま返してください。事前・事後で同じ一時ディレクトリを使い、`session_id` と `tool_use_id`（agy では `conversationId` と `toolCall.id`）を保持します。事後の `cwd` は開始位置に書き換えません。単独版と固定版の重複登録も避けてください。
 
 `cd repos/app && ./release.sh` では事前に子の比較元を用意できます。`cd repos/app; ./release.sh` や改行区切りでは移動の成否が分かりません。事後の `cwd` で初めて子を観測した場合は、commit の有無を判定できない旨と対象を通知します。対象のパッケージで `bun run check:feedback` などを手動実行してください。比較できて commit がなければ通知しません。reflog が読めない状態が続く間は、同じ session・worktree・HEAD での案内を一度に抑えます。事前に空と確認できた reflog には、その後の最初の commit から検査を適用します。保存した位置が削除され、新規の commit を識別できない場合は、比較不能を通知して現在の末尾から追跡を再開します。判定不能の通知は移動だけでも出ることがあります。検査対象は事後の作業ツリーであり、commit 自体の内容を保証しません。
 
@@ -457,37 +457,11 @@ agy では、同じスクリプトが`run_command`の前の`PreToolUse`と後の
 - `run_command`の後の hook より後に、コマンドの結果を置き換える別の hook が走ると、rein の失敗の文は消えます
 - `run_command`のほかの道具が作った commit は検査しません
 
-hook を切るには、`.rein.json`に`"commitHook": false`を書きます。repo に commit されるので、チームの全員で揃います。手動 hook から移行する場合は、旧 `feedback-hook.sh` を呼ぶ設定を確認し、同梱 hook と二重に実行されないようにします。
-
-## 旧版からの移行
-
-rein は手元で検証します。担当の起動、GitHub の履歴収集、Issue と Draft PR の公開は [tack の implement](https://github.com/thkt/tack/blob/d984ff1431b5db8a0837fa127412a68dfb97af1d/skills/implement/SKILL.md) が担当します。廃止したコマンドは終了 1 で止まり、投稿や記録の削除は行いません。
-
-### 切り替える前に
-
-1. 定期ジョブの新規起動を止め、実行中の作業が終わるまで旧版を残します。rein・tack の SHA、Bun の版、コマンド、作業場所を控えます。
-2. CI を含め `git worktree list` で作業場所を確認します。各 worktree で `git status --short --branch` と `git rev-parse --absolute-git-dir` を確認し、Git 管理ディレクトリ内の `agent-gate/launch.json`、`rein/pending-pr.json` などの記録、差分、未追跡ファイルを checkout 外に退避します。clone だけでは残りません。
-3. 未完了なら更新を待ち、中断した作業は開始時の版と元の worktree で再開します。ログを初期化する start や run はやり直しません。公開の応答が消えても再投稿せず、閉じた PR を含めて送信先・head・base・SHA を照合します。重複の疑いがあれば停止します。完了後に結果と URL を保存します。
-
-### コマンドと CI の移行表
-
-| 以前の手順 | 切り替え後 |
-| --- | --- |
-| `improve start tests`、`run tests` | `rein improve local tests --module src/input.ts` |
-| `improve start lint`、`run lint`、`findings`、`review` | 手元の資料で `rein improve local lint` |
-| `improve finish` と結果を読む CI | CI では `bun run check` などで全件検査。計画表示や `complete: false` は未完了 |
-| `improve pr` | 公開先と権限を確認して tack に依頼 |
-| 暗黙の改善ログ | 個別の `verify` と `body tests` に `--session` で ID を渡す |
-
-### 再インストールと版の固定
-
-[CLI の導入](#cli-を用意する)に従い、手元と CI で同じ完全な SHA と lockfile を使います。tack 同梱版は `git submodule update --init --recursive` で揃え、単独版で上書きしないでください。同梱版に `improve local` がない場合は、別途固定した新しい CLI で実行します。[更新手順](#更新する)の後、古いジョブや hook の二重登録が残っていないことを確認します。
+hook を切るには、`.rein.json`に`"commitHook": false`を書きます。repo に commit されるので、チームの全員で揃います。
 
 ## 更新する
 
 バージョンごとの変更と、更新のときに確認する点は[変更履歴](CHANGELOG.md)にあります。
-
-旧名の `setup-rein` を使っている場合は、hook が二重に動かないよう旧プラグインを無効化または削除し、マーケットプレイスや clone を更新してから [導入手順](#導入する) に沿って `rein` を追加します。導入用スキルの名前は `setup-rein` のままです。
 
 プラグインを新しいバージョンにします。Claude Code では次の 2 つを実行して、Claude Code を再起動します。
 
@@ -514,7 +488,7 @@ agy plugin install ./rein
 
 [CLI の導入方法](#cli-を用意する)に合わせて、開発依存のコミット指定と lockfile、または共有 checkout を更新します。プラグインの更新は別に行います。
 
-旧版から移行するときは、対象 package で `rein setup apply --update --repo "$PWD"` を実行し、表示された差分に従って scripts を変更します。`apply --update` はファイルを変更しません。`bun scripts/rein/runtime.mjs affected` などは `rein affected` に替えます。CI・定期実行も確認し、プロジェクトの Node.js 指定は維持します。旧 `scripts/rein/` は手編集の有無と参照が残っていないことを確認してから削除してください。
+対象 package で `rein setup apply --update --repo "$PWD"` を実行すると、ファイルを変更せずに package scripts の差分を確認できます。必要な変更を反映し、`rein setup verify --repo "$PWD"` で実行先を確認してください。手元と CI では同じコミットと lockfile を使います。
 
 ## 開発
 

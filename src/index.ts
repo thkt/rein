@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { fork } from 'node:child_process';
 import { delimiter, dirname, join, resolve as resolvePath, sep } from 'node:path';
 import { commandRunner } from './command.ts';
-import { withoutGitLocation } from './mutation-copy.ts';
+import { withoutGitLocation } from './process-environment.ts';
 import { mutation, type KeyReport, type MutationReport } from './mutator.ts';
 import { dependencyRange, errorMessage } from './values.ts';
 

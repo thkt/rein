@@ -1,3 +1,4 @@
+import { isUtf8 } from 'node:buffer';
 import type { ComparisonBase } from './changes.ts';
 import assert from 'node:assert/strict';
 import { execFile, spawnSync } from 'node:child_process';
@@ -7,6 +8,19 @@ import { errorMessage } from './values.ts';
 const bufferLimit = 64 * 1024 * 1024;
 const gitError = (args: string[], stderr: string) =>
   new Error(`git ${args.join(' ')} failed: ${stderr}`);
+
+export function gitPathList(top: string, args: string[]) {
+  const { status, error, stdout } = spawnSync('git', args, { cwd: top, maxBuffer: bufferLimit });
+  if (status !== 0 || error || !isUtf8(stdout)) {
+    return undefined;
+  }
+  if (!stdout.length) {
+    return [];
+  }
+  return stdout.at(-1) === 0
+    ? stdout.toString('utf8', 0, stdout.length - 1).split('\0')
+    : undefined;
+}
 
 function gitSync(cwd: string, args: string[], env?: NodeJS.ProcessEnv) {
   return spawnSync('git', args, { cwd, encoding: 'utf8', env, maxBuffer: bufferLimit });

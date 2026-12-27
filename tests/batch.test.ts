@@ -1,6 +1,5 @@
 import { readConfig } from '../src/config.ts';
 import { expect, test } from 'bun:test';
-import { existsSync } from 'node:fs';
 import { chmod, mkdir, readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { baseEnv, commitFixture, git, reusableFixture } from './support/runner-affected.ts';
@@ -177,7 +176,7 @@ const fixedIsolation = 'テストファイルごとの分離は固定です。�
 const timeoutInArgs =
   'Bunのテストのタイムアウトは、bunArgsとtestArgsには置けません。直接のbun testに届かないためです。テストのファイルの本体でsetDefaultTimeoutを呼ぶか、テストごとにタイムアウトを指定してください';
 
-test('不正なBun設定は診断ごとに配置前の状態を保つ', async () => {
+test('不正なBun設定は診断ごとにpackage.jsonを変更しない', async () => {
   await fixture(files, async (f) => {
     const manifest = join(f.repo, 'package.json');
     const original = await readFile(manifest, 'utf8');
@@ -191,7 +190,6 @@ test('不正なBun設定は診断ごとに配置前の状態を保つ', async ()
       await writeConfig(f, { ...config, ...options });
       const rejected = expectFailure(applyFeedback(f, 'bun run check:affected', run));
       expect(rejected.output).toContain(`setup-rein未完了: ${diagnostic}`);
-      expect(existsSync(join(f.repo, 'scripts/rein')), diagnostic).toBe(false);
       expect(await readFile(manifest, 'utf8'), diagnostic).toBe(original);
     }
   });
@@ -229,13 +227,12 @@ for (const { name, value } of [
   },
   { name: 'BunのtestArgsに--bailがある', value: { ...config, testArgs: ['--bail'] } },
 ]) {
-  test(`${name}設定はタイムアウトの検査で止めずに配置する`, async () => {
+  test(`${name}設定はタイムアウトの検査で止めずに設定する`, async () => {
     await fixture(files, async (f) => {
       await writeConfig(f, value);
       const applied = applyFeedback(f, 'bun run check:affected', run);
       expect(applied.output).not.toContain('setup-rein未完了');
       expect(applied.code, applied.output).toBe(0);
-      expect(existsSync(join(f.repo, 'scripts/rein'))).toBe(false);
     });
   });
 }

@@ -6,6 +6,8 @@
 
 - 必要な Bun の版を 1.4.5 以上から 1.5.0 以上に上げました。それより古い版では `rein setup` が停止します。更新前に、手元と CI の Bun を上げてください。エージェントや hook が使うシェルでも `bun --version` で確認してください。
 
+- **0.9.0 から更新する場合**は、進行中の作業を終え、[切り替え手順](https://github.com/thkt/rein/blob/a088b0c4313f59cbba106c52557755821ca71188/README.md#旧版からの移行)を確認してください。package scripts と CI は手動で変更します。プラグインも更新し、Codex で hook の再承認を求められたら承認してください。
+
 - Vitest を使う対象プロジェクトでは Vitest 5.1.2 以上が必要になりました。それより古い版では検査を始めずに終了します。更新前に対象の Vitest を上げてください。
 
 - Bun のテストが次の方法で読んだファイルを依存記録に残すようにしました。別のテストが同じファイルを読んでいると、そのファイルだけを変えたときに選択から漏れていました。
@@ -14,16 +16,11 @@
 
 - `rein setup test-targets` で、`bun lint` の対象から外れるテストを確認できるようにしました。`--linter bun` を指定してください。
 
-- `improve count` の `--local` を廃止しました。フラグを外すと従来と同じく手元で集計できます。
-
-- 報告用の空の雛形（`improve body lint`、`review`、`report`、セッション指定なしの `improve body tests`）を廃止しました。検証記録の表示には `improve body tests --session <ID>` を使ってください。
+- テストと lint の改善は `rein improve local tests` と `rein improve local lint` で手元で検証できます。個別の検証記録は `rein improve body tests --session <ID>` で確認できます。
 
 - `apply` が導入する `@mizchi/mutator` を 0.5.13 に更新しました。既に別のバージョンを使っている場合は、`apply` の再実行前に 0.5.13 にそろえてください。
 
-- 改善担当の起動と GitHub 操作を tack に移しました。更新前に[旧版の完了と CI の移行](README.md#旧版からの移行)を確認してください。
-
-- CLI を共有 checkout または Git のコミットに固定した開発依存から実行できるようにしました。各プロジェクトへの実行部のコピーと `.mjs` の生成を廃止しました。
-- 既存のプロジェクトでは [更新手順](README.md#更新する) に従って scripts と CI を切り替えてください。旧ファイルは自動削除しません。プラグインも更新し、Codex の hook を再承認してください。
+- CLI を共有 checkout または Git のコミットに固定した開発依存から実行できます。手元と CI の設定は[更新手順](README.md#更新する)を確認してください。
 
 ## 0.9.0
 

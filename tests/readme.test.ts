@@ -111,25 +111,3 @@ test('READMEは導入と更新のコマンドをmarketplaceの定義どおりに
     expect(readme).toContain(command);
   }
 });
-
-test('旧版からの移行では未完了の確認を再導入より先に案内し、旧ジョブを実行例にしない', async () => {
-  const readme = await readFile(join(repoRoot, 'README.md'), 'utf8');
-  const guide = readme.split('## 旧版からの移行')[1]?.split('\n## 更新する')[0];
-  assert(guide !== undefined);
-  const [before, after] = guide.split('### 再インストール');
-  for (const word of [
-    'pending-pr.json',
-    'launch.json',
-    '再投稿',
-    '旧版',
-    'improve finish',
-    'improve pr',
-    'run tests',
-    'CI',
-    'tack',
-  ]) {
-    expect(before).toContain(word);
-  }
-  expect(after).toContain('完全な SHA');
-  expect(readme).not.toMatch(/^rein improve (run|pr|finish|findings)\b/m);
-});

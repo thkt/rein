@@ -37,35 +37,27 @@ test('設定済みのコピー間で作業ツリー、Gitの履歴、外部フ�
   });
 });
 
-test('引数不足や残った公開オプションで単独検証を開始しない', async () => {
+test('引数不足や未対応のオプションでは処理を開始しない', async () => {
   await configuredFixture(async (f) => {
     const gh = await fakeGh(f);
     for (const args of [
       [],
       ['start'],
-      ['start', 'both'],
-      ['start', 'tests'],
-      ['run', 'lint', '--', 'agent'],
-      ['finish', 'tests', '--exit', '0'],
+      ['start', 'unknown'],
       ['body'],
-      ['body', 'both'],
-      ['body', 'lint'],
-      ['body', 'review'],
-      ['body', 'report'],
       ['body', 'tests'],
-      ['body', 'tests', '--title', 't'],
+      ['body', 'tests', '--items', 'unexpected'],
       ['ast-grep-init', 'lint'],
-      ['ast-grep-init', '--title', 't'],
-      ['local', 'tests', '--exit', '0'],
-      ['local', 'lint', '--', 'agent'],
-      ['close', 'tests'],
+      ['ast-grep-init', '--unknown'],
+      ['local', 'tests', '--unknown'],
+      ['local', 'lint', '--', 'unexpected'],
       ['constructor'],
       ['body', 'constructor'],
       ['local', 'lint', '--session', 'invalid'],
     ]) {
       const result = expectFailure(improve(f, args, gh.env));
       expect(result.stdout).toBe('');
-      expect(result.stderr).not.toContain('improve run');
+      expect(result.stderr).not.toBe('');
     }
     expect(await gh.calls()).toEqual([]);
     expect(git(f.repo, 'status', '--porcelain')).toBe('');
@@ -94,11 +86,11 @@ test('先頭のオプション値と -- 以降の引数をそのまま渡す', a
     await writeFile(plan, JSON.stringify([{ path: '.oxlintrc.json', before: null, after: '{}' }]));
     const PATH = await fakeCommand(
       f,
-      'review',
-      "process.exit(process.argv[2] === 'finish' ? 0 : 1)",
+      'check-rule',
+      "process.exit(process.argv[2] === '--strict' ? 0 : 1)",
     );
     const result = expectSuccess(
-      improve(f, ['--items', plan, 'apply', 'lint', '--', 'review', 'finish'], { PATH }),
+      improve(f, ['--items', plan, 'apply', 'lint', '--', 'check-rule', '--strict'], { PATH }),
     );
     expect(parsed(result.stdout)).toEqual({ applied: true });
   });
@@ -122,7 +114,6 @@ test('improve countは同じPRの指摘をまとめ、revertも含め2つ以上�
       JSON.stringify([repeated, repeated, { issue: '色', pr: 8 }, { issue: '色', pr: 3 }]),
     );
     const first = expectSuccess(count());
-    expectFailure(improve(f, ['count', source, '--items', items, '--local'], {}));
     expect(parsed(first.stdout)).toEqual({
       rules: [{ issue: '色', prs: [3, 8] }],
       candidates: [{ issue: '余白', prs: [12] }],

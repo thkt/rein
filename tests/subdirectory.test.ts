@@ -81,8 +81,9 @@ test('inspectはGitのルートより下のpackageを調べ、設定ファイル
 test('applyはpackageのscriptsだけを設定し、エージェントの指示を置かない', async () => {
   await fixture(underScriptlessGitRoot(cliFiles), async (f) => {
     const rootPackage = await readFile(join(f.repo, 'package.json'), 'utf8');
+    const before = await snapshot(f.repo);
     apply(f, 'bun');
-    expect(existsSync(join(f.repo, 'workspace/scripts/rein/runtime.mjs'))).toBe(false);
+    expect(Object.keys(await snapshot(f.repo)).toSorted()).toEqual(Object.keys(before).toSorted());
     expect(existsSync(join(f.repo, 'scripts'))).toBe(false);
     expect(await readFile(join(f.repo, 'package.json'), 'utf8')).toBe(rootPackage);
     expect(

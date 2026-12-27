@@ -495,7 +495,7 @@ test('共有のruntime.tsは起動先のpackageManagerと親のlockfileから再
   );
 });
 
-test('共有のruntime.tsは対象に実行部を置かずBunテストの依存記録を対象に保存する', async () => {
+test('共有CLIは実行先のプロジェクトにBunテストの依存記録を保存する', async () => {
   await fixture(
     {
       'package.json': JSON.stringify({ packageManager: 'bun@1.5.0' }),
@@ -520,7 +520,30 @@ test('共有のruntime.tsは対象に実行部を置かずBunテストの依存�
       expect(await Bun.file(join(f.repo, '.rein-records/records.json')).text()).toContain(
         'test/example.test.ts',
       );
-      expect(await Bun.file(join(f.repo, 'scripts/rein/runtime.mjs')).exists()).toBe(false);
     },
   );
+});
+
+test('依存記録の環境変数を引き継いでも、probeのpreloadは記録を開始しない', async () => {
+  await fixture(files, async (f) => {
+    const directory = join(f.signalsOutsideRepo, 'recording');
+    const load = (name: string) => {
+      const path = join(import.meta.dir, '../src', name);
+      return expectSuccess(
+        run(
+          f,
+          [
+            '--no-env-file',
+            '--preload',
+            path,
+            '-e',
+            "console.log(require('node:fs').existsSync(process.env.REIN_RECORD_DIR))",
+          ],
+          { REIN_RECORD_DIR: directory, REIN_RECORD_TOP: f.repo },
+        ),
+      ).stdout.trim();
+    };
+    expect(load('probe-preload.ts')).toBe('false');
+    expect(load('record-modules.ts')).toBe('true');
+  });
 });

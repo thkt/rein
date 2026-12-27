@@ -34,7 +34,7 @@ function object(text: string): Record<string, unknown> {
   return parsed;
 }
 
-function installedRuntimeBypassingScripts(operation: string) {
+function directRuntimeArgs(operation: string) {
   return ['--no-env-file', join(import.meta.dir, '../src/runtime.ts'), operation];
 }
 
@@ -55,11 +55,7 @@ test('setupは操作に使えないオプションをファイル変更前に拒
       for (const [operation, args, options] of [
         ['inspect', [], [feedback, pkg]],
         ['install', pkg, [feedback]],
-        [
-          'apply',
-          ['--feedback-command', 'bun run check:affected'],
-          [pkg, ['--check-command', 'bun run check']],
-        ],
+        ['apply', ['--feedback-command', 'bun run check:affected'], [pkg, ['--linter', 'bun']]],
         ['apply --update', ['--update'], [pkg]],
         ['compare-tests', [], [feedback, pkg]],
       ] as const) {
@@ -317,7 +313,6 @@ async function failApplyAtCollectionThenRetryAsGuidedOnceCollectable(f: Fixture,
     'check:affected': anyString,
     'check:classification': anyString,
   });
-  expect(existsSync(join(f.repo, 'scripts/rein/runtime.mjs'))).toBe(false);
 }
 
 for (const { manager, packageManager } of [
@@ -372,7 +367,7 @@ test('空白と引用符を含むパスでも、初回applyの収集失敗後に
   });
 });
 
-test('applyは不正なassuranceとallowSkippedや既存コマンドとの衝突を配置前に拒否する', async () => {
+test('applyは不正なassuranceとallowSkippedや既存コマンドとの衝突を設定変更前に拒否する', async () => {
   await fixture(files, async (f) => {
     const reject = async (changed: Record<string, unknown>, diagnostic: string) => {
       await writeConfig(f, changed);
@@ -429,7 +424,7 @@ test('applyは生成するコマンドを包んだ既存scriptを保持し、包
       const affected = expectSuccess(run(f, ['run', 'check:affected']));
       expectOutputToContain(affected, 'QUALITY_B', '再実行: bun run check:affected');
       await rm(verifiedPath(f.repo), { force: true });
-      expectFailure(run(f, installedRuntimeBypassingScripts('affected')));
+      expectFailure(run(f, directRuntimeArgs('affected')));
       const updated = expectSuccess(run(f, [setup, 'apply', '--update', '--repo', f.repo]));
       expect(updated.output).not.toContain('差分: check:affected');
       expect(updated.output).not.toContain('差分: check:classification');
@@ -464,7 +459,6 @@ test('--repoはシンボリックリンクでも受け付ける', async () => {
         'bun run check:affected',
       ]);
       expect(applied.code, applied.output).toBe(0);
-      expect(existsSync(join(f.repo, 'scripts/rein/runtime.mjs'))).toBe(false);
     },
   );
 }, 60000);
@@ -489,7 +483,7 @@ test('再実行の案内は、package.jsonでruntimeを呼ぶscriptの名前を�
       ...others,
       'check:affected': 'bun run raw:affected',
       'raw:affected': affected,
-      'test:affected': affected,
+      'quality:changed': affected,
       'check:feedback': affected,
       'check:nested': 'bun run check:affected',
       dev: 'echo dev',
@@ -499,11 +493,11 @@ test('再実行の案内は、package.jsonでruntimeを呼ぶscriptの名前を�
       'applyが接続する名前があれば、どのscriptから実行しても、その名前を案内する',
     ).toEqual(['bun run check:affected']);
     expect(
-      hints(installedRuntimeBypassingScripts('affected')),
+      hints(directRuntimeArgs('affected')),
       'applyが接続する名前があれば、scriptを通さずに実行しても、その名前を案内する',
     ).toEqual(['bun run check:affected']);
     expect(
-      hints(installedRuntimeBypassingScripts('classification')),
+      hints(directRuntimeArgs('classification')),
       'applyが接続する名前があれば、scriptを通さずに実行しても、その名前を案内する',
     ).toEqual(['bun run check:classification']);
 
@@ -513,14 +507,14 @@ test('再実行の案内は、package.jsonでruntimeを呼ぶscriptの名前を�
       ...withoutConnectedNames,
       ci: `echo before && ${affected} && echo after`,
       classify: `${classification} && echo done`,
-      'test:affected': affected,
+      'quality:changed': affected,
     });
     expect(
-      hints(installedRuntimeBypassingScripts('affected')),
-      '接続する名前がない導入先では、同じ操作を呼ぶscriptのうち、改名前の名前をほかのscriptより先に選ぶ',
-    ).toEqual(['bun run test:affected']);
+      hints(directRuntimeArgs('affected')),
+      '接続する名前がない導入先では、同じ操作を呼ぶscriptのうち、単独で操作を呼ぶscriptを優先する',
+    ).toEqual(['bun run quality:changed']);
     expect(
-      hints(installedRuntimeBypassingScripts('classification')),
+      hints(directRuntimeArgs('classification')),
       '接続する名前がない導入先では、同じ操作を呼ぶscriptを探す',
     ).toEqual(['bun run classify']);
     expect(
@@ -528,15 +522,15 @@ test('再実行の案内は、package.jsonでruntimeを呼ぶscriptの名前を�
       'package managerが実行したscriptが同じ操作を呼んでいれば、その名前を使う',
     ).toEqual(['bun run ci']);
     expect(
-      hints(installedRuntimeBypassingScripts('affected'), {
+      hints(directRuntimeArgs('affected'), {
         npm_lifecycle_event: 'classify',
       }),
       '外側のプロセスから引き継いだ名前は、同じ操作を呼ぶscriptでなければ使わない',
-    ).toEqual(['bun run test:affected']);
+    ).toEqual(['bun run quality:changed']);
     expect(
-      hints(installedRuntimeBypassingScripts('affected'), { npm_lifecycle_event: 'npx' }),
+      hints(directRuntimeArgs('affected'), { npm_lifecycle_event: 'npx' }),
       'npxが設定するnpxという名前は、同じ操作を呼ぶscriptでないので使わない',
-    ).toEqual(['bun run test:affected']);
+    ).toEqual(['bun run quality:changed']);
 
     const runtime = 'rein';
     assert(affected.includes(runtime), affected);
@@ -545,7 +539,7 @@ test('再実行の案内は、package.jsonでruntimeを呼ぶscriptの名前を�
       'quoted:affected': affected.replace(runtime, `"${runtime}"`),
     });
     expect(
-      hints(installedRuntimeBypassingScripts('affected')),
+      hints(directRuntimeArgs('affected')),
       '実行部のパスを引用して書いたscriptも、同じ操作を呼ぶscriptとして探す',
     ).toEqual(['bun run quoted:affected']);
   });

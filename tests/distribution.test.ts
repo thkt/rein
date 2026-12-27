@@ -24,7 +24,7 @@ function install(f: Fixture) {
   return join(f.repo, 'node_modules/.bin/rein');
 }
 
-test('単独利用ではローカルにインストールしたCLIがPATHの共有版より優先され、対象に実行部を置かない', async () => {
+test('単独利用ではローカルにインストールしたCLIがPATHの共有版より優先される', async () => {
   await fixture(
     {
       ...files,
@@ -49,7 +49,6 @@ test('単独利用ではローカルにインストールしたCLIがPATHの共�
         env: { ...options.env, PATH: f.signalsOutsideRepo + ':' + options.env.PATH },
       });
       expect(checked.status, checked.stdout + checked.stderr).toBe(0);
-      expect(await Bun.file(join(f.repo, 'scripts/rein/runtime.mjs')).exists()).toBe(false);
     },
   );
 });

@@ -21,7 +21,7 @@ export function verificationPath(
   return join(directory, sha256(root), operation);
 }
 
-export function writePlaced(target: string, body: string) {
+export function writeWithParents(target: string, body: string) {
   mkdirSync(dirname(target), { recursive: true });
   writeFileSync(target, body);
 }

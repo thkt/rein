@@ -828,9 +828,11 @@ test('使えない呼び方と設定では、mutatorを起こさずに理由を�
       const rejected = expectFailure(mutation(f, ['src/rules.ts']));
       expect(rejected.stdout).toBe('');
       expect(rejected.stderr).toContain(
-        `bunArgsの「${offending}」は、mutationでは渡せません。壊し方を実行せずに止めます。bunArgsの各要素は-で始め、空白を含めず、値を取る引数は--env-file=.env.testのように=でつないでください。スクリプトなら、`,
+        `bunArgsの「${offending}」は、mutationでは渡せません。壊し方を実行せずに止めます。bunArgsの各要素は-で始め、空白を含めず、値を取る引数は--env-file=.env.testのように=でつないでください。`,
       );
-      expect(rejected.stderr).toContain('ファイルの配置と接続');
+      expect(rejected.stderr).toContain(
+        'package.jsonのcheck:affectedとmutationの両方で同じスクリプトを経由',
+      );
     }
 
     await writeConfig(f, mutationConfig);

@@ -1,3 +1,4 @@
+import type { PackageManager } from './installed.ts';
 import { canReplace, keepEdits, reverseEdit } from './edit-policy.ts';
 import assert from 'node:assert/strict';
 import {
@@ -12,7 +13,7 @@ import {
   openSync,
   closeSync,
 } from 'node:fs';
-import { dirname, join, posix } from 'node:path';
+import { dirname, join, posix, relative, resolve, sep } from 'node:path';
 import { matchesAny, readConfig, mutantsRecordFile } from './config.ts';
 import {
   assertRepoRelativePath,
@@ -201,4 +202,15 @@ export async function withEdits<T>(
       restore(applied);
     }
   }
+}
+
+export type Target = { root: string; top: string; manager: PackageManager };
+
+export function fileOutsideCheckout({ root, top }: Target, bodyFile: string, option: string) {
+  const body = realpathSync(resolve(root, bodyFile));
+  assert(
+    relative(top, body).startsWith('..' + sep),
+    `${option}はcheckoutの外に置いてください: ${bodyFile}`,
+  );
+  return body;
 }

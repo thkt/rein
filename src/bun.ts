@@ -1,3 +1,4 @@
+import type { StartSnapshot } from './record-inputs.ts';
 import assert from 'node:assert/strict';
 import { existsSync } from 'node:fs';
 import { mkdir, mkdtemp, readFile, realpath, rm } from 'node:fs/promises';
@@ -8,7 +9,7 @@ import { batchStatus, noAffectedTests } from './batch-policy.ts';
 import { auditFiles, firstBatch, remainingTests } from './bun-execution.ts';
 import { fileUpdate, type FileUpdate, shouldSaveRecords } from './record-update.ts';
 import { matchingGlobs } from './config.ts';
-import { withTemporaryDirectory } from './mutation-copy.ts';
+import { withTemporaryDirectory } from './process-environment.ts';
 import {
   type Change,
   shownPath,
@@ -18,7 +19,7 @@ import {
   type Selection,
   type SelectionInput,
 } from './selection.ts';
-import { openRecords, type StartSnapshot } from './records.ts';
+import { openRecords } from './records.ts';
 import { durationMs, readBunReport, type BunFileResult } from './bun-report.ts';
 import { assertObject } from './values.ts';
 
