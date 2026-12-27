@@ -6,7 +6,7 @@ import { commandRunner, type Run } from './command.ts';
 import { repoPath } from './config.ts';
 import { checkFaults, reviewConditions } from './faults.ts';
 import { withEdits } from './improve-files.ts';
-import { mutationItem } from './mutation-comparison.ts';
+import { mutationItem } from './mutation-item.ts';
 import { measure, speedBaseline, type Sample } from './measure.ts';
 import { CopyCancelled } from './mutation-copy.ts';
 import { probe } from './probe.ts';

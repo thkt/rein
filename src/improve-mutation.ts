@@ -6,7 +6,7 @@ import { commandRunner } from './command.ts';
 import { repoPath } from './config.ts';
 import { gitDirectory } from './git.ts';
 import { testSnapshot } from './local-controls.ts';
-import { mutationItem } from './mutation-comparison.ts';
+import { mutationItem } from './mutation-item.ts';
 import { withEdits, type Target, fileOutsideCheckout } from './improve-files.ts';
 import { evaluateVerifications } from './verification.ts';
 import { preservedVersion, retainedEvidence } from './verification-versions.ts';

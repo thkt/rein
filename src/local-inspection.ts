@@ -1,5 +1,5 @@
 import { FailureAlreadyReported } from './command.ts';
-import { mutationItem } from './mutation-comparison.ts';
+import { mutationItem } from './mutation-item.ts';
 import assert from 'node:assert/strict';
 import { isDeepStrictEqual } from 'node:util';
 import { checkFaults } from './faults.ts';
