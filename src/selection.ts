@@ -1,10 +1,10 @@
 import { forcesFullRun, needsAll, unreachedReason } from './selection-policy.ts';
-import { lockfileNames } from './lockfiles.ts';
+import { planChanges, selectCandidates } from './selection-targets.ts';
 import { existsSync } from 'node:fs';
 import { join } from 'node:path';
 import { fullVariable, type AffectedChanges } from './changes.ts';
 import type { Run } from './command.ts';
-import { matchesAny, isAssurance, mutantsRecordFile } from './config.ts';
+import { isAssurance, mutantsRecordFile } from './config.ts';
 import type { FeedbackConfig } from './config.ts';
 
 export type SelectionInput = {
@@ -73,18 +73,12 @@ export type Selection = AllFiles | SomeFiles | Skipped;
 
 async function classifyInputs(ctx: SelectionInput, source: Source) {
   const { root, quality, changes, config, verified, fullRunRequested } = ctx;
-  const tests = new Set(quality);
-  const globals = [...fullRunGlobs, ...config.globalChanges];
   const inputs: string[] = [];
   const deleted: string[] = [];
   const paths = fullRunRequested ? [] : changes.changedInRootAndAncestorLockfiles;
-  const requests = paths.map((path) => {
-    const rules = config.dependencies.filter((rule) => matchesAny(path, rule.inputs));
-    const mapped = rules.flatMap((rule) => rule.tests);
-    const ignored = matchesAny(path, config.ignoredChanges);
-    const test = tests.has(path);
-    const global = changes.changedAncestorLockfiles.includes(path) || matchesAny(path, globals);
-    const declared = !global && !test && !mapped.length && (ignored || path === mutantsRecordFile);
+  const plan = planChanges(config, new Set(quality), paths, changes.changedAncestorLockfiles);
+  const requests = plan.map((change) => {
+    const { path, global, declared } = change;
     const full = forcesFullRun(
       verified.has(path),
       global,
@@ -95,15 +89,7 @@ async function classifyInputs(ctx: SelectionInput, source: Source) {
     if (full) {
       (global ? inputs : deleted).push(path);
     }
-    return {
-      path,
-      ignored,
-      declared,
-      full,
-      traceImports: !test && !global,
-      rules,
-      targets: (test ? [path, ...mapped] : mapped).filter((file) => tests.has(file)),
-    };
+    return Object.assign(change, { full });
   });
   const fullRun = inputs.length + deleted.length > 0;
   const reach = fullRunRequested ? undefined : await source.reach(requests, fullRun);
@@ -136,8 +122,12 @@ export async function selectQuality(ctx: SelectionInput, source: Source): Promis
     reached,
     reachingOnlyAssurance,
   } = reach ?? {};
-  const selected = new Set([...alwaysSelected, ...(source.failing ?? [])]);
-  const ignoredButUsed: string[] = [];
+  const { files, unresolved, ignoredButUsed } = selectCandidates(
+    quality,
+    requests,
+    [...alwaysSelected, ...(source.failing ?? [])],
+    reached,
+  );
   const untracked = new Set(affected.untracked);
   const reasonOf = ({ path, rules, declared }: (typeof requests)[number]) => {
     const reason = unreachedReason({
@@ -153,16 +143,10 @@ export async function selectQuality(ctx: SelectionInput, source: Source): Promis
       ? reasons[reason]
       : exemptWhenUnreached[reason];
   };
-  for (const request of requests) {
-    const { path, targets, ignored, full } = request;
-    const files = [...targets, ...(reached?.get(path) ?? [])];
-    if (files.length === 0 && reach !== undefined && !full) {
-      reasonOf(request).push(path);
+  for (const request of unresolved) {
+    if (reach !== undefined && !request.full) {
+      reasonOf(request).push(request.path);
     }
-    if (ignored && files.length > 0) {
-      ignoredButUsed.push(path);
-    }
-    files.forEach((file) => selected.add(file));
   }
   const { assuranceReach, verified: unchanged } = exemptWhenUnreached;
   const details = { assuranceReach, verified: unchanged, ignoredButUsed };
@@ -176,7 +160,6 @@ export async function selectQuality(ctx: SelectionInput, source: Source): Promis
   ) {
     return { kind: 'all', reasons, files: quality, ...details };
   }
-  const files = quality.filter((file) => selected.has(file));
   if (files.length > 0) {
     return { kind: 'some', files, ...details };
   }
@@ -184,8 +167,6 @@ export async function selectQuality(ctx: SelectionInput, source: Source): Promis
     ? { kind: 'exempt', ...exemptWhenUnreached }
     : { kind: 'none' };
 }
-
-const fullRunGlobs = ['package.json', ...lockfileNames, 'tsconfig.json', '.rein.json'];
 
 export function shownPath(path: string) {
   return /[,;"\p{Cc}]|^\s|\s$/u.test(path) ? JSON.stringify(path) : path;
