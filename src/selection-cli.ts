@@ -17,10 +17,10 @@ function paths(value: unknown, name: string) {
   return new Set(value);
 }
 
-export function selectTests(root: string, input: unknown, full: boolean) {
+export function selectionFromInput(root: string, input: unknown, full: boolean) {
   assertObject(input);
   const { tests, changed, ...extra } = input;
-  assert(Object.keys(extra).length === 0, 'select-testsの入力はtestsとchangedだけです');
+  assert(Object.keys(extra).length === 0, 'selectionの入力はtestsとchangedだけです');
   const available = paths(tests, 'tests');
   const changes = paths(changed, 'changed');
   const config = full || !changes.size ? undefined : tryRead(() => readConfig(root));

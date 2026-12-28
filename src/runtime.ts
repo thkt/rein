@@ -262,14 +262,14 @@ async function runAffected(root: string, args: string[]) {
 }
 
 const operations: Record<
-  Operation | 'improve' | 'select-tests',
+  Operation | 'improve' | 'selection',
   (root: string, args: string[]) => Promise<void>
 > = {
-  async 'select-tests'(root, args) {
-    assert(args.length === 0, 'select-testsは標準入力からJSONを読みます');
-    const { selectTests } = await import('./select-tests.ts');
+  async selection(root, args) {
+    assert(args.length === 0, 'selectionは標準入力からJSONを読みます');
+    const { selectionFromInput } = await import('./selection-cli.ts');
     const input: unknown = JSON.parse(await Bun.stdin.text());
-    console.log(JSON.stringify(selectTests(root, input, runtimeFull())));
+    console.log(JSON.stringify(selectionFromInput(root, input, runtimeFull())));
   },
   async classification(root, args) {
     const json = jsonRequested(args);
@@ -336,7 +336,7 @@ try {
   }
   assert(
     hasKey(operations, operation),
-    '操作はclassification・select-tests・affected・changed・mutation・improveのいずれかです',
+    '操作はclassification・selection・affected・changed・mutation・improveのいずれかです',
   );
   const root = process.cwd();
 

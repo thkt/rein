@@ -38,7 +38,7 @@ const files = {
 };
 
 function run(f: Fixture, input: unknown, env: NodeJS.ProcessEnv = {}) {
-  return spawnSync(join(import.meta.dir, '../bin/rein'), ['select-tests'], {
+  return spawnSync(join(import.meta.dir, '../bin/rein'), ['selection'], {
     cwd: f.repo,
     env: { ...baseEnv(f), ...env },
     input: JSON.stringify(input),
@@ -53,7 +53,7 @@ function selection(f: Fixture, changed: string[], env?: NodeJS.ProcessEnv) {
   return parsed;
 }
 
-test('select-testsは収集も実行も記録もせず、明示依存と追加テスト、assurance、範囲外を入力順に残す', async () => {
+test('selectionは収集も実行も記録もせず、明示依存と追加テスト、assurance、範囲外を入力順に残す', async () => {
   await fileFixture(files, async (f) => {
     const before = readdirSync(f.repo);
     expect(selection(f, ['src/a.ts', 'extra.test.ts', 'src/a.ts'])).toEqual({
@@ -68,7 +68,7 @@ test('select-testsは収集も実行も記録もせず、明示依存と追加�
   });
 });
 
-test('select-testsは未対応、削除、全件指定、対応先の不足で一覧全体に戻る', async () => {
+test('selectionは未対応、削除、全件指定、対応先の不足で一覧全体に戻る', async () => {
   await fileFixture(files, async (f) => {
     const all = { kind: 'all', tests };
     for (const path of [
@@ -92,7 +92,7 @@ test('select-testsは未対応、削除、全件指定、対応先の不足で�
   });
 });
 
-test('select-testsは設定を信頼できない場合とBun以外では全件を返す', async () => {
+test('selectionは設定を信頼できない場合とBun以外では全件を返す', async () => {
   await fileFixture(files, async (f) => {
     for (const value of [
       '{',

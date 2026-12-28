@@ -196,10 +196,10 @@ b は `.rein.json` の `src/**` に `src/input.ts` が一致したため選ば�
 
 ### 依存記録のないコピーで実行候補だけを取得する
 
-Bun のテストを合流後に仮検査するときは、対象のルートで `rein select-tests` に JSON を標準入力で渡します。Git、依存記録、成功記録は使いません。`collect`、`prepare`、テストは実行しません。
+Bun のテストを合流後に仮検査するときは、対象のルートで `rein selection` に JSON を標準入力で渡します。Git、依存記録、成功記録は使いません。`collect`、`prepare`、テストは実行しません。
 
 ```sh
-echo '{"tests":["a.test.ts","b.test.ts","new.test.ts"],"changed":["src/a.ts","new.test.ts"]}' | rein select-tests
+echo '{"tests":["a.test.ts","b.test.ts","new.test.ts"],"changed":["src/a.ts","new.test.ts"]}' | rein selection
 ```
 
 - `tests` は呼び出し側が把握した実行可能な全テストです。`testGlobs` の外も含めます。`changed` には全変更パスを渡します。双方が追加したテストと削除前のパスも含めます。いずれもルート相対で、区切りは `/` です。
