@@ -3,6 +3,9 @@ import { spawnSync } from 'node:child_process';
 import { readdirSync, symlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { baseEnv, fileFixture, type Fixture } from './support/runner-affected.ts';
+import { useDefaultTimeout } from './support/default-timeout.ts';
+
+useDefaultTimeout();
 
 const tests = [
   'outside.spec.ts',
