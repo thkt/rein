@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { classification } from '../src/classification.ts';
 import { matchesAny, readConfig } from '../src/config.ts';
+import { selectFromInventory } from '../src/selection-targets.ts';
 import { selectQuality } from '../src/selection.ts';
 import { useDefaultTimeout } from './support/default-timeout.ts';
 
@@ -62,12 +63,13 @@ test('分類は直下と深い階層を含め、角括弧が一致しない収�
 const quality = ['test/a.test.ts', 'test/b.test.ts'];
 const config = {
   ...defaults,
+  testGlobs: ['test/*.test.ts'],
   globalChanges: ['cfg/**/?.json'],
   ignoredChanges: ['docs/**/?.md'],
   dependencies: [{ inputs: ['data/**/[x].json'], tests: ['test/a.test.ts'] }],
 };
 
-function select(paths: string[]) {
+function select(paths: string[], reached = new Map<string, string[]>()) {
   return selectQuality(
     {
       root,
@@ -85,7 +87,7 @@ function select(paths: string[]) {
       verified: new Set(),
       fullRunRequested: false,
     },
-    { fullRunReason: undefined, failing: new Set(), reach: async () => ({ reached: new Map() }) },
+    { fullRunReason: undefined, failing: new Set(), reach: async () => ({ reached }) },
   );
 }
 
@@ -117,5 +119,24 @@ test('似た名前の不一致は全件入力にも免除にもせず依存先�
     kind: 'all',
     files: quality,
     reasons: { inputs: [], unreached },
+  });
+});
+
+test('一覧とaffectedは同じ明示依存と変更テストを選び、記録があるときだけ到達先を加える', async () => {
+  const inventory = (paths: string[]) =>
+    selectFromInventory(config, new Set(quality), paths, () => true);
+  for (const [path, target] of [
+    ['data/[x].json', 'test/a.test.ts'],
+    ['test/b.test.ts', 'test/b.test.ts'],
+  ] as const) {
+    expect(inventory([path])).toEqual({ kind: 'some', tests: [target] });
+    expect(await select([path])).toMatchObject({ kind: 'some', files: [target] });
+  }
+  const changes = ['data/[x].json', 'docs/a.md'];
+  expect(inventory(changes)).toEqual({ kind: 'all', tests: quality });
+  expect(await select(changes, new Map([['docs/a.md', ['test/b.test.ts']]]))).toMatchObject({
+    kind: 'some',
+    files: quality,
+    ignoredButUsed: ['docs/a.md'],
   });
 });
