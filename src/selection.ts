@@ -74,16 +74,15 @@ export type Selection = AllFiles | SomeFiles | Skipped;
 async function classifyInputs(ctx: SelectionInput, source: Source) {
   const { root, quality, changes, config, verified, fullRunRequested } = ctx;
   const tests = new Set(quality);
-  const globals = [...fullRunGlobs, ...config.globalChanges];
+  const declaredChange = declaredChanges(config);
   const inputs: string[] = [];
   const deleted: string[] = [];
   const paths = fullRunRequested ? [] : changes.changedInRootAndAncestorLockfiles;
   const requests = paths.map((path) => {
-    const rules = config.dependencies.filter((rule) => matchesAny(path, rule.inputs));
-    const mapped = rules.flatMap((rule) => rule.tests);
+    const { rules, mapped, global: configuredGlobal } = declaredChange(path);
     const ignored = matchesAny(path, config.ignoredChanges);
     const test = tests.has(path);
-    const global = changes.changedAncestorLockfiles.includes(path) || matchesAny(path, globals);
+    const global = changes.changedAncestorLockfiles.includes(path) || configuredGlobal;
     const declared = !global && !test && !mapped.length && (ignored || path === mutantsRecordFile);
     const full = forcesFullRun(
       verified.has(path),
@@ -186,6 +185,18 @@ export async function selectQuality(ctx: SelectionInput, source: Source): Promis
 }
 
 const fullRunGlobs = ['package.json', ...lockfileNames, 'tsconfig.json', '.rein.json'];
+
+export function declaredChanges(config: FeedbackConfig) {
+  const globals = [...fullRunGlobs, ...config.globalChanges];
+  return (path: string) => {
+    const rules = config.dependencies.filter((rule) => matchesAny(path, rule.inputs));
+    return {
+      rules,
+      mapped: rules.flatMap((rule) => rule.tests),
+      global: matchesAny(path, globals),
+    };
+  };
+}
 
 export function shownPath(path: string) {
   return /[,;"\p{Cc}]|^\s|\s$/u.test(path) ? JSON.stringify(path) : path;
