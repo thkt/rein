@@ -16,6 +16,7 @@ import {
 } from './support/runner-affected.ts';
 import {
   affectedArgs,
+  config,
   files,
   header,
   installedFixture,
@@ -470,3 +471,56 @@ for (const ignore of [undefined, '']) {
     );
   });
 }
+
+test('bunfig.toml の lint だけを変えると明示依存と実際に読んだテストだけを選ぶ', async () => {
+  const dependencies = [{ inputs: ['bunfig.toml'], tests: ['test/a.test.ts'] }];
+  const settings = '[install]\nminimumReleaseAge = 60\n';
+  await installedFixture(
+    {
+      ...files,
+      '.rein/config.json': JSON.stringify({ ...config, dependencies }),
+      'bunfig.toml': settings,
+      'test/reader.test.ts':
+        header +
+        "import { readFileSync } from 'node:fs'; test('read', () => { readFileSync('bunfig.toml'); console.log('READER_RAN'); });",
+    },
+    async (f) => {
+      expectSuccess(run(f, affectedArgs, { REIN_FULL: '1' }));
+      const lint =
+        '[lint.rules]\n"no-debugger" = "warn"\n[[lint.overrides]]\nfiles = ["test/*.ts"]\n[lint.overrides.rules]\n"no-debugger" = "off"\n';
+      await write(f, 'bunfig.toml', settings + lint);
+      const changed = expectSuccess(affected(f)).output;
+      expect(changed).toContain('READER_RAN');
+      expect(changed).toContain('quality選択: 2件');
+      await write(f, 'bunfig.toml', settings.replace('60', '90') + lint);
+      expect(expectSuccess(affected(f)).output).toContain('quality選択: 3件');
+    },
+  );
+});
+
+test('bunfig.toml の test 変更や解析失敗では全件成功の記録を使わない', async () => {
+  await fixture({ 'bunfig.toml': '[test]\nroot = "tests"', 'a.txt': 'a' }, async (f) => {
+    const open = () => openVerified(f.repo, 'bun', recordChanges(f, ['a.txt']));
+    open().save();
+    expect(open().unchanged.has('a.txt')).toBe(true);
+    await write(f, 'bunfig.toml', '[test]\nroot = "other"');
+    expect(open().unchanged.size).toBe(0);
+    await write(f, 'bunfig.toml', '[lint');
+    open().save();
+    expect(open().unchanged.size).toBe(0);
+  });
+});
+
+test('lint だけの bunfig.toml でも追加と削除で全件成功の記録を無効にする', async () => {
+  await fixture({ 'a.txt': 'a' }, async (f) => {
+    const open = () => openVerified(f.repo, 'bun', recordChanges(f, ['a.txt']));
+    open().save();
+    expect(open().unchanged.has('a.txt')).toBe(true);
+    await write(f, 'bunfig.toml', '[lint.rules]\n"no-debugger" = "warn"\n');
+    expect(open().unchanged.size).toBe(0);
+    open().save();
+    expect(open().unchanged.has('a.txt')).toBe(true);
+    await rm(join(f.repo, 'bunfig.toml'));
+    expect(open().unchanged.size).toBe(0);
+  });
+});

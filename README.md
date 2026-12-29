@@ -272,7 +272,8 @@ REIN_FULL=1 bun run check:affected
 
 次の変更後に新しい worktree で全 quality の実行が続くときは、main checkout で同じコマンドを実行して記録を更新できます。
 
-- `package.json`、`.rein/config.json`、`bunfig.toml`、lockfileのどれかを変えた
+- `package.json`、`.rein/config.json`、lockfile のどれかを変えた
+- `bunfig.toml` を追加・削除した、または `[lint]` 以外の設定値を変えた。既存ファイルの `[lint]` だけを変えた場合は依存記録を再利用し、明示依存やファイルを直接読んだテストを選びます。子プロセスや外部コマンド経由で読むテストは、`.rein/config.json` の `dependencies` に登録してください。関連するテストを特定できない場合は全件を選びます。TOML を解析できない場合は記録を再利用しません。
 - Bun か Node の版を変えた
 
 ### テストを軽くした後も同じ故障を拾えるか確かめる

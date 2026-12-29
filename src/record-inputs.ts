@@ -10,6 +10,7 @@ import { readdirSync, readFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import type { AffectedChanges } from './changes.ts';
 import { pathStat, relativeInside, repoPath } from './config.ts';
+import { bunfigBasis } from './bunfig.ts';
 import { sha256, tryRead } from './values.ts';
 import { gitText } from './git.ts';
 import { lockfileNames } from './lockfiles.ts';
@@ -118,12 +119,13 @@ export function snapshot(
       .sort()
       .map((path) => join(import.meta.dir, path)),
     '.rein/config.json',
-    'bunfig.toml',
     'package.json',
     ...lockfileNames,
     ...existingAncestorLockfiles,
   ];
-  const basis = sha256(JSON.stringify([process.version, process.versions.bun, ...files.map(hash)]));
+  const basis = sha256(
+    JSON.stringify([process.version, process.versions.bun, bunfigBasis(root), ...files.map(hash)]),
+  );
   return { workspace, contents, hash, basis };
 }
 
