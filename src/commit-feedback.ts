@@ -5,8 +5,8 @@ import { inventory, listFiles } from './commit-fingerprint.ts';
 import { gitOutput } from './git.ts';
 import { optionalObject, errorMessage } from './values.ts';
 import { detectPackageManager, packageScripts } from './inspect.ts';
-
 import { configName } from './config.ts';
+
 const outputLimit = 64 * 1024 * 1024;
 const keptHeadLength = 2000;
 const keptTailLength = 8000;

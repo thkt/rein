@@ -1,3 +1,4 @@
+import { recordablePath } from '../src/record-changes.ts';
 import { expect, test } from 'bun:test';
 import { createHash } from 'node:crypto';
 import { assertObject, readObject, sha256 } from '../src/values.ts';
@@ -431,6 +432,13 @@ test('パッケージ内の追加は外側の祖先の再帰一覧を無効に�
     assertObject(tests);
     expect(Object.keys(tests)).toEqual(['other.test.ts']);
   });
+});
+
+test('依存記録から除くのはReinが生成するディレクトリだけ', () => {
+  expect(recordablePath('pkg/.rein/records/records.json', '/')).toBe(false);
+  expect(recordablePath('pkg/.rein/mutator/report/mutation.json', '/')).toBe(false);
+  expect(recordablePath('pkg/.rein/logs/run.log', '/')).toBe(true);
+  expect(recordablePath('pkg/.rein/config.json', '/')).toBe(true);
 });
 
 test('setup後の.reinは設定と除外規則だけをGitに残し、設定変更で全qualityを選ぶ', async () => {

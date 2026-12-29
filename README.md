@@ -154,6 +154,7 @@ lint 規則の検証は Claude Code の `/rein:improve-lint`、Codex の `$impro
 | `.rein/.gitignore` | setup apply が作成。設定とこのファイルだけを Git に登録 |
 | `.rein/records/` | テストの依存記録、検証結果、保存順の管理。Git の管理対象外 |
 | `.rein/mutator/` | mutation の実行設定とレポート。Git の管理対象外 |
+| `.mutator/` | `@mizchi/mutator` が対象パッケージの直下に作るプロセス記録。Git の管理対象外 |
 
 `mutation` を使う場合、`apply` は [@mizchi/mutator](https://github.com/mizchi/mutator) を固定バージョンで `devDependencies` に追加します。
 
@@ -478,6 +479,8 @@ agy では、同じスクリプトが`run_command`の前の`PreToolUse`と後の
 hook を切るには、`.rein/config.json`に`"commitHook": false`を書きます。repo に commit されるので、チームの全員で揃います。
 
 ## 更新する
+
+**プラグインを更新する前に、設定の移行手順を確認してください。** 更新後の commit hook は、`.rein.json` だけがあるパッケージでは通知なしに検査を省きます。CLI とプラグインの両方を更新し、設定を `.rein/config.json` に移してから、次のコミットの前に対象パッケージで `check:feedback` を実行してください。
 
 バージョンごとの変更と、更新のときに確認する点は[変更履歴](CHANGELOG.md)にあります。
 

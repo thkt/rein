@@ -1,5 +1,5 @@
 export function generatedPath(path: string) {
-  return /(?:^|\/)\.rein\/(?:records|mutator|logs)(?:\/|$)/.test(path);
+  return /(?:^|\/)\.rein\/(?:records|mutator)(?:\/|$)/.test(path);
 }
 
 export function recordablePath(path: string, separator: string) {
