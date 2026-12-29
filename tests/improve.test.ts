@@ -352,7 +352,7 @@ test('localは作業中の差分を保ち、認証なしで規則診断とrunner
     const session = plan('tests', true);
     expect(typeof session).toBe('string');
     await writeFile(
-      join(f.repo, '.rein.json'),
+      join(f.repo, '.rein/config.json'),
       JSON.stringify({ ...config, runner: 'vitest', bunArgs: [] }),
     );
     expect(plan('tests')).not.toBe(session);

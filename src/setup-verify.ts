@@ -102,7 +102,7 @@ async function verifyProject(repo: string, top: string) {
 }
 
 export async function verify(repo: string, top: string, codex: boolean) {
-  if (!codex || optionalObject(join(repo, '.rein.json'))?.commitHook === false) {
+  if (!codex || optionalObject(join(repo, '.rein/config.json'))?.commitHook === false) {
     console.log(JSON.stringify(await verifyProject(repo, top), null, 2));
     return;
   }

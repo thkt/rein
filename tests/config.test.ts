@@ -31,7 +31,7 @@ for (const collect of [undefined, cliConfig.collect]) {
       {
         ...files,
         '.gitignore': 'dist/\n',
-        '.rein.json': JSON.stringify({ ...requiredOnlyConfig, collect }),
+        '.rein/config.json': JSON.stringify({ ...requiredOnlyConfig, collect }),
       },
       async (f) => {
         expectSuccess(applyFeedback(f, 'bun run check:affected', run));
@@ -68,7 +68,7 @@ for (const { collect, expected } of [
     await fixture(
       {
         ...files,
-        '.rein.json': JSON.stringify({
+        '.rein/config.json': JSON.stringify({
           ...requiredOnlyConfig,
           testGlobs: ['test/.hidden/*.test.ts'],
           collect,
@@ -92,7 +92,10 @@ test('collect省略では、名前が.で始まるテストファイルを一覧
   await fixture(
     {
       ...files,
-      '.rein.json': JSON.stringify({ ...requiredOnlyConfig, testGlobs: ['test/**/*.test.ts'] }),
+      '.rein/config.json': JSON.stringify({
+        ...requiredOnlyConfig,
+        testGlobs: ['test/**/*.test.ts'],
+      }),
       'test/.hidden.test.ts': files['test/b.test.ts'],
       'test/.dir/x.test.ts': files['test/b.test.ts'],
     },
@@ -148,7 +151,7 @@ async function runRuntimeDirectlyWithCollected(f: Fixture, collected: string[], 
 }
 
 const fixGuidanceForCollectedPathsOutsideTestGlobs =
-  '直し方: 上のパスがテストなら、.rein.jsonのtestGlobsへ、そのパスに当たるglobを足してください。globに当たるテストは、同じファイルのassuranceへ登録しなければqualityになります。テストでなければ、収集用コマンドの出力から外してください';
+  '直し方: 上のパスがテストなら、.rein/config.jsonのtestGlobsへ、そのパスに当たるglobを足してください。globに当たるテストは、同じファイルのassuranceへ登録しなければqualityになります。テストでなければ、収集用コマンドの出力から外してください';
 
 for (const { name, collected, operation, diagnostic } of [
   {
@@ -234,7 +237,7 @@ test('collect指定では、testGlobsの探索が隠しディレクトリをた�
   await fixture(
     {
       ...files,
-      '.rein.json': JSON.stringify({
+      '.rein/config.json': JSON.stringify({
         ...cliConfig,
         testGlobs: ['test/**/*.test.ts', 'vendor/.git/*.test.ts', 'vendor/node_modules/*.test.ts'],
       }),
@@ -280,7 +283,7 @@ test('未知のキーは導入・分類検査・関連実行のどれでも、�
     });
     await writeFile(join(f.repo, 'scripts/collect.ts'), "throw new Error('COLLECT_RAN');\n");
     const before = await snapshot(f.repo);
-    const unknownKeys = '.rein.jsonの未知のキーです: version, fullCheck, globalChange';
+    const unknownKeys = '.rein/config.jsonの未知のキーです: version, fullCheck, globalChange';
 
     const reapplied = expectFailure(applyFeedback(f, 'bun run check:affected', run));
     expect(reapplied.output).toContain(`setup-rein未完了: ${unknownKeys}`);

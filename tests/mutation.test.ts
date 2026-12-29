@@ -79,7 +79,7 @@ const mutationFiles = {
   ...mutatorFiles,
   '.env': 'FROM_ENV_FILE=1\n',
   'bunfig.toml': '[install]\nexact = true\n',
-  '.rein.json': JSON.stringify(mutationConfig),
+  '.rein/config.json': JSON.stringify(mutationConfig),
   'scripts/prepare.ts':
     "import { appendFileSync } from 'node:fs';\nappendFileSync(process.env.PREPARE_LOG ?? '/dev/null', 'prepared\\n');\n",
   'scripts/user-preload.ts': "Reflect.set(globalThis, 'userPreloaded', true);\n",
@@ -111,7 +111,7 @@ test('adult', () => expect(adult(${age})).toBe(true));`;
       const before = join(f.signalsOutsideRepo, 'before.json');
       const compare = () => mutation(f, [adult, '--compare', before]);
       expectSuccess(mutation(f, [adult]));
-      const output = join(f.repo, '.rein-records/mutator/report/mutation.json');
+      const output = join(f.repo, '.rein/mutator/report/mutation.json');
       expect(expectFailure(mutation(f, [adult, '--compare', output])).stderr).toContain(
         '別の場所にコピー',
       );
@@ -299,7 +299,7 @@ test.each([
   '利用者のpreloadを $name で渡し、壊す対象を読み込んでも、一覧と--keyは壊し方を実行して判定する',
   async ({ bunWorkers, bunArgs, env, spaced }) => {
     await installedFixtureWithModules(
-      { ...importedByPreloadFiles, '.rein.json': preloadConfig(bunWorkers, bunArgs) },
+      { ...importedByPreloadFiles, '.rein/config.json': preloadConfig(bunWorkers, bunArgs) },
       async (installedRepo) => {
         const f = spaced
           ? { ...installedRepo, repo: join(dirname(installedRepo.repo), 'with space', 'repo') }
@@ -353,7 +353,7 @@ function hookPreloadFiles(
     ...mutatorFiles,
     'src/adult.ts': 'export const adult = (age: number) => age >= 18;\n',
     ...preloads,
-    '.rein.json': preloadConfig(
+    '.rein/config.json': preloadConfig(
       bunWorkers,
       Object.keys(preloads).map((path) => `--preload=./${path}`),
     ),
@@ -469,7 +469,7 @@ test('@mizchi/mutator-bunの計測のpreloadが無いと、prepareを起こさ�
   await installedFixture(
     {
       ...importedByPreloadFiles,
-      '.rein.json': JSON.stringify({ ...mutatorConfig, prepare: mutationConfig.prepare }),
+      '.rein/config.json': JSON.stringify({ ...mutatorConfig, prepare: mutationConfig.prepare }),
       'scripts/prepare.ts': mutationFiles['scripts/prepare.ts'],
     },
     async (f) => {
@@ -526,7 +526,7 @@ test('prepareは、os.tmpdir()がrein-tmp-のディレクトリを指し、BUN_O
   await installedFixtureWithModules(
     {
       ...adultFiles,
-      '.rein.json': JSON.stringify({
+      '.rein/config.json': JSON.stringify({
         ...mutatorConfig,
         prepare: [process.execPath, 'scripts/prepare.ts'],
       }),
@@ -639,7 +639,7 @@ test('モジュールの壊し方をqualityだけで判定して標準出力のJ
     expect(accepted.stderr).toContain(
       `この鍵はmutator.accepted.jsonに記録されています（ログの文言だけが変わる）。記録にある鍵は、壊し方を実行せずに止めます。記録から外すと、結果を標準出力に書きます: ${logKey}`,
     );
-    expect(existsSync(join(f.repo, '.rein-records/mutator/report/mutation.json'))).toBe(false);
+    expect(existsSync(join(f.repo, '.rein/mutator/report/mutation.json'))).toBe(false);
 
     const notCaught = expectFailure(mutation(f, ['src/rules.ts', '--key', sumKey], env));
     assert(isRecord(notCaught.report));
@@ -779,7 +779,7 @@ const usage =
 
 const assuranceFiles = {
   ...mutatorFiles,
-  '.rein.json': JSON.stringify({
+  '.rein/config.json': JSON.stringify({
     ...mutatorConfig,
     assurance: ['test/assurance.test.ts'],
   }),

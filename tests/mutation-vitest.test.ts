@@ -73,7 +73,7 @@ const vitestFiles = {
   'package.json': files['package.json'],
   'scripts/collect.ts': files['scripts/collect.ts'],
   '.gitignore': 'node_modules\n',
-  '.rein.json': JSON.stringify(repoConfig),
+  '.rein/config.json': JSON.stringify(repoConfig),
   'vitest.config.ts': excludingConfig,
   'scripts/prepare.ts':
     "import { appendFileSync } from 'node:fs';\nappendFileSync(process.env.PREPARE_LOG ?? '/dev/null', 'prepared\\n');\n",
@@ -135,7 +135,7 @@ test('Vitestの導入先で、Bunで起こしたmutationは、一時ファイル
 
 const assuranceFiles = {
   ...vitestFiles,
-  '.rein.json': JSON.stringify({
+  '.rein/config.json': JSON.stringify({
     ...repoConfig,
     assurance: ['test/assurance.test.ts', 'test/excluded.test.ts'],
   }),
@@ -373,7 +373,7 @@ test('Vitestの導入先でqualityが0件なら、mutatorを起こさずに、�
   await installedFixtureWithModules(
     {
       ...vitestFiles,
-      '.rein.json': JSON.stringify({
+      '.rein/config.json': JSON.stringify({
         ...repoConfig,
         assurance: ['rules', 'assurance'].map((name) => `test/${name}.test.ts`),
       }),
@@ -586,7 +586,7 @@ test('count', () => {
 test('Vitestの導入先で、壊したコードの子が終わらず、テストが子を同期で待つと、--keyは時間の上限でテストのプロセスと子を止め、unobservedを付けて終わる', async () => {
   await expectChildTimeout({
     ...vitestFiles,
-    '.rein.json': JSON.stringify({
+    '.rein/config.json': JSON.stringify({
       ...repoConfig,
       testArgs: ['--testTimeout=1500', '--hookTimeout=2000'],
     }),

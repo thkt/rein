@@ -20,7 +20,7 @@ import type { FeedbackConfig } from './config.ts';
 import { writeWithParents } from './installed.ts';
 import { bunDefaultTimeoutMs, mutationEnvironment, judgeInCopy } from './mutation-copy.ts';
 import { vitestRunnerArgs } from './mutator-vitest.ts';
-import { recordsDirectory } from './records.ts';
+import { outputDirectory, mutatorDirectoryName } from './installed.ts';
 import {
   dependencyManifest,
   readJson,
@@ -77,7 +77,7 @@ function resolveInstrumentationPreload(mutatorEntry: string) {
 }
 
 function mutatorFiles(root: string) {
-  const directory = join(recordsDirectory(root), 'mutator');
+  const directory = outputDirectory(root, mutatorDirectoryName);
   const config = join(directory, 'mutator.config.json');
   writeWithParents(config, '{}\n');
   const report = join(directory, 'report');

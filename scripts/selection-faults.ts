@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { readFileSync, renameSync, unlinkSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readFileSync, renameSync, unlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 
 const publication = 'record-publication.ts';
@@ -22,7 +22,7 @@ const checks = {
     return (await import('./' + branch + '.ts')).default === 1`,
   move: "return await Bun.file('original.txt').exists()",
   stale: "return await Bun.file('ignored.txt').text() === 'ok'",
-  config: "return JSON.parse(await Bun.file('.rein.json').text()).bunWorkers === 1",
+  config: "return JSON.parse(await Bun.file('.rein/config.json').text()).bunWorkers === 1",
   weak: "return Number(await Bun.file('price.txt').text()) > 0",
 };
 
@@ -31,10 +31,11 @@ export const excluded = assurance;
 
 export function setup(root: string, omit: boolean) {
   const write = (file: string, value: string) => writeFileSync(join(root, file), value);
+  mkdirSync(join(root, '.rein'), { recursive: true });
   write('package.json', JSON.stringify({ packageManager: 'bun@' + Bun.version }));
   write('.gitignore', 'ignored.txt\n');
   write(
-    '.rein.json',
+    '.rein/config.json',
     JSON.stringify({
       runner: 'bun',
       testGlobs: ['*.test.ts'],
@@ -93,6 +94,6 @@ export function setup(root: string, omit: boolean) {
     conditional: () => write('branch.txt', 'bad'),
     deletion: () => unlinkSync(join(root, 'original.txt')),
     move: () => renameSync(join(root, 'original.txt'), join(root, 'moved.txt')),
-    config: () => replace('.rein.json', '"bunWorkers":1', '"bunWorkers":2'),
+    config: () => replace('.rein/config.json', '"bunWorkers":1', '"bunWorkers":2'),
   };
 }

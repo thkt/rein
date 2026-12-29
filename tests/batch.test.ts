@@ -82,7 +82,7 @@ for (const { workers, limit } of [
         ...tests,
         'test/state.ts': 'export const state = { used: false };\n',
         'data/input.json': '{"value":1}\n',
-        '.rein.json': JSON.stringify({
+        '.rein/config.json': JSON.stringify({
           ...config,
           bunWorkers: workers,
           dependencies: [
@@ -129,7 +129,7 @@ test('dynamic', async () => {
       ...tests,
       'test/state.ts': 'export const state = { used: false };\n',
       'test/dynamic.test.ts': dynamic,
-      '.rein.json': JSON.stringify({
+      '.rein/config.json': JSON.stringify({
         ...config,
         dependencies: [{ inputs: ['src/input.ts'], tests: ['test/a.test.ts', 'test/c.test.ts'] }],
       }),
@@ -154,7 +154,7 @@ test('明示依存だけで全qualityが対象なら、該当なしの表示を�
     {
       ...files,
       'docs/input.md': 'before',
-      '.rein.json': JSON.stringify({
+      '.rein/config.json': JSON.stringify({
         ...config,
         dependencies: [{ inputs: ['docs/input.md'], tests: ['test/a.test.ts', 'test/b.test.ts'] }],
       }),
@@ -241,7 +241,7 @@ test('package.jsonがimportと明示依存で1件に届いても全qualityを実
   await seededFixture(
     {
       ...files,
-      '.rein.json': JSON.stringify({
+      '.rein/config.json': JSON.stringify({
         ...config,
         globalChanges: [],
         dependencies: [{ inputs: ['package.json'], tests: ['test/a.test.ts'] }],
@@ -373,7 +373,7 @@ test('Bunは区切りの記号を含むパスだけを引用符で囲んで、�
 
 const onlyAssurance = {
   ...files,
-  '.rein.json': JSON.stringify({
+  '.rein/config.json': JSON.stringify({
     ...config,
     assurance: ['a', 'b'].map((name) => `test/${name}.test.ts`),
   }),
@@ -406,7 +406,7 @@ test('収集と分岐点の取得の両方が失敗したら、完了の順に�
 const mappedToEveryQuality = {
   ...files,
   'data/input.json': '{}\n',
-  '.rein.json': JSON.stringify({
+  '.rein/config.json': JSON.stringify({
     ...config,
     dependencies: [{ inputs: ['data/input.json'], tests: ['test/a.test.ts', 'test/b.test.ts'] }],
   }),
@@ -477,7 +477,7 @@ test('変更されたquality自身と、そのファイルを入力とする明�
   await seededFixture(
     {
       ...files,
-      '.rein.json': JSON.stringify({
+      '.rein/config.json': JSON.stringify({
         ...config,
         dependencies: [{ inputs: ['test/a.test.ts'], tests: ['test/b.test.ts'] }],
       }),
@@ -512,7 +512,7 @@ for (const { condition, kind, extra } of [
         ...files,
         'test/assurance.test.ts': assuranceFile,
         'test/guard.test.ts': `${header}test('guard', () => expect(1).toBe(1));\n`,
-        '.rein.json': JSON.stringify({
+        '.rein/config.json': JSON.stringify({
           ...config,
           assurance: ['test/assurance.test.ts', 'test/guard.test.ts'],
           ...extra,

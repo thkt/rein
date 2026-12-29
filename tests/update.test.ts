@@ -28,7 +28,7 @@ const feedbackConfig = {
 };
 const files = {
   'package.json': JSON.stringify({ ...packageWithoutScripts, scripts: { check: 'bun test test' } }),
-  '.rein.json': JSON.stringify(feedbackConfig),
+  '.rein/config.json': JSON.stringify(feedbackConfig),
   'scripts/collect.ts':
     "import { readdirSync } from 'node:fs'; console.log(JSON.stringify(readdirSync('test').map(p => 'test/' + p)));\n",
   'test/a.test.ts': header + "test('a', () => { expect(1).toBe(1); });\n",
@@ -62,7 +62,12 @@ test('applyは既存のcheckと指示ファイルを保って検査を接続す�
     const after = await snapshot(f.repo);
     const manifest = after['package.json'];
     assert(typeof manifest === 'string');
-    expect(after).toEqual({ ...files, ...instructions, 'package.json': manifest });
+    expect(after).toEqual({
+      ...files,
+      ...instructions,
+      '.rein/.gitignore': '*\n!.gitignore\n!config.json\n',
+      'package.json': manifest,
+    });
     expect(JSON.parse(manifest)).toHaveProperty('scripts', {
       check: 'bun test test',
       'check:affected': 'rein affected',
@@ -81,6 +86,8 @@ test('apply --updateはpackage scriptsを変更せず差分だけを表示する
     });
 
     const result = expectSuccess(run(f, ['apply', '--update']));
+    expect(result.output).toContain('.rein/.gitignore');
+    expect(await Bun.file(join(f.repo, '.rein/.gitignore')).exists()).toBe(false);
     expect(result.output).toContain('check:affected: echo custom →');
     expect(result.output).toContain('check:classification: (未定義) →');
     expect(result.output).toContain('check:feedback: (未定義)');

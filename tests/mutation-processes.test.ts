@@ -331,7 +331,7 @@ test('prepareが作るファイルを子プロセスが動かすとき、子が�
     {
       ...childFiles,
       '.gitignore': 'node_modules\nbuild\n',
-      '.rein.json': JSON.stringify({
+      '.rein/config.json': JSON.stringify({
         ...mutatorConfig,
         prepare: [process.execPath, 'scripts/prepare.ts'],
       }),
@@ -413,7 +413,10 @@ test('count', () => {
   await installedFixtureWithModules(
     {
       ...childFiles,
-      '.rein.json': JSON.stringify({ ...mutatorConfig, assurance: ['test/assurance.test.ts'] }),
+      '.rein/config.json': JSON.stringify({
+        ...mutatorConfig,
+        assurance: ['test/assurance.test.ts'],
+      }),
       'test/assurance.test.ts': `${header}test('assured', () => expect(1).toBe(1));\n`,
       'test/count.test.ts': countProbe,
     },

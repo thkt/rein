@@ -88,7 +88,7 @@ function mismatchDiagnostic(
           : 'テストでなければ、拡張子の前が.test・_test・.spec・_specにならない名前へ変えてください';
     }
     lines.push(
-      `直し方: 上のパスがテストなら、.rein.jsonのtestGlobsへ、そのパスに当たるglobを足してください。globに当たるテストは、同じファイルのassuranceへ登録しなければqualityになります。${exclusion}`,
+      `直し方: 上のパスがテストなら、.rein/config.jsonのtestGlobsへ、そのパスに当たるglobを足してください。globに当たるテストは、同じファイルのassuranceへ登録しなければqualityになります。${exclusion}`,
     );
   }
   describe(

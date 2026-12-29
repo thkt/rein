@@ -150,7 +150,7 @@ test('一部が完了してから失敗したら、落ちたqualityは前の記�
   await seededFixture(
     {
       ...files,
-      '.rein.json': JSON.stringify({ ...config, bunWorkers: 1 }),
+      '.rein/config.json': JSON.stringify({ ...config, bunWorkers: 1 }),
       'test/b.test.ts': header + "test('b', () => expect(process.env.BATCH_FAIL).not.toBe('1'));\n",
       'test/c.test.ts': header + "test('c', () => expect(1).toBe(1));\n",
     },
@@ -208,7 +208,7 @@ test('describeの中のskipとtodoも、allowSkippedがfalseなら拒否する',
   await installedFixture(
     {
       ...files,
-      '.rein.json': JSON.stringify({ ...config, allowSkipped: false }),
+      '.rein/config.json': JSON.stringify({ ...config, allowSkipped: false }),
       'test/b.test.ts': grouped,
     },
     async (f) => {
@@ -224,7 +224,7 @@ test('Bunの--explainは通常選択の2回分をファイルの所要時間順�
     {
       ...files,
       'scripts/report-fault.cjs': reportFault,
-      '.rein.json': JSON.stringify({
+      '.rein/config.json': JSON.stringify({
         ...config,
         dependencies: [{ inputs: ['src/input.ts'], tests: ['test/b.test.ts'] }],
       }),

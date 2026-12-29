@@ -32,7 +32,7 @@ const fail = "await Bun.write('executed', '1'); process.exit(1)";
 const files = {
   ...Object.fromEntries(tests.map((path) => [path, fail])),
   'fail.ts': fail,
-  '.rein.json': JSON.stringify(config),
+  '.rein/config.json': JSON.stringify(config),
   'src/a.ts': '',
   'global.ts': '',
   'unknown.ts': '',
@@ -102,7 +102,7 @@ test('selectionは設定を信頼できない場合とBun以外では全件を�
       JSON.stringify({ ...config, runner: 'vitest' }),
       JSON.stringify({ ...config, assurance: ['unknown.test.ts'] }),
     ]) {
-      writeFileSync(join(f.repo, '.rein.json'), value);
+      writeFileSync(join(f.repo, '.rein/config.json'), value);
       expect(selection(f, ['src/a.ts'])).toEqual({ kind: 'all', tests });
     }
   });

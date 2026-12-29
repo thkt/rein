@@ -18,7 +18,7 @@ import { spawnSync } from 'node:child_process';
 import { cp, readFile, rename, rm, unlink, writeFile } from 'node:fs/promises';
 import { basename, join } from 'node:path';
 import { baseEnv, commitFixture, fixture, git, header } from './support/runner-affected.ts';
-import { recordsDirectoryName, verifiedPath } from '../src/records.ts';
+import { verifiedPath } from '../src/records.ts';
 import { expectFailure, expectSuccess } from './support/command-exit.ts';
 import { useDefaultTimeout } from './support/default-timeout.ts';
 
@@ -50,7 +50,7 @@ for (const [manager, runner] of [
           scripts: { check: 'echo existing' },
           devDependencies: { '@mizchi/mutator': mutatorVersion },
         }),
-        '.rein.json': JSON.stringify(targetConfig),
+        '.rein/config.json': JSON.stringify(targetConfig),
         'scripts/prepare.ts': "console.log('PREPARE_RAN');\n",
         '.gitignore': 'node_modules\n',
         'test/a.test.ts': `${testHeader}test('a', () => { console.log('QUALITY_A'); expect(1).toBe(1); });\n`,
@@ -107,7 +107,7 @@ test('共有CLIは準備を一度だけ完了してからテストを実行し�
   await fixture(
     {
       ...files,
-      '.rein.json': JSON.stringify({
+      '.rein/config.json': JSON.stringify({
         ...config,
         prepare: [process.execPath, '--no-env-file', 'scripts/prepare.ts'],
       }),
@@ -271,7 +271,7 @@ for (const { allowSkipped, setting } of [
     allowSkipped === false ? forbidden : '未実行: 選択したテストがすべてskipされています';
   test(`Bun共有CLIはallowSkipped=${setting}でskipとtodoの混在と全件未実行を区別する`, async () => {
     await fixture(
-      { ...files, '.rein.json': JSON.stringify({ ...config, allowSkipped }) },
+      { ...files, '.rein/config.json': JSON.stringify({ ...config, allowSkipped }) },
       async (f) => {
         apply(f);
         for (const kind of ['skip', 'todo']) {
@@ -287,7 +287,7 @@ for (const { allowSkipped, setting } of [
           expect(none.output).toContain(noneDiagnostic);
           expectOutputNotToContain(none, 'QUALITY_A', 'ASSURANCE_RAN');
           await writeFile(join(f.repo, 'test/a.test.ts'), files['test/a.test.ts']);
-          await rm(join(f.repo, recordsDirectoryName), { recursive: true, force: true });
+          await rm(join(f.repo, '.rein/records'), { recursive: true, force: true });
         }
       },
     );
@@ -334,7 +334,7 @@ test('明示依存の入力とquality自身を同時に変更しても、変更�
 
 const oldPathFiles = {
   ...files,
-  '.rein.json': JSON.stringify({
+  '.rein/config.json': JSON.stringify({
     ...config,
     dependencies: [
       { inputs: ['data/value.json'], tests: ['test/b.test.ts'] },
@@ -384,14 +384,14 @@ test('未commitの設定Bで取得した記録を、設定Aへ戻して部分選
       assurance: [...config.assurance, 'test/b.test.ts'],
     };
     await writeFile(
-      join(f.repo, '.rein.json'),
+      join(f.repo, '.rein/config.json'),
       JSON.stringify(configurationBWhereBIsAlsoAssurance),
     );
     await writeFile(join(f.repo, 'src/input.ts'), 'export const value = 2;\n');
     const recordedWithB = expectSuccess(run(f, ['run', 'check:affected']));
     expect(recordedWithB.output).toContain('QUALITY_A');
     expectOutputNotToContain(recordedWithB, 'QUALITY_B', 'ASSURANCE_RAN');
-    await writeFile(join(f.repo, '.rein.json'), files['.rein.json']);
+    await writeFile(join(f.repo, '.rein/config.json'), files['.rein/config.json']);
     expect(git(f.repo, 'diff', '--name-only')).toBe('src/input.ts');
     const restoredToAWithRecordStillFromB = expectSuccess(run(f, ['run', 'check:feedback']));
     expectOutputToContain(restoredToAWithRecordStillFromB, 'QUALITY_A', 'QUALITY_B');
@@ -406,7 +406,7 @@ test('bunArgsの--no-env-fileを共有CLIでも保ち、外側のBunによる先
     {
       ...files,
       '.env': `${sentinel}=fixture_only_no_secret\n`,
-      '.rein.json': JSON.stringify({
+      '.rein/config.json': JSON.stringify({
         ...config,
         collect: [process.execPath, '--no-env-file', 'scripts/collect.ts'],
         globalChanges: ['scripts/**', 'src/**'],
@@ -499,7 +499,7 @@ test('共有CLIは実行先のプロジェクトにBunテストの依存記録�
   await fixture(
     {
       'package.json': JSON.stringify({ packageManager: 'bun@1.5.0' }),
-      '.rein.json': JSON.stringify({
+      '.rein/config.json': JSON.stringify({
         runner: 'bun',
         base: 'main',
         testGlobs: ['test/*.test.ts'],
@@ -517,7 +517,7 @@ test('共有CLIは実行先のプロジェクトにBunテストの依存記録�
         { cwd: f.repo, encoding: 'utf8', env: baseEnv(f) },
       );
       expect(result.status, result.stdout + result.stderr).toBe(0);
-      expect(await Bun.file(join(f.repo, '.rein-records/records.json')).text()).toContain(
+      expect(await Bun.file(join(f.repo, '.rein/records/records.json')).text()).toContain(
         'test/example.test.ts',
       );
     },

@@ -184,7 +184,7 @@ for (const name of ['records.json', 'verified.json']) {
         await writeFile(input, 'one');
         open().save();
         await (await records()).save(update(false), true);
-        const path = join(f.repo, '.rein-records', name);
+        const path = join(f.repo, '.rein/records', name);
         const original = await readFile(path, 'utf8');
         await writeFile(input, 'intermediate');
         const delayed = open();
@@ -310,7 +310,7 @@ test('壊れた保存順の管理ファイルは上書きせず、パスと復�
   await installedFixture(files, async (f) => {
     const full = { REIN_FULL: '1' };
     expectSuccess(run(f, affectedArgs, full));
-    const path = join(f.repo, '.rein-records', 'writers.sqlite');
+    const path = join(f.repo, '.rein/records', 'writers.sqlite');
     await writeFile(path, 'invalid data');
     const failed = expectFailure(run(f, affectedArgs, full));
     expect(failed.output).toContain(path);

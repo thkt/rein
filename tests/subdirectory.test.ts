@@ -73,17 +73,19 @@ test('inspectはGitのルートより下のpackageを調べ、設定ファイル
     });
     expect(report.configFiles).toContain('../.github/workflows/ci.yml');
     expect(report.configFiles).toContain('../eslint.config.js');
-    expect(report.configFiles).toContain('.rein.json');
+    expect(report.configFiles).toContain('.rein/config.json');
     expect(await snapshot(f.repo)).toEqual(before);
   });
 });
 
-test('applyはpackageのscriptsだけを設定し、エージェントの指示を置かない', async () => {
+test('applyはpackageのscriptsと除外規則を設定し、エージェントの指示を置かない', async () => {
   await fixture(underScriptlessGitRoot(cliFiles), async (f) => {
     const rootPackage = await readFile(join(f.repo, 'package.json'), 'utf8');
     const before = await snapshot(f.repo);
     apply(f, 'bun');
-    expect(Object.keys(await snapshot(f.repo)).toSorted()).toEqual(Object.keys(before).toSorted());
+    expect(Object.keys(await snapshot(f.repo)).toSorted()).toEqual(
+      [...Object.keys(before), 'workspace/.rein/.gitignore'].toSorted(),
+    );
     expect(existsSync(join(f.repo, 'scripts'))).toBe(false);
     expect(await readFile(join(f.repo, 'package.json'), 'utf8')).toBe(rootPackage);
     expect(
@@ -115,8 +117,8 @@ test('packageのディレクトリの中の変更で関連qualityを選び、外
     await writeFile(join(f.repo, 'workspace/src/input.ts'), 'export const value = 1.5;\n');
     const related = expectSuccess(run(workspace, ['run', 'check:affected']));
     expectPartialQuality(related, 1, ['QUALITY_A'], ['QUALITY_B']);
-    expect(existsSync(join(f.repo, 'workspace/.rein-records/records.json'))).toBe(true);
-    expect(existsSync(join(f.repo, '.rein-records'))).toBe(false);
+    expect(existsSync(join(f.repo, 'workspace/.rein/records/records.json'))).toBe(true);
+    expect(existsSync(join(f.repo, '.rein/records'))).toBe(false);
   });
 });
 
@@ -154,7 +156,7 @@ function vitestFiles(packageManager: string | undefined, testB: string) {
       scripts: { check: 'vitest run' },
       devDependencies: { '@mizchi/mutator': mutatorVersion },
     }),
-    '.rein.json': JSON.stringify(vitestConfig(cliConfig)),
+    '.rein/config.json': JSON.stringify(vitestConfig(cliConfig)),
     '.gitignore': 'node_modules\n',
     'test/a.test.ts': `${vitestHeader}import { value } from '../src/input.ts';\ntest('a', () => { console.log('QUALITY_A'); expect(value).toBeLessThan(3); });\n`,
     'test/b.test.ts': testB,

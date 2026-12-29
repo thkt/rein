@@ -18,7 +18,7 @@ export const mutatorConfig = {
 export const mutatorFiles = {
   ...files,
   '.gitignore': 'node_modules\n',
-  '.rein.json': JSON.stringify(mutatorConfig),
+  '.rein/config.json': JSON.stringify(mutatorConfig),
 };
 
 export function parseReport(stdout: string): unknown {
@@ -123,7 +123,7 @@ export const baselineFailureGuide =
   '壊す前の実行で、テストが落ちました。落ちたテストは、標準エラーのmutatorの表示（tests fail without mutants）にあります。mutationを使わずに同じテストを実行すると、通常の実行でも落ちるかを確認できます。通常は通っても、計測で処理が遅くなり、時間切れになることがあります。mutationは、テストのファイルに書いたタイムアウトを伸ばしません。';
 
 export function baselineFile(f: Fixture) {
-  return join(f.repo, '.rein-records/mutator/copy-baseline.json');
+  return join(f.repo, '.rein/mutator/copy-baseline.json');
 }
 
 export function copiesLeft(f: Fixture) {

@@ -39,7 +39,7 @@ test('成功したqualityは依存先を更新し、実行対象外のqualityの
   await seededFixture(
     {
       ...files,
-      '.rein.json': JSON.stringify({
+      '.rein/config.json': JSON.stringify({
         ...config,
         dependencies: [{ inputs: ['src/first.ts'], tests: ['test/b.test.ts'] }],
       }),
@@ -94,7 +94,7 @@ test('quality削除を比較元へ取り込んだ後も、現行全件の成功�
 const filesWhereOnlyDeclaredDependencySelectsB = {
   ...files,
   'data/input.json': '{}\n',
-  '.rein.json': JSON.stringify({
+  '.rein/config.json': JSON.stringify({
     ...config,
     dependencies: [{ inputs: ['data/input.json'], tests: ['test/b.test.ts'] }],
   }),
@@ -279,7 +279,7 @@ test('失敗したqualityは比較元に取り込まれても変更なし・除�
   await seededFixture(
     {
       ...files,
-      '.rein.json': JSON.stringify({ ...config, ignoredChanges: ['docs/**'] }),
+      '.rein/config.json': JSON.stringify({ ...config, ignoredChanges: ['docs/**'] }),
       'docs/note.md': '# note\n',
     },
     async (f) => {
@@ -505,7 +505,7 @@ test('記録ファイルが読めなければ診断して全qualityを実行し�
 
 test('BunはignoredChangesに当たる届かない変更を全件の理由にせず、それだけなら終了0で終える', async () => {
   await installedFixture(
-    { ...files, '.rein.json': JSON.stringify({ ...config, ignoredChanges: ['docs/**'] }) },
+    { ...files, '.rein/config.json': JSON.stringify({ ...config, ignoredChanges: ['docs/**'] }) },
     async (f) => {
       await recordEveryQuality(f);
       await mkdir(join(f.repo, 'docs'));
@@ -535,7 +535,7 @@ const ignoredImport = reusableFixture(
       await writeFile(join(f.repo, 'src/input.ts'), 'export const value = 2;\n');
       await body(f);
     }),
-  { ...files, '.rein.json': JSON.stringify({ ...config, ignoredChanges: ['src/**'] }) },
+  { ...files, '.rein/config.json': JSON.stringify({ ...config, ignoredChanges: ['src/**'] }) },
 );
 
 test('BunはignoredChangesに当たる変更がimportでqualityに届くなら、そのテストを実行し、宣言の見直しを案内する', async () => {
@@ -570,7 +570,7 @@ test('BunはignoredChangesに当たる変更をqualityがreadFileSyncで読む�
   await installedFixture(
     {
       ...files,
-      '.rein.json': JSON.stringify({ ...config, ignoredChanges: ['public/**'] }),
+      '.rein/config.json': JSON.stringify({ ...config, ignoredChanges: ['public/**'] }),
       'public/manifest.json': '{"value":1}\n',
       'test/b.test.ts': `${header}import { readFileSync } from 'node:fs';
 test('b', () => expect(readFileSync('public/manifest.json', 'utf8')).toContain('value'));\n`,
@@ -652,7 +652,7 @@ test('壊し方の記録ファイルをdependenciesに書いたrepoでは、記�
   await installedFixture(
     {
       ...files,
-      '.rein.json': JSON.stringify({
+      '.rein/config.json': JSON.stringify({
         ...config,
         dependencies: [{ inputs: ['mutator.accepted.json'], tests: ['test/b.test.ts'] }],
       }),
@@ -674,7 +674,7 @@ test('Bunはassuranceのテストファイルの変更を全qualityへ広げず�
   await installedFixture(
     {
       ...files,
-      '.rein.json': JSON.stringify({
+      '.rein/config.json': JSON.stringify({
         ...config,
         assurance: ['test/assurance.test.ts'],
         ignoredChanges: ['docs/**'],
@@ -809,7 +809,7 @@ test('Bunの--auditは無視する変更だけでも子プロセスが読む入�
   await seededFixture(
     {
       ...files,
-      '.rein.json': JSON.stringify({ ...config, ignoredChanges: ['hidden.txt'] }),
+      '.rein/config.json': JSON.stringify({ ...config, ignoredChanges: ['hidden.txt'] }),
       'hidden.txt': 'ok',
       'test/b.test.ts':
         header +
@@ -835,7 +835,7 @@ test('Bunの--explainは実際の選択に重なった理由を示し、監査�
   await seededFixture(
     {
       ...files,
-      '.rein.json': JSON.stringify({
+      '.rein/config.json': JSON.stringify({
         ...config,
         dependencies: [
           { inputs: ['src/input.ts'], tests: ['test/a.test.ts'] },

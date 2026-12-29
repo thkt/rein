@@ -1,7 +1,7 @@
 import { matchesAny, mutantsRecordFile, type FeedbackConfig } from './config.ts';
 import { lockfileNames } from './lockfiles.ts';
 
-const fullRunGlobs = ['package.json', ...lockfileNames, 'tsconfig.json', '.rein.json'];
+const fullRunGlobs = ['package.json', ...lockfileNames, 'tsconfig.json', '.rein/config.json'];
 
 export function planChanges(
   config: FeedbackConfig,

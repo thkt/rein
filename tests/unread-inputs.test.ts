@@ -28,7 +28,7 @@ function listed(stdout: string): unknown {
 
 const bunFiles = {
   ...files,
-  '.rein.json': JSON.stringify({
+  '.rein/config.json': JSON.stringify({
     ...config,
     ignoredChanges: ['docs/ignored/**'],
     dependencies: [{ inputs: ['data/mapped.json'], tests: ['test/b.test.ts'] }],
@@ -86,7 +86,7 @@ const vitestFiles = {
     packageManager: 'npm@11.0.0',
     scripts: { check: 'vitest run' },
   }),
-  '.rein.json': JSON.stringify({
+  '.rein/config.json': JSON.stringify({
     runner: 'vitest',
     base: 'main',
     collect: [process.execPath, 'scripts/collect.ts'],

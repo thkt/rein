@@ -62,7 +62,7 @@ function inputs(root: string, modules: string[]) {
   const { working, tests } = workingSnapshot(root);
   const source = {
     head,
-    sources: [...modules, 'package.json', '.rein.json'].map((path) =>
+    sources: [...modules, 'package.json', '.rein/config.json'].map((path) =>
       sha256(readFileSync(join(root, path))),
     ),
     working,

@@ -40,7 +40,7 @@ for (const signal of ['SIGINT', 'SIGTERM'] as const) {
     await seededFixture(
       {
         ...files,
-        '.rein.json': JSON.stringify({ ...config, bunWorkers: 2 }),
+        '.rein/config.json': JSON.stringify({ ...config, bunWorkers: 2 }),
         'test/a.test.ts':
           header +
           "import { writeFileSync } from 'node:fs'; test('a', () => { expect(1).toBe(1); if (process.env.BATCH_SIGNALS) writeFileSync(process.env.BATCH_SIGNALS + '/a.done', 'done'); });\n",

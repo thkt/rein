@@ -129,7 +129,7 @@ test('mutatorの実行中にSIGTERMで取り消しても、導入先のテスト
 const vitestInterruptionFiles = {
   ...files,
   '.gitignore': 'node_modules\n',
-  '.rein.json': JSON.stringify(vitestConfig(config)),
+  '.rein/config.json': JSON.stringify(vitestConfig(config)),
   'src/flag.ts': 'export function beating() {\n  return false;\n}\n',
   'test/a.test.ts': `${vitestHeader}test('a', () => expect(1).toBe(1));\n`,
   'test/b.test.ts': `${vitestHeader}import { appendFileSync } from 'node:fs';

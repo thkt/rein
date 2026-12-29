@@ -207,7 +207,8 @@ test('対象のファイルが0件なら、コマンドを実行せず終了0に
     const clean = expectSuccess(changed(f, []));
     expect(executedArgs(clean.output), clean.output).toBeUndefined();
     expect(clean.output).toContain('変更したファイルがありません。コマンドを実行しません');
-    const unspecifiedBaseShownBecauseNothingIsTargeted = '比較元: main（.rein.jsonのbase）\n';
+    const unspecifiedBaseShownBecauseNothingIsTargeted =
+      '比較元: main（.rein/config.jsonのbase）\n';
     expect(clean.output).toContain(unspecifiedBaseShownBecauseNothingIsTargeted);
 
     const withBaseAppendedAfterScriptName = run(f, [
@@ -313,16 +314,16 @@ test('--baseで比較元を指定すれば、その実行だけ、指定した�
   });
 }, 60000);
 
-test('.rein.jsonのbaseより、--baseに指定した参照を比較元にする', async () => {
+test('.rein/config.jsonのbaseより、--baseに指定した参照を比較元にする', async () => {
   await changedFixture(async (f) => {
-    const path = join(f.repo, '.rein.json');
+    const path = join(f.repo, '.rein/config.json');
     const config: unknown = JSON.parse(await readFile(path, 'utf8'));
     assert(typeof config === 'object' && config !== null);
     await writeFile(path, JSON.stringify({ ...config, base: 'no-such-ref' }));
     await write(f, 'src/input.ts', 'export const value = 2;\n');
     const configured = expectFailure(changed(f, ['--ext', '.ts']));
     expect(configured.output).toContain(
-      '.rein.jsonのbaseをGitのcommitとして読めません: no-such-ref',
+      '.rein/config.jsonのbaseをGitのcommitとして読めません: no-such-ref',
     );
     const overridden = expectSuccess(changed(f, ['--ext', '.ts', '--base', 'HEAD']));
     expect(executedArgs(overridden.output), overridden.output).toEqual(['src/input.ts']);

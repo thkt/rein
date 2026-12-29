@@ -32,7 +32,10 @@ test('単独利用ではローカルにインストールしたCLIがPATHの共�
         packageManager: 'npm@11.0.0',
         scripts: { check: 'bun test' },
       }),
-      '.rein.json': JSON.stringify({ ...JSON.parse(files['.rein.json']), mutation: false }),
+      '.rein/config.json': JSON.stringify({
+        ...JSON.parse(files['.rein/config.json']),
+        mutation: false,
+      }),
     },
     async (f) => {
       const local = install(f);

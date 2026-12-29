@@ -30,7 +30,7 @@ useDefaultTimeout();
 
 const filesWithPrepareWaitingUnderCancelTrace = {
   ...files,
-  '.rein.json': JSON.stringify({
+  '.rein/config.json': JSON.stringify({
     ...config,
     prepare: [process.execPath, '--no-env-file', 'scripts/prepare.ts'],
   }),
@@ -78,7 +78,7 @@ for (const { how, cancellation, code } of [
     await installedFixtureWithModules(
       {
         ...files,
-        '.rein.json': JSON.stringify(vitestConfig),
+        '.rein/config.json': JSON.stringify(vitestConfig),
         '.gitignore': 'node_modules\n',
         'test/a.test.ts': `${vitestHeader}import { writeFileSync } from 'node:fs';
 import { value } from '../src/input.ts';

@@ -13,7 +13,14 @@ import {
   recordChanges,
   reusableFixture,
 } from './support/runner-affected.ts';
-import { files, header, installedFixture, run, type Fixture } from './support/rein-batch.ts';
+import {
+  affectedArgs,
+  files,
+  header,
+  installedFixture,
+  run,
+  type Fixture,
+} from './support/rein-batch.ts';
 import { expectFailure, expectSuccess } from './support/command-exit.ts';
 import { useDefaultTimeout } from './support/default-timeout.ts';
 
@@ -178,8 +185,8 @@ test('同じ入力を再検査しても、内容が同じ記録とGitの除外�
     await write(f, 'src/input.ts', 'export const value = 2;\n');
     const full = () => expectSuccess(run(f, ['run', 'check:affected'], { REIN_FULL: '1' }));
     full();
-    const records = ['records.json', 'verified.json', '.gitignore'].map((file) =>
-      join(f.repo, '.rein-records', file),
+    const records = ['records/records.json', 'records/verified.json', '.gitignore'].map((file) =>
+      join(f.repo, '.rein', file),
     );
     const stamp = new Date('2020-01-01T00:00:00Z');
     for (const path of records) {
@@ -425,3 +432,33 @@ test('パッケージ内の追加は外側の祖先の再帰一覧を無効に�
     expect(Object.keys(tests)).toEqual(['other.test.ts']);
   });
 });
+
+test('setup後の.reinは設定と除外規則だけをGitに残し、設定変更で全qualityを選ぶ', async () => {
+  await installedFixture(files, async (f) => {
+    expect(git(f.repo, 'ls-files', '.rein')).toBe('.rein/.gitignore\n.rein/config.json');
+    await Bun.write(join(f.repo, '.rein/mutator/report/mutation.json'), '{}');
+    await Bun.write(join(f.repo, '.rein/logs/run.log'), 'run');
+    expectSuccess(run(f, ['run', 'check:affected'], { REIN_FULL: '1' }));
+    expect(git(f.repo, 'status', '--porcelain', '--ignored', '.rein')).toBe(
+      '!! .rein/logs/\n!! .rein/mutator/\n!! .rein/records/',
+    );
+    await write(f, '.rein/config.json', files['.rein/config.json'] + '\n');
+    const changed = expectSuccess(affected(f));
+    expect(changed.output).toContain('全件の入力: .rein/config.json');
+    expect(changed.output).toContain('quality選択: 2件');
+  });
+});
+
+for (const ignore of [undefined, '']) {
+  test(`.rein/.gitignoreが${ignore === undefined ? 'なく' : '空であっ'}ても検査が未追跡ファイルを増やさない`, async () => {
+    await fixture(
+      { ...files, ...(ignore === undefined ? {} : { '.rein/.gitignore': ignore }) },
+      async (f) => {
+        await write(f, 'src/input.ts', 'export const value = 2;\n');
+        expectSuccess(run(f, affectedArgs, { REIN_FULL: '1' }));
+        expect(git(f.repo, 'status', '--porcelain')).toBe('M src/input.ts');
+        expect(expectSuccess(run(f, affectedArgs)).output).toContain('quality選択: 1件');
+      },
+    );
+  });
+}

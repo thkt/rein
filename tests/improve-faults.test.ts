@@ -75,7 +75,10 @@ for (const scenario of ['生成物', 'only', '上書き']) {
       [module]: source,
       'scripts/gen.ts': prepare,
       'gen.ts': source,
-      '.rein.json': JSON.stringify({ ...config, prepare: [process.execPath, 'scripts/gen.ts'] }),
+      '.rein/config.json': JSON.stringify({
+        ...config,
+        prepare: [process.execPath, 'scripts/gen.ts'],
+      }),
       [file]:
         header +
         (scenario === '生成物'

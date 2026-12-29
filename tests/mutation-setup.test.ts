@@ -34,7 +34,7 @@ function npmRepo(config: Record<string, unknown>, dependencies: Record<string, u
       scripts: { check: 'bun test test' },
       ...dependencies,
     }),
-    '.rein.json': JSON.stringify(config),
+    '.rein/config.json': JSON.stringify(config),
   };
 }
 
@@ -121,7 +121,7 @@ for (const [installed, [runner, runnerConfig]] of [
   test(`${runner}のrepoで@mizchi/mutatorが${installed}で入っていれば、applyはどのファイルも変えずに止まり、版をそろえるかmutationをfalseにするよう示す`, async () => {
     await expectRefusedApply(
       npmRepo(runnerConfig, { devDependencies: { '@mizchi/mutator': installed } }),
-      `setup-rein未完了: 既存のバージョンを置換しません: @mizchi/mutator=${installed}。${mutatorVersion}にそろえるか、.rein.jsonのmutationをfalseにしてください`,
+      `setup-rein未完了: 既存のバージョンを置換しません: @mizchi/mutator=${installed}。${mutatorVersion}にそろえるか、.rein/config.jsonのmutationをfalseにしてください`,
     );
   });
 }
@@ -170,7 +170,7 @@ const bunfigWithPreload =
 test('Bunのrepoでmutationを接続するとき、bunfig.tomlが[install]と[lint]以外の設定を持てば、applyはどのファイルも変えずに止まり、preloadを移すかmutationをfalseにするよう示す', async () => {
   await expectRefusedApply(
     { ...npmRepo(cliConfig), 'bunfig.toml': bunfigWithPreload },
-    'bunfig.tomlが[install]と[lint]以外の設定を持つため、mutationを接続できません。テストが頼るpreloadは、bunfig.tomlの[test]から.rein.jsonのbunArgsへ、--preload=./<根からの相対パス>の形で移してください。移せなければ、.rein.jsonのmutationをfalseにしてください',
+    'bunfig.tomlが[install]と[lint]以外の設定を持つため、mutationを接続できません。テストが頼るpreloadは、bunfig.tomlの[test]から.rein/config.jsonのbunArgsへ、--preload=./<根からの相対パス>の形で移してください。移せなければ、.rein/config.jsonのmutationをfalseにしてください',
   );
 });
 
@@ -205,7 +205,7 @@ test('既存のscriptと衝突して止まるapplyは、@mizchi/mutatorを入れ
 test('生成するコマンドを含まないmutation scriptがあれば、applyは止まり、mutationをfalseにすれば接続しないと示す', async () => {
   await expectRefusedApply(
     npmRepo(cliConfig, { scripts: { check: 'bun test test', mutation: 'stryker run' } }),
-    '既存コマンドと衝突しています: mutation。.rein.jsonのmutationをfalseにすると、mutationを接続しません',
+    '既存コマンドと衝突しています: mutation。.rein/config.jsonのmutationをfalseにすると、mutationを接続しません',
   );
 });
 
@@ -244,7 +244,7 @@ test('mutationを接続していない導入済みのrepoで、applyを同じ引
     const apply = () =>
       applyFeedback(f, 'npm run check:affected', (target, args) => run(target, args, env));
     expectSuccess(apply());
-    await writeFile(join(f.repo, '.rein.json'), JSON.stringify(cliConfig));
+    await writeFile(join(f.repo, '.rein/config.json'), JSON.stringify(cliConfig));
     expectSuccess(apply());
     expect(JSON.parse(await readFile(log, 'utf8'))).toEqual(npmInstall);
     expect((await packageJson(f)).scripts.mutation).toBe(mutationCommand);

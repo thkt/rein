@@ -15,7 +15,7 @@ test('ホストがプロセスグループを強制終了しても、Bunのleade
   await seededFixture(
     {
       ...files,
-      '.rein.json': JSON.stringify({ ...config, bunWorkers: 2 }),
+      '.rein/config.json': JSON.stringify({ ...config, bunWorkers: 2 }),
       'test/b.test.ts': `${header}import { writeFileSync } from 'node:fs';
 test('b', async () => {
   if (process.env.CANCEL_TRACE) {

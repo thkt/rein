@@ -35,7 +35,7 @@ test('adult', () => expect(adult(${age})).toBe(true));`;
   test(`${runtime}で親の依存は同じGitのworkspaceからだけ利用できる`, async () => {
     const project = {
       ...files,
-      '.rein.json': JSON.stringify(bun ? config : vitestConfig(config)),
+      '.rein/config.json': JSON.stringify(bun ? config : vitestConfig(config)),
       'test/a.test.ts': check(30),
       'test/b.test.ts': check(30),
       [module]: source,
@@ -62,7 +62,7 @@ test('adult', () => expect(adult(${age})).toBe(true));`;
         await linkMutator(root);
         await expectMissing('vitest');
         await writeFile(
-          join(root, '.rein.json'),
+          join(root, '.rein/config.json'),
           JSON.stringify({ runner: 'vitest', testGlobs: config.testGlobs }),
         );
         await expectMissing('vitest');
@@ -77,7 +77,7 @@ test('adult', () => expect(adult(${age})).toBe(true));`;
     await fixture(
       {
         ...files,
-        '.rein.json': JSON.stringify({ ...(bun ? config : vitestConfig(config)), prepare }),
+        '.rein/config.json': JSON.stringify({ ...(bun ? config : vitestConfig(config)), prepare }),
         'scripts/prepare-api.ts': "await Bun.write('prepared', process.cwd());",
         'test/a.test.ts': check(30),
         'test/b.test.ts': check(30),
@@ -90,7 +90,7 @@ test('adult', () => expect(adult(${age})).toBe(true));`;
         await linkModules(f.repo);
         const report = await verify();
         expect(readFileSync(join(f.repo, 'prepared'), 'utf8')).toBe(f.repo);
-        expect(existsSync(join(f.repo, '.rein-records/mutator/report/mutation.json'))).toBe(true);
+        expect(existsSync(join(f.repo, '.rein/mutator/report/mutation.json'))).toBe(true);
         assert.deepEqual(report, expectSuccess(mutation(f, [module])).report);
         const key = keyOf(report.survived, 'age >= 18', 'age > 18');
         const recheck = () => api.verifyMutation({ ...target, key });
@@ -118,7 +118,7 @@ test('verifyMutationは呼び出し元のBUN_OPTIONSを変更せず、収集・�
   await fixture(
     {
       ...files,
-      '.rein.json': JSON.stringify({
+      '.rein/config.json': JSON.stringify({
         ...config,
         prepare,
         bunArgs: ['--preload=./scripts/target.ts'],
@@ -176,7 +176,7 @@ for (const scenario of ['同名のコマンド', '呼び出し元だけのコマ
     await fixture(
       {
         ...files,
-        '.rein.json': JSON.stringify({
+        '.rein/config.json': JSON.stringify({
           ...vitestConfig(config),
           prepare: optionsOnly ? ['node', '--version'] : [command],
         }),
@@ -253,7 +253,10 @@ test('verifyMutationのNode準備とVitest設定は呼び出し元のGit・NODE_
   await fixture(
     {
       ...files,
-      '.rein.json': JSON.stringify({ ...vitestConfig(config), prepare: ['node', '-e', nodeProbe] }),
+      '.rein/config.json': JSON.stringify({
+        ...vitestConfig(config),
+        prepare: ['node', '-e', nodeProbe],
+      }),
       'vitest.config.mjs': `import { writeFileSync } from 'node:fs';
 writeFileSync('configured', process.env.NODE_PATH ?? 'absent');
 export default {};`,
@@ -311,7 +314,7 @@ test('verifyMutationは対象、近い親、Gitルート、システムの順に
   const project = {
     ...files,
     [module]: source,
-    '.rein.json': JSON.stringify({ ...config, prepare: ['rein-bin-order'] }),
+    '.rein/config.json': JSON.stringify({ ...config, prepare: ['rein-bin-order'] }),
   };
   const nested = Object.fromEntries(
     Object.entries(project).map(([name, body]) => ['packages/app/' + name, body]),

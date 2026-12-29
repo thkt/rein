@@ -1,6 +1,7 @@
-import { mkdirSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
-import { sha256 } from './values.ts';
+import { ignoreName } from './config.ts';
+import { existingText, sha256 } from './values.ts';
 
 export const packageManagers = ['bun', 'npm', 'pnpm'] as const;
 export type PackageManager = (typeof packageManagers)[number];
@@ -19,6 +20,30 @@ export function verificationPath(
   operation: 'classification' | 'affected',
 ) {
   return join(directory, sha256(root), operation);
+}
+
+export const mutatorDirectoryName = '.rein/mutator';
+
+const reinIgnore = '*\n!.gitignore\n!config.json\n';
+
+export function setupReinIgnore(root: string, preview: boolean) {
+  const path = join(root, ignoreName);
+  const current = existingText(path);
+  if (current === undefined && !preview) {
+    writeWithParents(path, reinIgnore);
+  } else if (current !== reinIgnore) {
+    console.log(`${ignoreName}は変更しません。次の除外規則を確認してください。\n${reinIgnore}`);
+  }
+}
+
+export function outputDirectory(root: string, name: string) {
+  const directory = join(root, name);
+  mkdirSync(directory, { recursive: true });
+  const ignore = join(directory, '.gitignore');
+  if (existingText(join(root, ignoreName)) !== reinIgnore && !existsSync(ignore)) {
+    writeFileSync(ignore, '*\n');
+  }
+  return directory;
 }
 
 export function writeWithParents(target: string, body: string) {

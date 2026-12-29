@@ -6,7 +6,7 @@ import { gitOutput } from './git.ts';
 import { optionalObject, errorMessage } from './values.ts';
 import { detectPackageManager, packageScripts } from './inspect.ts';
 
-const configName = '.rein.json';
+import { configName } from './config.ts';
 const outputLimit = 64 * 1024 * 1024;
 const keptHeadLength = 2000;
 const keptTailLength = 8000;
@@ -24,7 +24,7 @@ export function targets(top: string, snapshot?: 'index' | 'commit') {
       (path) =>
         (path === configName || path.endsWith('/' + configName)) && existsSync(join(top, path)),
     )
-    .map((path) => dirname(path))
+    .map((path) => dirname(dirname(path)))
     .filter(
       (directory) =>
         typeof packageScripts(join(top, directory))['check:feedback'] === 'string' &&

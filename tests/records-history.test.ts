@@ -74,9 +74,9 @@ test('編集・失敗・復元・commit の各段階で Git と Bun の選択と
   await fixture(
     {
       'package.json': files['package.json'],
-      '.rein.json': files['.rein.json'],
+      '.rein/config.json': files['.rein/config.json'],
       'scripts/collect.ts': files['scripts/collect.ts'],
-      '.gitignore': '.rein-records/\n',
+      '.gitignore': '.rein/records/\n',
       ...initial,
       'test/t1.test.ts': quality('t1', 'a'),
       'test/t2.test.ts': quality('t2', 'c'),

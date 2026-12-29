@@ -89,7 +89,7 @@ test('1MiBを超えるcommitをするテストは、通ってrunner-affected-の
   expect(startingWith(left, 'runner-affected-')).toEqual([]);
 });
 
-test('.rein.jsonのdependenciesは、スキルのヘルパーと子のbun testで走らせるテストファイルの全部を、過不足なくこのテストファイルに対応させる', () => {
+test('.rein/config.jsonのdependenciesは、スキルのヘルパーと子のbun testで走らせるテストファイルの全部を、過不足なくこのテストファイルに対応させる', () => {
   const inputs = config.dependencies
     .filter((entry) => entry.tests.includes('tests/temp-dirs.test.ts'))
     .flatMap((entry) => entry.inputs);

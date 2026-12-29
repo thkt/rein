@@ -12,7 +12,7 @@ const strict = { strict: true, skipLibCheck: true, noEmit: true };
 
 const files = {
   'package.json': JSON.stringify({ private: true, type: 'module', packageManager: 'bun@1.5.0' }),
-  '.rein.json': JSON.stringify({ runner: 'bun', testGlobs: ['tests/**/*.test.*'] }),
+  '.rein/config.json': JSON.stringify({ runner: 'bun', testGlobs: ['tests/**/*.test.*'] }),
   'src/a.ts': 'export const a = 1;\n',
   'tests/unit/a.test.ts': 'export const unit: number = 1;\n',
   'tests/e2e/b.test.ts': 'export const typo: string = 1;\n',
@@ -204,7 +204,7 @@ test('tscがなくrunnerがbunでないrepoは、型検査の対象を確かめ�
   await checkoutFixture(
     {
       ...files,
-      '.rein.json': JSON.stringify({
+      '.rein/config.json': JSON.stringify({
         runner: 'vitest',
         collect: [process.execPath, 'scripts/collect.ts'],
         testGlobs: ['tests/**/*.test.*'],
@@ -239,7 +239,7 @@ test('lintのコマンドが検査するパスの外にあるテストのファ�
   await checkoutFixture({ ...files, 'srcx/c.test.ts': 'export const c = 1;\n' }, async (f) => {
     await fakeTool(f, 'oxlint', 'process.exit(9);\n');
     const config = { runner: 'bun', testGlobs: ['tests/**/*.test.*', 'srcx/*.test.ts'] };
-    await writeFile(join(f.repo, '.rein.json'), JSON.stringify(config));
+    await writeFile(join(f.repo, '.rein/config.json'), JSON.stringify(config));
     expect(report(f, ['--linter', 'oxlint', '--lint-path', 'src'])).toMatchObject({
       lint: {
         linter: 'oxlint',
@@ -308,7 +308,7 @@ for (const [label, included, excluded] of [
     await checkoutFixture(
       {
         'package.json': files['package.json'],
-        '.rein.json': JSON.stringify({ runner: 'bun', testGlobs: ['**/*.test.ts'] }),
+        '.rein/config.json': JSON.stringify({ runner: 'bun', testGlobs: ['**/*.test.ts'] }),
         [included]: 'export const x = 1;\n',
         [excluded]: 'export const y = 1;\n',
       },
@@ -508,7 +508,7 @@ for (const { name, config, outside } of [
         ...files,
         ...config,
         'package.json': JSON.stringify({ private: true, scripts: { lint: 'exit 9' } }),
-        '.rein.json': JSON.stringify({ runner: 'bun', testGlobs: ['**/*.test.ts'] }),
+        '.rein/config.json': JSON.stringify({ runner: 'bun', testGlobs: ['**/*.test.ts'] }),
         '.gitignore': 'tests/ignored.test.ts\n',
         'tests/unit/a.test.ts': 'debugger;\n',
         'tests/off/c.test.ts': 'export const c = 1;\n',

@@ -1,9 +1,10 @@
-export const recordsDirectoryName = '.rein-records';
-export const unlistedNames = new Set(['.git', recordsDirectoryName]);
-const unrecordedSegments = new Set(['node_modules', ...unlistedNames]);
+export function generatedPath(path: string) {
+  return /(?:^|\/)\.rein\/(?:records|mutator|logs)(?:\/|$)/.test(path);
+}
 
 export function recordablePath(path: string, separator: string) {
-  return !path.split(separator).some((segment) => unrecordedSegments.has(segment));
+  const normalized = path.split(separator).join('/');
+  return !generatedPath(normalized) && !/(?:^|\/)(?:node_modules|\.git)(?:\/|$)/.test(normalized);
 }
 
 export type ListingKind = 'list' | 'tree';

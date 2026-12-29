@@ -10,7 +10,7 @@ import { mutationItem } from './mutation-item.ts';
 import { measure, speedBaseline, type Sample } from './measure.ts';
 import { CopyCancelled } from './mutation-copy.ts';
 import { probe } from './probe.ts';
-import { recordsDirectoryName } from './record-changes.ts';
+import { mutatorDirectoryName } from './installed.ts';
 import {
   assertObject,
   assertRepoRelativePath,
@@ -112,7 +112,7 @@ function keys(items: unknown[]) {
 }
 
 function comparisonSource(root: string, module: string, detected: Set<string>) {
-  const raw = readObject(join(root, recordsDirectoryName, 'mutator/report/mutation.json'));
+  const raw = readObject(join(root, mutatorDirectoryName, 'report/mutation.json'));
   assertObject(raw.files);
   const entry = raw.files[module];
   assertObject(entry);

@@ -18,6 +18,6 @@ for (const [option, ...rest] of [
     );
     expect(result.status).toBe(1);
     expect(result.stderr).toContain(option);
-    expect(result.stderr).not.toContain('.rein.json');
+    expect(result.stderr).not.toContain('.rein/config.json');
   });
 }

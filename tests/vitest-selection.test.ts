@@ -60,7 +60,7 @@ const files = {
     scripts: { check: 'vitest run' },
     devDependencies: { '@mizchi/mutator': mutatorVersion },
   }),
-  '.rein.json': JSON.stringify(config),
+  '.rein/config.json': JSON.stringify(config),
   'scripts/collect.ts':
     "import { readdirSync } from 'node:fs'; console.log(JSON.stringify(readdirSync('test').filter(p => p.endsWith('.test.ts')).map(p => 'test/' + p)));\n",
   'src/shared.ts': 'export const value = 1;\n',
@@ -246,7 +246,7 @@ test('repoとassuranceのパスにglobの記号があっても、--excludeのglo
     ...files,
     [bracketNamed]: quality('bracket-named', "import './explicit.test.ts';"),
     ['test/c.test.ts']: quality('c', sharedImport),
-    '.rein.json': JSON.stringify({
+    '.rein/config.json': JSON.stringify({
       ...config,
       assurance: [...config.assurance, bracketNamed],
     }),
@@ -283,7 +283,7 @@ const { 'scripts/collect.ts': _collector, ...filesWithoutCollect } = files;
 function withoutCollect(extra: Record<string, unknown> = {}) {
   return {
     ...filesWithoutCollect,
-    '.rein.json': JSON.stringify({ ...configWithoutCollect, ...extra }),
+    '.rein/config.json': JSON.stringify({ ...configWithoutCollect, ...extra }),
   };
 }
 
@@ -345,7 +345,7 @@ test('Vitestの到達先にcollect外のテストがあれば、未実行を成�
 }, 120000);
 
 function withConfig(extra: Record<string, unknown>) {
-  return { ...files, '.rein.json': JSON.stringify({ ...config, ...extra }) };
+  return { ...files, '.rein/config.json': JSON.stringify({ ...config, ...extra }) };
 }
 
 const ignoredOnly = '変更なし: ignoredChangesに当たる変更だけのため、テストを実行していません';
@@ -962,7 +962,7 @@ test('Vitestは全件の実行の後に比較元との分岐点が変わった�
   });
 }, 120000);
 
-const verifiedFile = (f: Fixture) => join(f.repo, '.rein-records/verified.json');
+const verifiedFile = (f: Fixture) => join(f.repo, '.rein/records/verified.json');
 const passedSelection = '選択したqualityが成功しました。全体checkの成功ではありません';
 
 test('Vitestは全件の実行が成功した後に確かめた中身を記録できなくても、警告の行と成功の行を出して終了0で終える', async () => {
