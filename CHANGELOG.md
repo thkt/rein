@@ -4,6 +4,8 @@
 
 ## 未リリース
 
+- Bun の `mutation` を使うプロジェクトで、`bunfig.toml` に `[install]` と `[lint]` を併記できるようになりました。
+
 - 必要な Bun の版を 1.4.5 以上から 1.5.0 以上に上げました。それより古い版では `rein setup` が停止します。更新前に、手元と CI の Bun を上げてください。エージェントや hook が使うシェルでも `bun --version` で確認してください。
 
 - **0.9.0 から更新する場合**は、進行中の作業を終え、[切り替え手順](https://github.com/thkt/rein/blob/a088b0c4313f59cbba106c52557755821ca71188/README.md#旧版からの移行)を確認してください。package scripts と CI は手動で変更します。プラグインも更新し、Codex で hook の再承認を求められたら承認してください。

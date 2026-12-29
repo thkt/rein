@@ -164,12 +164,13 @@ test('@mizchi/mutatorがdevDependenciesに同じ版、dependenciesに違う版�
   );
 });
 
-const bunfigWithPreload = '[install]\nexact = true\n\n[test]\npreload = ["./setup.ts"]\n';
+const bunfigWithPreload =
+  '[install]\nexact = true\n[lint]\nflavor = "oxlint"\n[test]\npreload = ["./setup.ts"]\n';
 
-test('Bunのrepoでmutationを接続するとき、bunfig.tomlが[install]のほかの設定を持てば、applyはどのファイルも変えずに止まり、preloadを移すかmutationをfalseにするよう示す', async () => {
+test('Bunのrepoでmutationを接続するとき、bunfig.tomlが[install]と[lint]以外の設定を持てば、applyはどのファイルも変えずに止まり、preloadを移すかmutationをfalseにするよう示す', async () => {
   await expectRefusedApply(
     { ...npmRepo(cliConfig), 'bunfig.toml': bunfigWithPreload },
-    'bunfig.tomlが[install]のほかの設定を持つため、mutationを接続できません。mutationは[install]だけのbunfig.tomlで動きます。テストが頼るpreloadは、bunfig.tomlの[test]から.rein.jsonのbunArgsへ、--preload=./<根からの相対パス>の形で移してください。移せなければ、.rein.jsonのmutationをfalseにしてください',
+    'bunfig.tomlが[install]と[lint]以外の設定を持つため、mutationを接続できません。テストが頼るpreloadは、bunfig.tomlの[test]から.rein.jsonのbunArgsへ、--preload=./<根からの相対パス>の形で移してください。移せなければ、.rein.jsonのmutationをfalseにしてください',
   );
 });
 
@@ -179,6 +180,11 @@ for (const [name, config, bunfig] of [
   ['Bunのrepoでmutationがfalse', { ...cliConfig, mutation: false }, bunfigWithPreload],
   ['Vitestのrepo', vitestConfig(cliConfig), bunfigWithPreload],
   ['Bunのrepoでbunfig.tomlが[install]だけ', cliConfig, bunfigInstallOnly],
+  [
+    'Bunのrepoで[install]と[lint]が共存',
+    cliConfig,
+    bunfigInstallOnly + '[lint]\nflavor = "oxlint"\n',
+  ],
 ] as const) {
   test(`${name}なら、applyはbunfig.tomlの設定で止まらない`, async () => {
     await fixture({ ...npmRepo(config), 'bunfig.toml': bunfig }, async (f) => {

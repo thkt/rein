@@ -105,6 +105,8 @@ Bun は依存記録、Vitest は import のつながりを使います。Bun で
 bun run mutation src/shipping.ts
 ```
 
+Bun の `mutation` はプロジェクトの `bunfig.toml` を引き継ぎません。`[install]` と `[lint]`（ルールや例外を含む）以外の設定があると、導入時の `setup apply` と `mutation` は停止します。`[test]` の `preload` は `.rein.json` の `bunArgs` に `--preload=./setup.ts` の形で移してください。
+
 Bun の TypeScript からは `verifyMutation` で CLI と同じ quality テストを実行できます。設定と依存は対象の `root` 基準です。呼び出し元のローカルコマンドや Node・Bun の起動オプション、Git の参照先指定は引き継ぎません。Node の版は呼び出し側で選び、preload は対象の `.rein.json` の `bunArgs` に指定してください。
 
 ```ts
