@@ -14,7 +14,7 @@ import { dirname, join, relative } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { classification, mutationTestFiles } from './classification.ts';
 import type { Run } from './command.ts';
-import { bunfigHasSettingsOutsideInstall } from './bunfig.ts';
+import { bunfigHasUnsupportedMutationSettings } from './bunfig.ts';
 import { isFile, mutantsRecordFile, readConfig, repoPath } from './config.ts';
 import type { FeedbackConfig } from './config.ts';
 import { writeWithParents } from './installed.ts';
@@ -134,8 +134,8 @@ function bunTestEnvironment(root: string, config: FeedbackConfig) {
     [userPreloadsVariable]: JSON.stringify([root, ...preloads]),
   };
   assert(
-    !bunfigHasSettingsOutsideInstall(root),
-    'bunfig.tomlが[install]のほかの設定を持つため、壊し方を実行せずに止めます。mutationは導入先のbunfig.tomlを引き継がず、[install]だけのbunfig.tomlで動きます',
+    !bunfigHasUnsupportedMutationSettings(root),
+    'bunfig.tomlが[install]と[lint]以外の設定を持つため、壊し方を実行せずに止めます。mutationは導入先のbunfig.tomlを引き継ぎません',
   );
   return env;
 }

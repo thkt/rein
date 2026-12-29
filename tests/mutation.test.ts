@@ -147,6 +147,39 @@ test('adult', () => expect(adult(${age})).toBe(true));`;
   );
 }, 120000);
 
+test('bunfig.tomlに[install]と[lint]のルールと例外があってもmutationを実行できる', async () => {
+  await installedFixtureWithModules(
+    {
+      ...mutatorFiles,
+      'bunfig.toml': `[install]
+exact = true
+
+[lint]
+flavor = "oxlint"
+[lint.rules]
+"import/order" = ["error", { groups = [
+  "builtin",
+  ["parent", "sibling"]
+] }]
+no-debugger = "error"
+[[lint.overrides]]
+files = ["**/*.test.ts"]
+[lint.overrides.rules]
+no-debugger = "off"
+`,
+      'src/adult.ts': 'export const adult = (age: number) => age >= 18;\n',
+      'test/a.test.ts': `${header}import { adult } from '../src/adult.ts';
+test('adult', () => expect(adult(19)).toBe(true));`,
+    },
+    async (f) => {
+      const result = expectSuccess(run(f, ['run', 'mutation', 'src/adult.ts']));
+      expect(
+        keyOf(listed(parseReport(result.stdout), 'survived'), 'age >= 18', 'age > 18'),
+      ).toBeTruthy();
+    },
+  );
+});
+
 test('mutation中に別の作業ディレクトリで子Bunを起動しても判定まで完了する', async () => {
   await installedFixtureWithModules(
     {
@@ -841,14 +874,14 @@ test('使えない呼び方と設定では、mutatorを起こさずに理由を�
       '[install]\nexact = true\n\n[test]\ntimeout = 1\n',
     );
     const bunfig = expectFailure(mutation(f, ['src/rules.ts']));
-    expect(bunfig.stderr).toContain('bunfig.tomlが[install]のほかの設定を持つ');
+    expect(bunfig.stderr).toContain('bunfig.tomlが[install]と[lint]以外の設定を持つ');
 
     await writeFile(
       join(f.repo, 'bunfig.toml'),
       '[install]\nexact = true\n\n[test] # 見出しの後ろのコメント\ntimeout = 1\n',
     );
     const commented = expectFailure(mutation(f, ['src/rules.ts']));
-    expect(commented.stderr).toContain('bunfig.tomlが[install]のほかの設定を持つ');
+    expect(commented.stderr).toContain('bunfig.tomlが[install]と[lint]以外の設定を持つ');
 
     await writeFile(join(f.repo, 'bunfig.toml'), '[install]\nexact = true\n');
     for (const record of [
@@ -874,14 +907,17 @@ test('使えない呼び方と設定では、mutatorを起こさずに理由を�
     await unlink(join(f.repo, 'mutator.accepted.json'));
 
     await unlink(join(f.repo, 'node_modules/@mizchi/mutator'));
-    for (const installOnly of [
+    for (const supported of [
       '[install]\nexact = true\n',
       'install.exact = true\n',
+      '[test]\n',
+      'lint = { flavor = "oxlint" }\n',
+      'lint.flavor = "oxlint"\n',
       '[install] # 見出しの後ろのコメント\nexact = true\n\n[install.cache] # 入れ子の表\ndisable = false\n',
     ]) {
-      await writeFile(join(f.repo, 'bunfig.toml'), installOnly);
+      await writeFile(join(f.repo, 'bunfig.toml'), supported);
       const missing = expectFailure(mutation(f, ['src/rules.ts']));
-      expect(missing.stderr, installOnly).toContain('@mizchi/mutatorを読み込めません');
+      expect(missing.stderr, supported).toContain('@mizchi/mutatorを読み込めません');
     }
     expect(prepareCount(f)).toBe(0);
   });

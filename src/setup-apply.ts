@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { writeFileSync, existsSync } from 'node:fs';
 import { join } from 'node:path';
-import { bunfigHasSettingsOutsideInstall } from './bunfig.ts';
+import { bunfigHasUnsupportedMutationSettings } from './bunfig.ts';
 import { classification } from './classification.ts';
 import { readConfig } from './config.ts';
 import type { FeedbackConfig } from './config.ts';
@@ -148,8 +148,8 @@ export async function apply(
   );
   const config = readConfig(root);
   assert(
-    !(config.runner === 'bun' && config.mutation && bunfigHasSettingsOutsideInstall(root)),
-    'bunfig.tomlが[install]のほかの設定を持つため、mutationを接続できません。mutationは[install]だけのbunfig.tomlで動きます。テストが頼るpreloadは、bunfig.tomlの[test]から.rein.jsonのbunArgsへ、--preload=./<根からの相対パス>の形で移してください。移せなければ、.rein.jsonのmutationをfalseにしてください',
+    !(config.runner === 'bun' && config.mutation && bunfigHasUnsupportedMutationSettings(root)),
+    'bunfig.tomlが[install]と[lint]以外の設定を持つため、mutationを接続できません。テストが頼るpreloadは、bunfig.tomlの[test]から.rein.jsonのbunArgsへ、--preload=./<根からの相対パス>の形で移してください。移せなければ、.rein.jsonのmutationをfalseにしてください',
   );
   const run = commandRunner(retryCommand);
   await classification(root, config, run);
