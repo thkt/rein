@@ -11,13 +11,16 @@ import {
   isPositiveInteger,
 } from './values.ts';
 
+export const configName = '.rein/config.json';
+export const ignoreName = '.rein/.gitignore';
+
 export type FeedbackConfig = ReturnType<typeof readConfig>;
 
 export const configExample = `Bunで **/*.test.ts を実行し、mutationを使わない場合の設定例です。runner（bun または vitest）とtestGlobsは通常のテストに合わせてください。
 {"runner":"bun","testGlobs":["**/*.test.ts"],"mutation":false}`;
 
 export function readConfig(root: string) {
-  const path = join(root, '.rein.json');
+  const path = join(root, configName);
   assert(
     existsSync(path),
     `${path}がありません。次の例を参考に作成してください。\n${configExample}`,
@@ -42,7 +45,7 @@ export function readConfig(root: string) {
     ...unknown
   } = value;
   const unknownKeys = Object.keys(unknown);
-  assert(unknownKeys.length === 0, `.rein.jsonの未知のキーです: ${unknownKeys.join(', ')}`);
+  assert(unknownKeys.length === 0, `.rein/config.jsonの未知のキーです: ${unknownKeys.join(', ')}`);
   assert(runner === 'bun' || runner === 'vitest', 'runnerはbunまたはvitestです');
   assert(base === undefined || nonblank(base), '比較元baseが必要です');
   if (collect !== undefined) {

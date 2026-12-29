@@ -4,7 +4,7 @@ import type { MteReport } from '@mizchi/mutator';
 import { existsSync, readFileSync, realpathSync } from 'node:fs';
 import { join, resolve, sep } from 'node:path';
 import { isFile } from './config.ts';
-import { recordsDirectoryName } from './record-changes.ts';
+import { mutatorDirectoryName } from './installed.ts';
 import { readObject, assertObject, isRecord } from './values.ts';
 
 const childProcessReason = 'possibly reached in a child process';
@@ -74,7 +74,7 @@ export function previousDetections(root: string, path: string, file: string | un
   const input = resolve(root, file);
   assert(isFile(input), `比較元のmutation.jsonを読めません: ${file}`);
   const saved = realpathSync(input);
-  const output = join(root, recordsDirectoryName, 'mutator', 'report');
+  const output = join(root, mutatorDirectoryName, 'report');
   assert(
     !existsSync(output) || !saved.startsWith(realpathSync(output) + sep),
     '比較元をmutatorの出力先から別の場所にコピーしてください',

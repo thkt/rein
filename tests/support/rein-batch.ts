@@ -35,7 +35,7 @@ export const files = {
     scripts: { check: 'bun test ./test' },
     devDependencies: { '@mizchi/mutator': mutatorVersion },
   }),
-  '.rein.json': JSON.stringify(config),
+  '.rein/config.json': JSON.stringify(config),
   'scripts/collect.ts':
     "import { readdirSync } from 'node:fs'; console.log(JSON.stringify(readdirSync('test').filter(p => p.endsWith('.test.ts')).map(p => 'test/' + p)));\n",
   'src/input.ts': 'export const value = 1;\n',
@@ -46,7 +46,7 @@ export const files = {
 };
 
 export function writeConfig(f: Fixture, value: unknown) {
-  return writeFile(join(f.repo, '.rein.json'), JSON.stringify(value));
+  return writeFile(join(f.repo, '.rein/config.json'), JSON.stringify(value));
 }
 
 export function run(
@@ -137,7 +137,7 @@ export const cliFiles = {
     scripts: { check: 'bun test test', 'lint:fix': 'echo explicit-fix' },
     devDependencies: { '@mizchi/mutator': mutatorVersion },
   }),
-  '.rein.json': JSON.stringify(cliConfig),
+  '.rein/config.json': JSON.stringify(cliConfig),
   'scripts/probe.ts': '\n',
   'data/value.json': '{"value":1}\n',
   'test/a.test.ts':

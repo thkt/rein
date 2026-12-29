@@ -49,7 +49,7 @@ function filesWithCollectWaitingUnderCancelTrace(
     ...files,
     '.gitignore': 'node_modules\n',
     'test/b.test.ts': testB,
-    '.rein.json': JSON.stringify({
+    '.rein/config.json': JSON.stringify({
       ...runnerConfig,
       collect: ['node', 'scripts/collect.mjs'],
       prepare: [process.execPath, '-e', "console.log('PREPARE_COMPLETED')"],
@@ -155,7 +155,7 @@ for (const { cancelStderr, prepare } of [
       {
         ...files,
         ...vitestFiles,
-        '.rein.json': JSON.stringify({
+        '.rein/config.json': JSON.stringify({
           ...vitestConfig,
           prepare: ['node', 'scripts/prepare.mjs'],
         }),

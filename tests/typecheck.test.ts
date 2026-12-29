@@ -92,7 +92,7 @@ for (const {
           devDependencies: { '@mizchi/mutator': mutatorVersion },
         }),
         '.gitignore': 'generated/\n',
-        '.rein.json': JSON.stringify(config),
+        '.rein/config.json': JSON.stringify(config),
         'tsconfig.json': JSON.stringify({
           compilerOptions: {
             strict: true,
@@ -154,7 +154,9 @@ for (const {
           await readFile(join(f.repo, 'package.json'), 'utf8'),
         );
         expect(packageAfter).toMatchObject({ scripts });
-        expect(await readFile(join(f.repo, '.rein.json'), 'utf8')).toBe(JSON.stringify(config));
+        expect(await readFile(join(f.repo, '.rein/config.json'), 'utf8')).toBe(
+          JSON.stringify(config),
+        );
         await writeFile(trace, '');
         const classified = expectSuccess(run(f, ['run', 'check:classification', '--json']));
         expect(await tracedExecutionsInWrittenOrder(f)).toEqual([]);

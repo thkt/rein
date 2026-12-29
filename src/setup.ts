@@ -5,6 +5,7 @@ import { configExample, readConfig } from './config.ts';
 import { gitRoot, inspect, inspectManaged } from './inspect.ts';
 import { executionRuntime } from './installed.ts';
 import { commandRunner, handleFailure } from './command.ts';
+import { setupReinIgnore } from './installed.ts';
 import { testTargets } from './test-targets.ts';
 import { unreadInputs } from './unread-inputs.ts';
 import { readObject, shellQuote, versionAtLeast } from './values.ts';
@@ -39,11 +40,11 @@ const usage = `使い方: rein setup <操作> --repo <package.jsonがあるデ�
   inspect   対象の構成とRein・Bunの実行先をJSONで表示します。ファイルは変更しません
   install   対象側で静的検査ツールの追加を選んだ場合だけ、指定した固定版を導入します
             --package <oxlint|oxfmt|fallow>@<バージョン>（複数指定可）
-  apply     .rein.jsonを読み、package scriptsを設定します
+  apply     .rein/config.jsonを読み、package scriptsを設定します
             mutationを接続するとき、@mizchi/mutatorを固定バージョンで導入します
             --feedback-command <check:feedbackに設定する診断用コマンド>
             ${feedbackExample('bun')}
-            --update  現在のscriptsとの差分を表示します。--feedback-commandとは併用しません
+            --update  scriptsと.rein/.gitignoreの差分を表示します。--feedback-commandとは併用しません
 
   compare-tests  通常checkのBun実行と分類の一覧を照合します
                 -- bun test [通常checkと同じ引数]
@@ -61,7 +62,7 @@ const usage = `使い方: rein setup <操作> --repo <package.jsonがあるデ�
 
   unread-inputs  Gitが持つファイルと未追跡のファイルのうち、どのテストも読まず、設定にも当たらないものをJSONで表示します。ファイルは変更しません
 
-導入前にpackage.jsonと同じ場所に.rein.jsonを作成してください。
+導入前にpackage.jsonがあるディレクトリを起点に.rein/config.jsonを作成してください。
 ${configExample}
 
 共通:
@@ -141,6 +142,7 @@ async function setup() {
     ),
     'apply --update': setupOperation((repo) => {
       reconcileCommands(readConfig(repo), inspectManaged(repo, top).scripts);
+      setupReinIgnore(repo, true);
     }),
     'compare-tests': setupOperation(
       (repo) => compareTests(repo, separator < 0 ? [] : argv.slice(separator + 1)),

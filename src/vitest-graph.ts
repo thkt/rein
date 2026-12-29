@@ -50,7 +50,7 @@ async function reachByImportGraphAndRecords(
     );
     return files;
   };
-  const fileNoTestImports = '.rein-records/no-test-imports';
+  const fileNoTestImports = '.rein/records/no-test-imports';
   const testsWithoutRecords = new Set(
     recordsEnabled ? await query([fileNoTestImports], 'records') : [],
   );

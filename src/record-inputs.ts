@@ -1,5 +1,5 @@
 import {
-  unlistedNames,
+  generatedPath,
   recordablePath,
   listingKey,
   parsedKey,
@@ -42,7 +42,10 @@ function listedPaths(workspace: Workspace, absolute: string, kind: ListingKind) 
     (prefix) => readdirSync(resolve(absolute, prefix), { withFileTypes: true }),
     (entry, path) => {
       const local = relativeInside(workspace.top, join(absolute, path));
-      return !unlistedNames.has(entry.name) && (local === undefined || !workspace.ignored(local));
+      return (
+        entry.name !== '.git' &&
+        (local === undefined || (!generatedPath(local) && !workspace.ignored(local)))
+      );
     },
     kind,
   );
@@ -114,7 +117,7 @@ export function snapshot(
       .filter((path) => path.endsWith('.ts'))
       .sort()
       .map((path) => join(import.meta.dir, path)),
-    '.rein.json',
+    '.rein/config.json',
     'bunfig.toml',
     'package.json',
     ...lockfileNames,

@@ -42,7 +42,7 @@ export function recordChanges(f: Fixture, changedInRootAndAncestorLockfiles: str
 }
 
 export function internalRecordFile(repo: string): string {
-  return join(repo, '.rein-records', 'records.json');
+  return join(repo, '.rein/records', 'records.json');
 }
 
 export function baseEnv(f: Fixture): NodeJS.ProcessEnv {

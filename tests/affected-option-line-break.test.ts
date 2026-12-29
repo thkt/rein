@@ -13,7 +13,7 @@ for (const option of ['-\nfoo', '-\rbar']) {
       { cwd: import.meta.dir, encoding: 'utf8' },
     );
     expect(result.status).toBe(1);
-    expect(result.stderr).not.toContain('.rein.json');
+    expect(result.stderr).not.toContain('.rein/config.json');
     expect(result.stderr).toContain(option);
   });
 }

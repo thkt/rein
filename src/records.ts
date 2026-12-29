@@ -1,8 +1,8 @@
-export { recordsDirectoryName } from './record-changes.ts';
+const recordsDirectoryName = '.rein/records';
 import { publishVerification, verificationTicket, withRecordLock } from './record-lock.ts';
 import { mergeRecords, replaceRecord, type RecordSnapshot } from './record-publication.ts';
 import { checkedEntry, type FileUpdate, retryFiles } from './record-update.ts';
-import { recordsDirectoryName, changedDuringRun, listingKey, parsedKey } from './record-changes.ts';
+import { changedDuringRun, listingKey, parsedKey } from './record-changes.ts';
 import { chooseRecord, type Entry } from './record-reuse.ts';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
@@ -22,7 +22,7 @@ import {
   tryRead,
 } from './values.ts';
 import { changesSinceMergeBase, gitOutput, untrackedOutsideRoot } from './git.ts';
-import { writeWithParents } from './installed.ts';
+import { outputDirectory } from './installed.ts';
 import {
   inputKey,
   readInputs,
@@ -43,13 +43,8 @@ export function verifiedPath(root: string): string {
   return join(root, recordsDirectoryName, 'verified.json');
 }
 
-export function recordsDirectory(root: string): string {
-  const directory = join(root, recordsDirectoryName);
-  const ignore = join(directory, '.gitignore');
-  if (tryRead(() => readFileSync(ignore, 'utf8')) !== '*\n') {
-    writeWithParents(ignore, '*\n');
-  }
-  return directory;
+function recordsDirectory(root: string) {
+  return outputDirectory(root, recordsDirectoryName);
 }
 
 function readDependencyRecords(

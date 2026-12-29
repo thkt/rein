@@ -40,7 +40,7 @@ const config = {
 
 const files = {
   'package.json': batchFiles['package.json'],
-  '.rein.json': JSON.stringify(config),
+  '.rein/config.json': JSON.stringify(config),
   'scripts/collect.ts': batchFiles['scripts/collect.ts'],
   'src/imported.ts': 'export const value = 1;\n',
   'src/child.ts': 'export const value = 1;\n',
@@ -159,7 +159,7 @@ test('依存記録にも明示依存にもない入力の変更は、全quality�
   await fixture(
     {
       ...files,
-      '.rein.json': JSON.stringify({
+      '.rein/config.json': JSON.stringify({
         ...config,
         dependencies: [{ inputs: ['src/imported.ts'], tests: ['test/file.test.ts'] }],
       }),

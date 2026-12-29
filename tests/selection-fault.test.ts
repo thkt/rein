@@ -86,7 +86,7 @@ test('同じ故障で依存1件の欠落とqualityの見逃しを区別し、ass
   await installedFixture(
     {
       ...files,
-      '.rein.json': JSON.stringify({ ...config, assurance: [assurance] }),
+      '.rein/config.json': JSON.stringify({ ...config, assurance: [assurance] }),
       [input]: '1',
       [weak]: readsValue + "test('positive', () => expect(value).toBeGreaterThan(0));",
       [precise]:

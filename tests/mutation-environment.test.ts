@@ -31,7 +31,7 @@ test('external inputs invalidate baseline and mutant judgments without deleting 
       const tmp = join(await realpath(f.repo), 'tmp');
       await mkdir(tmp);
       expectSuccess(mutation(f, [module], { AGE: '18', TMPDIR: tmp }));
-      await cp(join(f.repo, '.rein-records/mutator/report/mutation.json'), before);
+      await cp(join(f.repo, '.rein/mutator/report/mutation.json'), before);
       expect(expectSuccess(execute('18', ['--compare', before])).report).toMatchObject({
         comparison: { retained: 4, lost: [], uncertain: [] },
       });

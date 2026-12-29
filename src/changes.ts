@@ -20,7 +20,7 @@ export const baseVariable = 'REIN_BASE';
 function undecidable(root: string, reason: string): never {
   const canSetOriginHead = gitOutput(root, ['remote', 'get-url', 'origin']) !== undefined;
   return assert.fail(
-    `比較元を決められません（${reason}）。差分を取る比較元を、.rein.jsonのbase` +
+    `比較元を決められません（${reason}）。差分を取る比較元を、.rein/config.jsonのbase` +
       (canSetOriginHead
         ? '（例: "origin/main"）か、git remote set-head origin --autoで決めてください'
         : '（例: "main"）で決めてください'),
@@ -72,7 +72,7 @@ export function comparisonBase(
   if (ref !== undefined) {
     const source =
       runtime === undefined
-        ? { diagnosticSubject: '.rein.jsonのbase' }
+        ? { diagnosticSubject: '.rein/config.jsonのbase' }
         : runtimeSources[runtime.from];
     return { ...source, ref, commit: resolveCommit(root, ref, source.diagnosticSubject) };
   }

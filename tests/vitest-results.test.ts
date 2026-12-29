@@ -41,7 +41,7 @@ for (const { title, changedPath, dependencies, selected } of [
     await installedFixtureWithModules(
       {
         ...vitestFiles,
-        '.rein.json': JSON.stringify(vitestConfig),
+        '.rein/config.json': JSON.stringify(vitestConfig),
       },
       async (f) => {
         await writeFile(join(f.repo, changedPath), 'export const value = 2;\n');
@@ -72,7 +72,7 @@ for (const [kind, unexecuted] of Object.entries({ skip: skipped, todo })) {
         {
           ...files,
           '.gitignore': 'node_modules\n',
-          '.rein.json': JSON.stringify(createVitestConfig({ ...config, allowSkipped })),
+          '.rein/config.json': JSON.stringify(createVitestConfig({ ...config, allowSkipped })),
           'test/a.test.ts': vitestHeader + unexecuted,
           'test/b.test.ts': other,
           'test/c.test.ts': other,

@@ -37,7 +37,7 @@ export PATH="$PWD/node_modules/.bin:$PATH"
 
 ### 対象の静的検査を使う
 
-同梱の commit hook は対象 package で `check:feedback` を起動します。lint のルール、除外設定、型検査、生成処理は対象側で管理します。例えば pnpm の対象で `lint` と `typecheck` が自動修正を行わないことを確認し、`.rein.json` を用意したら、次のように接続します。
+同梱の commit hook は対象 package で `check:feedback` を起動します。lint のルール、除外設定、型検査、生成処理は対象側で管理します。例えば pnpm の対象で `lint` と `typecheck` が自動修正を行わないことを確認し、`.rein/config.json` を用意したら、次のように接続します。
 
 ```sh
 rein setup apply --repo "$PWD" --feedback-command 'pnpm run lint && pnpm run typecheck && pnpm run check:affected'
@@ -91,7 +91,7 @@ bun run check:feedback
 | `check:affected` | Git の差分と依存関係からテストを選んで実行 |
 | `check:classification` | テストの収集範囲と分類を検査。`check:affected` の実行前にも自動で実行 |
 
-新規導入では全テストが選択の候補（quality）です。`.rein.json` の `assurance` に指定したファイルは、関連テストの選択と既定の `mutation` の対象から外れます。更新時もこの指定を保ちます。全体 check と CI ではどちらも実行します。
+新規導入では全テストが選択の候補（quality）です。`.rein/config.json` の `assurance` に指定したファイルは、関連テストの選択と既定の `mutation` の対象から外れます。更新時もこの指定を保ちます。全体 check と CI ではどちらも実行します。
 
 Bun は依存記録、Vitest は import のつながりを使います。Bun では前回失敗した quality テストも通るまで毎回実行します。影響範囲を特定できないときは全 quality を実行し、理由を表示します。
 
@@ -105,9 +105,9 @@ Bun は依存記録、Vitest は import のつながりを使います。Bun で
 bun run mutation src/shipping.ts
 ```
 
-Bun の `mutation` はプロジェクトの `bunfig.toml` を引き継ぎません。`[install]` と `[lint]`（ルールや例外を含む）以外の設定があると、導入時の `setup apply` と `mutation` は停止します。`[test]` の `preload` は `.rein.json` の `bunArgs` に `--preload=./setup.ts` の形で移してください。
+Bun の `mutation` はプロジェクトの `bunfig.toml` を引き継ぎません。`[install]` と `[lint]`（ルールや例外を含む）以外の設定があると、導入時の `setup apply` と `mutation` は停止します。`[test]` の `preload` は `.rein/config.json` の `bunArgs` に `--preload=./setup.ts` の形で移してください。
 
-Bun の TypeScript からは `verifyMutation` で CLI と同じ quality テストを実行できます。設定と依存は対象の `root` 基準です。呼び出し元のローカルコマンドや Node・Bun の起動オプション、Git の参照先指定は引き継ぎません。Node の版は呼び出し側で選び、preload は対象の `.rein.json` の `bunArgs` に指定してください。
+Bun の TypeScript からは `verifyMutation` で CLI と同じ quality テストを実行できます。設定と依存は対象の `root` 基準です。呼び出し元のローカルコマンドや Node・Bun の起動オプション、Git の参照先指定は引き継ぎません。Node の版は呼び出し側で選び、preload は対象の `.rein/config.json` の `bunArgs` に指定してください。
 
 ```ts
 import { verifyMutation } from 'rein';
@@ -121,7 +121,7 @@ if (candidate) {
 }
 ```
 
-一覧は `survived`、`uncovered`、`timedOut`、`errors` に分かれます。再検査で検出を示すのは `verdict === 'killed'` です。時間切れは `timedOut`、子プロセスでの検出を確認できない場合は `unobserved` に理由が入ります。正常版の失敗、鍵の不一致、依存不足などで検査が成立しない場合は Promise が reject されます。対象の `.rein-records/mutator/report/mutation.json` は実行ごとに更新されるため、同じ対象は順番に検査してください。
+一覧は `survived`、`uncovered`、`timedOut`、`errors` に分かれます。再検査で検出を示すのは `verdict === 'killed'` です。時間切れは `timedOut`、子プロセスでの検出を確認できない場合は `unobserved` に理由が入ります。正常版の失敗、鍵の不一致、依存不足などで検査が成立しない場合は Promise が reject されます。対象の `.rein/mutator/report/mutation.json` は実行ごとに更新されるため、同じ対象は順番に検査してください。
 
 テストを改善する場合、Claude Code では `/rein:improve-tests src/shipping.ts`、Codex では `$improve-tests src/shipping.ts` を使います。Bun と Vitest のどちらも `mutation` と `check:feedback` を接続しておきます。作業中の差分を保って手元で検証し、結果を会話に返します。commit や外部投稿は行いません。
 
@@ -145,13 +145,16 @@ lint 規則の検証は Claude Code の `/rein:improve-lint`、Codex の `$impro
 
 ### 導入されるファイルと設定
 
-スキルを実行したエージェントは、既存の検査やテストを外さず、採用した静的検査を全体 check と CI に追加します。テスト改善が不要なら、導入時に `.rein.json` で `"mutation": false` を指定すると、`mutation` コマンドとその依存パッケージの追加を省けます。
+スキルを実行したエージェントは、既存の検査やテストを外さず、採用した静的検査を全体 check と CI に追加します。テスト改善が不要なら、導入時に `.rein/config.json` で `"mutation": false` を指定すると、`mutation` コマンドとその依存パッケージの追加を省けます。
 
 | 場所 | 内容 |
 | --- | --- |
-| `.rein.json` | テストの収集範囲と選択ルール |
+| `.rein/config.json` | テストの収集範囲と選択ルール |
 | `package.json` | 3 つの検査コマンドと、有効にした場合は `mutation` を登録 |
-| `.rein-records/` | Bun テストの依存記録など。Git の管理対象外 |
+| `.rein/.gitignore` | setup apply が作成。設定とこのファイルだけを Git に登録 |
+| `.rein/records/` | テストの依存記録、検証結果、保存順の管理。Git の管理対象外 |
+| `.rein/mutator/` | mutation の実行設定とレポート。Git の管理対象外 |
+| `.mutator/` | `@mizchi/mutator` が対象パッケージの直下に作るプロセス記録。Git の管理対象外 |
 
 `mutation` を使う場合、`apply` は [@mizchi/mutator](https://github.com/mizchi/mutator) を固定バージョンで `devDependencies` に追加します。
 
@@ -188,7 +191,7 @@ bun run check:affected --explain
 選択理由: test/a.test.ts ← Bun --changed; 依存記録 src/input.ts（25 ms）
 ```
 
-b は `.rein.json` の `src/**` に `src/input.ts` が一致したため選ばれました。まず5行目の2件で同じ準備を繰り返していないか調べます。子プロセスで使う入力は記録に残らないことがあるため、設定を削る前に、入力を壊したときの失敗を拾えるか確かめてください。a は Bun 自身も実行したので、設定を外しても今回の実行は減りません。
+b は `.rein/config.json` の `src/**` に `src/input.ts` が一致したため選ばれました。まず5行目の2件で同じ準備を繰り返していないか調べます。子プロセスで使う入力は記録に残らないことがあるため、設定を削る前に、入力を壊したときの失敗を拾えるか確かめてください。a は Bun 自身も実行したので、設定を外しても今回の実行は減りません。
 
 ファイルの時間は Bun の JUnit から取ります。「最長」はテストを定義した行ごとに実行時間を合計し、最も長かった行を示します。スキップを除いて2件未満の場合や、実行したテストの行番号や時間が欠けた場合は省略します。並列で動くため、足しても全体の待ち時間にはなりません。時間が欠けている場合や値が不正な場合は、末尾に「時間不明」と表示します。時間は次回の選択には使いません。
 
@@ -252,7 +255,7 @@ Bun 1.5.0 では `Bun.spawn`・`Bun.spawnSync` の `env` を省略するか `und
 const child = Bun.spawnSync([process.execPath, 'scripts/child.ts'], { env: process.env });
 ```
 
-実行中に追加した秘密情報や変更した `PATH`、並行テストが書き換える変数も子に届きます。共有ヘルパーは全利用元に影響するため調査結果の報告にとどめます。製品コードや、`env: {}` などで環境を限定した呼び出しは変更しません。環境を引き継げない場合や Node・外部コマンドの入力には、`.rein.json` の `dependencies` で関連するテストを指定する方法があります。
+実行中に追加した秘密情報や変更した `PATH`、並行テストが書き換える変数も子に届きます。共有ヘルパーは全利用元に影響するため調査結果の報告にとどめます。製品コードや、`env: {}` などで環境を限定した呼び出しは変更しません。環境を引き継げない場合や Node・外部コマンドの入力には、`.rein/config.json` の `dependencies` で関連するテストを指定する方法があります。
 
 1. 修正前と `env` だけを変えた修正案を、Git と依存記録を共有しない別々の隔離コピーで比較します。各コピー内だけで正常な状態をコミットし、それぞれの `HEAD` を比較元にします。元の作業ツリーはコミットしません。通常のテストが通ることを確認し、`REIN_FULL=1 bun run check:affected --base HEAD` で全件の記録を作ります。
 2. 両方で子が読む入力だけを同じように壊し、`git status --short` でその入力だけが変更されていることを確認します。比較元との差分にテストの編集が残ると、テスト自身の変更で選ばれてしまいます。
@@ -269,7 +272,7 @@ REIN_FULL=1 bun run check:affected
 
 次の変更後に新しい worktree で全 quality の実行が続くときは、main checkout で同じコマンドを実行して記録を更新できます。
 
-- `package.json`、`.rein.json`、`bunfig.toml`、lockfileのどれかを変えた
+- `package.json`、`.rein/config.json`、`bunfig.toml`、lockfileのどれかを変えた
 - Bun か Node の版を変えた
 
 ### テストを軽くした後も同じ故障を拾えるか確かめる
@@ -349,13 +352,13 @@ macOS・Linux でテストが直接 `sh -c` や `sh file.sh` を起動する場�
 
 ```sh
 bun run mutation src/history.ts &&
-  cp .rein-records/mutator/report/mutation.json .rein-records/history-before.json
+  cp .rein/mutator/report/mutation.json .rein/history-before.json
 ```
 
 次の実行で報告が上書きされるので、比較元は `report` の外に残します。テストだけを編集し、同じ環境と同じテスト範囲で比較します。`--with-assurance` を使う場合は両方に付けます。
 
 ```sh
-bun run mutation src/history.ts --compare .rein-records/history-before.json
+bun run mutation src/history.ts --compare .rein/history-before.json
 ```
 
 変更前にテストが検出した故障（`Killed`）を1件ずつ照合します。`comparison.retained` は再び検出した件数、`lost` は見逃した壊し方、`uncertain` は時間切れや子プロセスの影響などで判定できなかった壊し方です。後者2つのいずれかに項目があれば非ゼロで終了します。実装が違う、同じ故障を作れない、比較元に検出例がない場合も比較は成立しません。
@@ -426,7 +429,7 @@ rein improve faults faults.json --review --compare "$dir/before.json" 2> "$dir/a
 
 ### `check:feedback`の実行が漏れるとき
 
-プラグインは、`Bash`の前に動く`PreToolUse` hook と、`Bash`の後に動く`PostToolUse`と`PostToolUseFailure`の hook を同梱しています。3 つとも同じスクリプトです。プラグインを有効にし、repo に`.rein.json`があれば、hook は既定で動きます。
+プラグインは、`Bash`の前に動く`PreToolUse` hook と、`Bash`の後に動く`PostToolUse`と`PostToolUseFailure`の hook を同梱しています。3 つとも同じスクリプトです。プラグインを有効にし、repo に`.rein/config.json`があれば、hook は既定で動きます。
 
 事前 hook は `git commit`、`git -C repos/app commit`、`cd ../app && git commit` などから対象の worktree を特定し、変更のあるディレクトリで `check:feedback` を実行します。失敗すると commit は止まります。
 
@@ -462,7 +465,7 @@ session はあっても呼び出し ID や開始記録がない場合、事後�
 
 別の端末で作った commit も、同じ worktree に対する次の事後 hook が検出することがあります。
 
-`Bash`の前の hook で`check:feedback`が 600 秒で終わらないときも、commit は止まります。`Bash`の前の hook が異常終了したときも、`Bash`の実行は止まります。`Bash`の後の hook では、時間切れでも異常終了でも、`Bash`は止まらず、そのことがエージェントへ伝わるだけです。どれも、hook の`"onFailure": "block"`の指定によるものです。Claude Code では 2.1.295 以降が必要です。Codex でも`Bash`の前の hook が時間切れになるか異常終了すると、`Bash`は止まります。これは codex-cli 0.173.0 で実行して確かめた結果です。Codex の文書は`onFailure`を説明していません。`check:feedback`に 600 秒を超えて時間がかかる repo では、`check:feedback`を速くするか、`.rein.json`に`"commitHook": false`を書きます。
+`Bash`の前の hook で`check:feedback`が 600 秒で終わらないときも、commit は止まります。`Bash`の前の hook が異常終了したときも、`Bash`の実行は止まります。`Bash`の後の hook では、時間切れでも異常終了でも、`Bash`は止まらず、そのことがエージェントへ伝わるだけです。どれも、hook の`"onFailure": "block"`の指定によるものです。Claude Code では 2.1.295 以降が必要です。Codex でも`Bash`の前の hook が時間切れになるか異常終了すると、`Bash`は止まります。これは codex-cli 0.173.0 で実行して確かめた結果です。Codex の文書は`onFailure`を説明していません。`check:feedback`に 600 秒を超えて時間がかかる repo では、`check:feedback`を速くするか、`.rein/config.json`に`"commitHook": false`を書きます。
 
 agy では、同じスクリプトが`run_command`の前の`PreToolUse`と後の`PostToolUse`で動きます。session は入力の`conversationId`で見分けます。agy 1.5.26 で確かめた、Claude Code と Codex との違いは次のとおりです。
 
@@ -473,9 +476,11 @@ agy では、同じスクリプトが`run_command`の前の`PreToolUse`と後の
 - `run_command`の後の hook より後に、コマンドの結果を置き換える別の hook が走ると、rein の失敗の文は消えます
 - `run_command`のほかの道具が作った commit は検査しません
 
-hook を切るには、`.rein.json`に`"commitHook": false`を書きます。repo に commit されるので、チームの全員で揃います。
+hook を切るには、`.rein/config.json`に`"commitHook": false`を書きます。repo に commit されるので、チームの全員で揃います。
 
 ## 更新する
+
+**プラグインを更新する前に、設定の移行手順を確認してください。** 更新後の commit hook は、`.rein.json` だけがあるパッケージでは通知なしに検査を省きます。CLI とプラグインの両方を更新し、設定を `.rein/config.json` に移してから、次のコミットの前に対象パッケージで `check:feedback` を実行してください。
 
 バージョンごとの変更と、更新のときに確認する点は[変更履歴](CHANGELOG.md)にあります。
 
@@ -504,7 +509,9 @@ agy plugin install ./rein
 
 [CLI の導入方法](#cli-を用意する)に合わせて、開発依存のコミット指定と lockfile、または共有 checkout を更新します。プラグインの更新は別に行います。
 
-対象 package で `rein setup apply --update --repo "$PWD"` を実行すると、ファイルを変更せずに package scripts の差分を確認できます。必要な変更を反映し、`rein setup verify --repo "$PWD"` で実行先を確認してください。手元と CI では同じコミットと lockfile を使います。
+旧形式を使っている場合は、対象 package で `.rein/` を作り、`.rein.json` を `.rein/config.json` に移します。旧版の `.rein-records/` はそのまま残せます。依存記録は次の検査で再生成されます。過去の mutation レポートを比較する場合は、`--compare` に旧レポートのパスを指定します。
+
+対象 package で `rein setup apply --update --repo "$PWD"` を実行すると、ファイルを変更せずに package scripts と `.rein/.gitignore` の差分を確認できます。必要な変更を反映し、`rein setup verify --repo "$PWD"` で実行先を確認してください。手元と CI では同じコミットと lockfile を使います。
 
 ## 開発
 

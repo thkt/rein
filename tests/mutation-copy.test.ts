@@ -102,10 +102,11 @@ for (const { name, baselineThenMutatedThenConfirming } of cases) {
 async function cancelledAfter(results: (typeof passed)[]) {
   const repo = realpathSync(mkdtempSync(join(tmpdir(), 'rein-copy-cancel-')));
   try {
+    mkdirSync(join(repo, '.rein'));
     mkdirSync(join(repo, 'src'));
     writeFileSync(join(repo, 'src/a.ts'), 'export const a = 1;\n');
     writeFileSync(
-      join(repo, '.rein.json'),
+      join(repo, '.rein/config.json'),
       JSON.stringify({ runner: 'bun', testGlobs: ['tests/*.test.ts'] }),
     );
     git(repo, 'init', '--quiet');
@@ -150,7 +151,7 @@ test('通常版と故障版のprepareとテストが書き換えた依存を次�
     'package.json': '{"workspaces":["packages/*"]}',
     'packages/lib/package.json': '{}',
     'src.ts': 'export const value = 1;',
-    '.rein.json': JSON.stringify({
+    '.rein/config.json': JSON.stringify({
       runner: 'bun',
       testGlobs: ['*.test.ts'],
       prepare: [process.execPath, 'prepare.ts'],
@@ -265,9 +266,9 @@ test('mutationではキャッシュなしの依存を使って検出した故障
   const source = 'export const value = 1;';
   await fixture(
     {
-      '.gitignore': 'node_modules/\n.rein-records/\n',
+      '.gitignore': 'node_modules/\n.rein/records/\n',
       'package.json': '{}',
-      '.rein.json': '{"runner":"bun","testGlobs":["*.test.ts"]}',
+      '.rein/config.json': '{"runner":"bun","testGlobs":["*.test.ts"]}',
       'src.ts': source,
       'value.test.ts': `import {test,expect} from 'bun:test';
 import {existsSync,readFileSync} from 'node:fs';
@@ -319,7 +320,7 @@ test('写しで失敗または取消が起きたら一時ディレクトリを�
 test('reviewのテスト中に取り消すと次の故障へ進まず写しを片付ける', async () => {
   await fixture(
     {
-      '.rein.json': '{"runner":"bun","testGlobs":["*.test.ts"]}',
+      '.rein/config.json': '{"runner":"bun","testGlobs":["*.test.ts"]}',
       'src.ts': 'export const value = 1;',
       'plan.json': JSON.stringify({
         test: ['cancel.test.ts'],

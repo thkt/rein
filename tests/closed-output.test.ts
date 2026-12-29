@@ -27,7 +27,7 @@ async function affectedExitCode(f: Fixture, executable: string) {
 const vitestFiles = {
   ...files,
   '.gitignore': 'node_modules\n',
-  '.rein.json': JSON.stringify(vitestConfig(config)),
+  '.rein/config.json': JSON.stringify(vitestConfig(config)),
   'test/a.test.ts': `${vitestHeader}import { value } from '../src/input.ts';
 test('a', () => expect(value).toBeGreaterThan(0));
 `,

@@ -98,7 +98,7 @@ test('improve start speedは作業中の差分を保ち、GitHubを使わず計�
     expect(await gh.calls()).toEqual([]);
     const startSpeed = () => expectFailure(improve(f, ['start', 'speed'], gh.env)).stderr;
     const configure = (options: Partial<typeof config> & { mutation?: boolean }) =>
-      writeFile(join(f.repo, '.rein.json'), JSON.stringify({ ...config, ...options }));
+      writeFile(join(f.repo, '.rein/config.json'), JSON.stringify({ ...config, ...options }));
     await configure({ runner: 'vitest', bunArgs: [] });
     expect(startSpeed()).toContain('Bunの--explain');
     await configure({ mutation: false });
@@ -233,7 +233,7 @@ test('speedは未計測と準備失敗を採用せず、依存先が変わった
       faults: [{ group: 'heldOut', status: 'incomparable' }],
     });
     expect(await readFile(target, 'utf8')).toBe(before);
-    const configFile = join(f.repo, '.rein.json');
+    const configFile = join(f.repo, '.rein/config.json');
     await writeFile(
       configFile,
       JSON.stringify({

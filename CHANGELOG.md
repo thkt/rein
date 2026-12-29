@@ -24,6 +24,14 @@
 
 - CLI を共有 checkout または Git のコミットに固定した開発依存から実行できます。手元と CI の設定は[更新手順](README.md#更新する)を確認してください。
 
+### .rein/config.json
+
+設定を `.rein/config.json` に、依存記録を `.rein/records/` に、mutation の実行設定とレポートを `.rein/mutator/` に移しました。`@mizchi/mutator` のプロセス記録は引き続き `.mutator/` に残ります。
+
+更新後の commit hook は旧設定を読みません。`.rein.json` だけがあるパッケージでは、`.rein/config.json` に移行するまで通知なしに検査を省きます。
+
+対象 package に `.rein/` を作り、`.rein.json` または `.feedback-loop.json` を `.rein/config.json` に移してください。旧名の設定で `assurance` がオブジェクトの配列なら、パスの配列に直します。[更新手順](README.md#更新する)に従って `.rein/.gitignore` と scripts を確認してください。依存記録は再生成されます。以前のレポートは元の場所に残ります。
+
 ## 0.9.0
 
 ### 更新のときに確認する点

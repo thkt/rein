@@ -39,7 +39,7 @@ const selectionConfig = {
 
 const selection = {
   ...files,
-  '.rein.json': JSON.stringify(selectionConfig),
+  '.rein/config.json': JSON.stringify(selectionConfig),
   'data/value.json': '{"value":1}\n',
   'src/imported.ts': 'export const value = 1;\n',
   'test/a.test.ts': `${header}import { value } from '../src/imported.ts';
@@ -119,7 +119,7 @@ for (const { name, base, gitStepsAfterWorkCommit } of [
 ]) {
   test(`${name}を比較元にコミット済み変更の関連テストを選ぶ`, async () => {
     await installedFixture(
-      { ...selection, '.rein.json': JSON.stringify({ ...selectionConfig, base }) },
+      { ...selection, '.rein/config.json': JSON.stringify({ ...selectionConfig, base }) },
       async (f) => {
         git(f.repo, 'checkout', '-b', 'work');
         await writeFile(join(f.repo, 'src/imported.ts'), 'export const value = 2;\n');
@@ -142,7 +142,7 @@ for (const { name, base, gitStepsAfterWorkCommit } of [
 test('比較元が作業の変更を取り込むと、変更なしとして止まる', async () => {
   const followingOriginHeadWithoutBase = {
     ...selection,
-    '.rein.json': JSON.stringify({ ...selectionConfig, base: undefined }),
+    '.rein/config.json': JSON.stringify({ ...selectionConfig, base: undefined }),
   };
   await installedFixture(followingOriginHeadWithoutBase, async (f) => {
     git(f.repo, 'checkout', '-b', 'work');
@@ -167,7 +167,7 @@ for (const { name, base, gitStepsOnWorkBranch, diagnostic } of [
     base: undefined,
     gitStepsOnWorkBranch: [['branch', '-D', 'main']],
     diagnostic:
-      '比較元を決められません（origin/HEADがなく、mainもmasterもありません）。差分を取る比較元を、.rein.jsonのbase（例: "main"）で決めてください',
+      '比較元を決められません（origin/HEADがなく、mainもmasterもありません）。差分を取る比較元を、.rein/config.jsonのbase（例: "main"）で決めてください',
   },
   {
     name: 'originのあるrepoで比較元を決められなければ、baseの指定とorigin/HEADの設定を示す',
@@ -177,13 +177,13 @@ for (const { name, base, gitStepsOnWorkBranch, diagnostic } of [
       ['remote', 'add', 'origin', 'https://example.invalid/repo.git'],
     ],
     diagnostic:
-      '比較元を決められません（origin/HEADがなく、mainもmasterもありません）。差分を取る比較元を、.rein.jsonのbase（例: "origin/main"）か、git remote set-head origin --autoで決めてください',
+      '比較元を決められません（origin/HEADがなく、mainもmasterもありません）。差分を取る比較元を、.rein/config.jsonのbase（例: "origin/main"）か、git remote set-head origin --autoで決めてください',
   },
   {
     name: 'baseに指定した参照がなければ、読めない参照を示す',
     base: 'origin/main',
     gitStepsOnWorkBranch: [],
-    diagnostic: '.rein.jsonのbaseをGitのcommitとして読めません: origin/main',
+    diagnostic: '.rein/config.jsonのbaseをGitのcommitとして読めません: origin/main',
   },
   {
     name: 'リモートで既定のブランチを改名した後のfetch --pruneでorigin/HEADの指す先が消えていれば、origin/HEADの設定を示す',
@@ -193,12 +193,12 @@ for (const { name, base, gitStepsOnWorkBranch, diagnostic } of [
       ['symbolic-ref', 'refs/remotes/origin/HEAD', 'refs/remotes/origin/gone'],
     ],
     diagnostic:
-      '比較元を決められません（origin/HEADの指す先のorigin/goneがありません）。差分を取る比較元を、.rein.jsonのbase（例: "origin/main"）か、git remote set-head origin --autoで決めてください',
+      '比較元を決められません（origin/HEADの指す先のorigin/goneがありません）。差分を取る比較元を、.rein/config.jsonのbase（例: "origin/main"）か、git remote set-head origin --autoで決めてください',
   },
 ]) {
   test(`${name}。収集の前に止まる`, async () => {
     await installedFixture(
-      { ...selection, '.rein.json': JSON.stringify({ ...config, base }) },
+      { ...selection, '.rein/config.json': JSON.stringify({ ...config, base }) },
       async (f) => {
         git(f.repo, 'checkout', '-b', 'work');
         for (const args of gitStepsOnWorkBranch) {
@@ -321,7 +321,7 @@ test('check:affectedはヘルプと未対応のオプションで収集、prepar
   await installedFixture(
     {
       ...files,
-      '.rein.json': JSON.stringify({
+      '.rein/config.json': JSON.stringify({
         ...config,
         prepare: [process.execPath, 'scripts/prepare.ts'],
       }),
@@ -457,7 +457,7 @@ test('分岐点以降のcommit・未commit・未追跡を選び、mainだけが�
   await installedFixture(
     {
       ...files,
-      '.rein.json': JSON.stringify({
+      '.rein/config.json': JSON.stringify({
         ...config,
         dependencies: [{ inputs: ['untracked.json'], tests: ['test/b.test.ts'] }],
       }),

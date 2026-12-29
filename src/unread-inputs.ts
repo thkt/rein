@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { classification } from './classification.ts';
 import type { Run } from './command.ts';
-import { matchesAny, mutantsRecordFile, readConfig } from './config.ts';
+import { configName, ignoreName, matchesAny, mutantsRecordFile, readConfig } from './config.ts';
 import { gitText } from './git.ts';
 import { lockfileNames } from './lockfiles.ts';
 import { assertObject, errorMessage, existingText } from './values.ts';
@@ -22,7 +22,8 @@ export async function unreadInputs(root: string, run: Run) {
     ...all,
     'package.json',
     'tsconfig.json',
-    '.rein.json',
+    configName,
+    ignoreName,
     mutantsRecordFile,
     ...lockfileNames,
   ]);

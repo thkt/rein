@@ -21,7 +21,7 @@ const ancestorLockfile = '../bun.lock';
 const globals = [
   'package.json',
   'tsconfig.json',
-  '.rein.json',
+  '.rein/config.json',
   'bun.lock',
   'package-lock.json',
   'pnpm-lock.yaml',

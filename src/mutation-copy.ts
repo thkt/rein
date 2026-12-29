@@ -1,12 +1,12 @@
 import { mutationResult, controlResult } from './mutation-judgment.ts';
 import assert from 'node:assert/strict';
-import { mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
-import { dirname, join } from 'node:path';
+import { readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
 import { failedBunFiles } from './bun-report.ts';
 import type { Run } from './command.ts';
 import type { FeedbackConfig } from './config.ts';
-import { recordsDirectory } from './records.ts';
+import { outputDirectory, mutatorDirectoryName } from './installed.ts';
 import { errorMessage, optionalObject, optionValues, tryRead } from './values.ts';
 import { failedVitestFiles } from './vitest-report.ts';
 import { vitestPackage } from './vitest-package.ts';
@@ -210,7 +210,7 @@ export async function judgeInCopy(request: CopyRequest): Promise<CopyJudgment> {
       return { ...result, seconds: (performance.now() - started) / 1000 };
     };
 
-    const baselineFile = join(recordsDirectory(root), 'mutator', 'copy-baseline.json');
+    const baselineFile = join(outputDirectory(root, mutatorDirectoryName), 'copy-baseline.json');
     const expected = {
       head: commit,
       prepare: config.prepare,
@@ -237,7 +237,6 @@ export async function judgeInCopy(request: CopyRequest): Promise<CopyJudgment> {
         }
         return baseline.seconds;
       });
-      mkdirSync(dirname(baselineFile), { recursive: true });
       const temporary = `${baselineFile}.${process.pid}.tmp`;
       writeFileSync(temporary, `${JSON.stringify({ ...expected, seconds })}\n`);
       renameSync(temporary, baselineFile);

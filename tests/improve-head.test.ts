@@ -250,7 +250,7 @@ test.each(headCases)(
       {
         ...files,
         '.gitignore': 'node_modules\n',
-        '.rein.json': JSON.stringify({ ...config, collect: undefined }),
+        '.rein/config.json': JSON.stringify({ ...config, collect: undefined }),
         [module]: headSource,
         [a]: broken ? headA + "test('old',()=>expect(small(4)).toBe(true));\n" : headA,
         [bTest]: before,

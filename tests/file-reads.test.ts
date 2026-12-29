@@ -20,7 +20,7 @@ useDefaultTimeout();
 
 const base = {
   'package.json': files['package.json'],
-  '.rein.json': JSON.stringify({
+  '.rein/config.json': JSON.stringify({
     ...config,
     testGlobs: ['test/*.test.ts', 'test/*.test.tsx'],
   }),

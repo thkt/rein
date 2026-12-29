@@ -21,7 +21,7 @@ useDefaultTimeout();
 
 const base = {
   'package.json': files['package.json'],
-  '.rein.json': files['.rein.json'],
+  '.rein/config.json': files['.rein/config.json'],
   'scripts/collect.ts': files['scripts/collect.ts'],
 };
 
@@ -241,7 +241,7 @@ test('qualityがassuranceのテストファイルをimportしていても成功�
   await installedFixture(
     {
       ...base,
-      '.rein.json': JSON.stringify({
+      '.rein/config.json': JSON.stringify({
         ...config,
         assurance: ['test/assurance.test.ts'],
       }),
@@ -293,7 +293,7 @@ test('名前がテストの規則に合わないテストファイルも、依�
   await installedFixture(
     {
       ...base,
-      '.rein.json': JSON.stringify({ ...config, testGlobs: ['checks/*.ts'] }),
+      '.rein/config.json': JSON.stringify({ ...config, testGlobs: ['checks/*.ts'] }),
       'scripts/collect.ts':
         "import { readdirSync } from 'node:fs'; console.log(JSON.stringify(readdirSync('checks').map(p => 'checks/' + p)));\n",
       'src/input.ts': 'export const value = 1;\n',
@@ -342,7 +342,7 @@ test('空白を含むパスのrepoでも共有の記録器で依存を保存す�
       installed(f);
       await writeFile(join(repo, 'seed.txt'), 'seed\n');
       expectSuccess(run(f, ['run', 'check:affected']));
-      expect(await Bun.file(join(repo, '.rein-records/records.json')).text()).toContain(
+      expect(await Bun.file(join(repo, '.rein/records/records.json')).text()).toContain(
         'test/a.test.ts',
       );
     },

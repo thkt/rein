@@ -178,13 +178,13 @@ test('Node.jsで起動すると、必要なバージョンと現在のバージ�
 });
 
 test('applyの案内だけで導入し、check:feedbackで失敗と修正を確認できる', async () => {
-  const { '.rein.json': _config, ...initial } = files;
+  const { '.rein/config.json': _config, ...initial } = files;
   await fixture(initial, async (f) => {
     const missing = expectFailure(run(f, [setup, 'apply', '--repo', f.repo]));
     const feedback = /--feedback-command '([^']+)'/.exec(missing.stderr)?.[1];
     assert(feedback !== undefined, missing.stderr);
     const result = expectFailure(applyFeedback(f, feedback));
-    expect(result.output).toContain('.rein.json');
+    expect(result.output).toContain('.rein/config.json');
     expect(result.output).not.toContain('ENOENT');
     expect(git(f.repo, 'status', '--porcelain')).toBe('');
     const example = result.output.split('\n').find((line) => line.startsWith('{'));
@@ -194,7 +194,7 @@ test('applyの案内だけで導入し、check:feedbackで失敗と修正を確�
       testGlobs: ['**/*.test.ts'],
       mutation: false,
     });
-    await writeFile(join(f.repo, '.rein.json'), example);
+    await Bun.write(join(f.repo, '.rein/config.json'), example);
     expectSuccess(applyFeedback(f, feedback));
     const classified = expectSuccess(run(f, ['run', 'check:classification', '--json']));
     expect(JSON.parse(classified.stdout)).toMatchObject({
@@ -279,7 +279,7 @@ const builtinFiles = {
     scripts: { check: 'bun test ./test' },
     devDependencies: { '@mizchi/mutator': mutatorVersion },
   }),
-  '.rein.json': JSON.stringify(builtinConfig),
+  '.rein/config.json': JSON.stringify(builtinConfig),
   'test/a.test.ts': passing,
   'test/nested/b.test.ts': passing,
   'test/helper.ts': 'export const helper = 1;\n',
@@ -309,7 +309,7 @@ for (const { testGlobs, expected, candidateCount } of [
     await fixture(
       {
         ...builtinFiles,
-        '.rein.json': JSON.stringify({ ...builtinConfig, testGlobs }),
+        '.rein/config.json': JSON.stringify({ ...builtinConfig, testGlobs }),
         'test/nested/f_spec.ts': passing,
       },
       async (f) => {
@@ -335,7 +335,7 @@ test('collectを省略すると、4つの名前と8つの拡張子のテスト�
   await fixture(
     {
       'package.json': builtinFiles['package.json'],
-      '.rein.json': JSON.stringify({
+      '.rein/config.json': JSON.stringify({
         ...builtinConfig,
         testGlobs: ['test/*.test.*', 'test/*_test.*', 'test/*.spec.*', 'test/*_spec.*'],
       }),
@@ -369,7 +369,7 @@ test('collectを省略すると、testGlobsに合わない名前のテストも�
     const result = run(f, ['run', 'check:classification']);
     expect(result.code, result.output).toBe(1);
     expect(result.stderr).toContain(
-      'rein未完了: 通常収集とtestGlobsの集合が一致しません\n収集にあってtestGlobsに当たらない: ["test/nested/f_spec.ts"]\n直し方: 上のパスがテストなら、.rein.jsonのtestGlobsへ、そのパスに当たるglobを足してください。globに当たるテストは、同じファイルのassuranceへ登録しなければqualityになります。テストでなければ、拡張子の前が.test・_test・.spec・_specにならない名前へ変えてください\n',
+      'rein未完了: 通常収集とtestGlobsの集合が一致しません\n収集にあってtestGlobsに当たらない: ["test/nested/f_spec.ts"]\n直し方: 上のパスがテストなら、.rein/config.jsonのtestGlobsへ、そのパスに当たるglobを足してください。globに当たるテストは、同じファイルのassuranceへ登録しなければqualityになります。テストでなければ、拡張子の前が.test・_test・.spec・_specにならない名前へ変えてください\n',
     );
   });
 });

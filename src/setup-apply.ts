@@ -1,3 +1,4 @@
+import { setupReinIgnore } from './installed.ts';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { writeFileSync, existsSync } from 'node:fs';
@@ -86,7 +87,7 @@ function needsMutator(config: FeedbackConfig, inspected: ManagedInspection) {
   const different = declared.find((version) => version !== undefined && version !== mutatorVersion);
   assert(
     different === undefined,
-    `既存のバージョンを置換しません: ${mutator}=${different}。${mutatorVersion}にそろえるか、.rein.jsonのmutationをfalseにしてください`,
+    `既存のバージョンを置換しません: ${mutator}=${different}。${mutatorVersion}にそろえるか、.rein/config.jsonのmutationをfalseにしてください`,
   );
   return declared.every((version) => version === undefined);
 }
@@ -109,7 +110,9 @@ export function reconcileCommands(
       );
     } else {
       const optOut =
-        name === 'mutation' ? '。.rein.jsonのmutationをfalseにすると、mutationを接続しません' : '';
+        name === 'mutation'
+          ? '。.rein/config.jsonのmutationをfalseにすると、mutationを接続しません'
+          : '';
       assert(current === undefined, `既存コマンドと衝突しています: ${name}${optOut}`);
     }
   }
@@ -149,7 +152,7 @@ export async function apply(
   const config = readConfig(root);
   assert(
     !(config.runner === 'bun' && config.mutation && bunfigHasUnsupportedMutationSettings(root)),
-    'bunfig.tomlが[install]と[lint]以外の設定を持つため、mutationを接続できません。テストが頼るpreloadは、bunfig.tomlの[test]から.rein.jsonのbunArgsへ、--preload=./<根からの相対パス>の形で移してください。移せなければ、.rein.jsonのmutationをfalseにしてください',
+    'bunfig.tomlが[install]と[lint]以外の設定を持つため、mutationを接続できません。テストが頼るpreloadは、bunfig.tomlの[test]から.rein/config.jsonのbunArgsへ、--preload=./<根からの相対パス>の形で移してください。移せなければ、.rein/config.jsonのmutationをfalseにしてください',
   );
   const run = commandRunner(retryCommand);
   await classification(root, config, run);
@@ -163,6 +166,7 @@ export async function apply(
   if (JSON.stringify(nextPackage) !== JSON.stringify(current.pkg)) {
     writeFileSync(join(root, 'package.json'), `${JSON.stringify(nextPackage, null, 2)}\n`);
   }
+  setupReinIgnore(root, false);
   console.log(JSON.stringify({ scripts: commands }));
 
   console.log('package scriptsを設定しました');

@@ -195,7 +195,9 @@ test('applyは既存のscript・設定・ローカル差分を保ち、接続し
         'check:feedback': 'bun scripts/probe.ts && bun run check:affected',
       },
     });
-    expect(await readFile(join(f.repo, '.rein.json'), 'utf8')).toBe(files['.rein.json']);
+    expect(await readFile(join(f.repo, '.rein/config.json'), 'utf8')).toBe(
+      files['.rein/config.json'],
+    );
     const classified = expectSuccess(run(f, ['run', 'check:classification', '--json']));
     expect(JSON.parse(classified.stdout)).toEqual(cliClassification);
     await writeFile(join(f.repo, 'src/input.ts'), 'export const value = 2;\n');
@@ -699,12 +701,12 @@ test('導入後のdevDependenciesが指定した固定バージョンと違え�
 });
 
 test('設定がないときはapplyも更新も変更前に止まる', async () => {
-  const { '.rein.json': _config, ...rest } = files;
+  const { '.rein/config.json': _config, ...rest } = files;
   await fixture(rest, async (f) => {
     const before = await snapshot(f.repo);
     for (const args of [['--update'], ['--feedback-command', 'bun run check:affected']]) {
       const result = expectFailure(run(f, [setup, 'apply', ...args, '--repo', f.repo]));
-      expect(result.output).toContain('.rein.jsonがありません');
+      expect(result.output).toContain('.rein/config.jsonがありません');
     }
     expect(await snapshot(f.repo)).toEqual(before);
   });
@@ -800,7 +802,7 @@ test('共有CLIは対象のlintと型検査を順に実行し、失敗したら�
     {
       ...files,
       'package.json': JSON.stringify(pkg),
-      '.rein.json': JSON.stringify({ ...config, mutation: false }),
+      '.rein/config.json': JSON.stringify({ ...config, mutation: false }),
       'scripts/lint.ts': "console.log('PROJECT_LINT'); if(process.env.BAD_LINT) process.exit(1);",
       'scripts/types.ts':
         "console.log('PROJECT_TYPES'); if(process.env.BAD_TYPES) process.exit(1);",

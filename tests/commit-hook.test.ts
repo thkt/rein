@@ -40,7 +40,7 @@ process.exit(Number(process.env.FEEDBACK_HOOK_EXIT ?? 0));
 function feedbackPackage(directory: string, config: Record<string, unknown> = {}) {
   const prefix = directory === '' ? '' : `${directory}/`;
   return {
-    [`${prefix}.rein.json`]: JSON.stringify({
+    [`${prefix}.rein/config.json`]: JSON.stringify({
       runner: 'bun',
       testGlobs: ['tests/*.test.ts'],
       ...config,
@@ -295,7 +295,7 @@ test('変更がある場合だけ検査し、commitHookを明示的にfalseに�
       ran: [f.repo],
     });
     for (const commitHook of [false, true, 'false']) {
-      await writeFile(join(f.repo, '.rein.json'), JSON.stringify({ commitHook }));
+      await writeFile(join(f.repo, '.rein/config.json'), JSON.stringify({ commitHook }));
       expect(runHook(f, 'git commit -m x'), JSON.stringify(commitHook)).toEqual(
         commitHook === false ? noChecks : { code: 0, stdout: '', stderr: '', ran: [f.repo] },
       );
@@ -303,21 +303,21 @@ test('変更がある場合だけ検査し、commitHookを明示的にfalseに�
   });
 });
 
-test('.rein.jsonが無いrepoでは、check:feedbackを実行しない', async () => {
-  const { '.rein.json': _, ...files } = feedbackPackage('');
+test('.rein/config.jsonが無いrepoでは、check:feedbackを実行しない', async () => {
+  const { '.rein/config.json': _, ...files } = feedbackPackage('');
   await fixture(files, async (f) => {
     await change(f);
     expect(runHook(f, 'git commit -m x', { exit: 1 })).toEqual(noChecks);
-    await writeFile(join(f.repo, '.rein.json'), '{}');
+    await Bun.write(join(f.repo, '.rein/config.json'), '{}');
     expect(runHook(f, 'git commit -m x').ran).toEqual([f.repo]);
   });
 });
 
-test('package.jsonにcheck:feedbackのscriptが無いディレクトリの.rein.jsonは対象にしない', async () => {
+test('package.jsonにcheck:feedbackのscriptが無いディレクトリの.rein/config.jsonは対象にしない', async () => {
   await fixture(
     {
       ...feedbackPackage('pkg'),
-      'fixtures/sample/.rein.json': JSON.stringify({ runner: 'bun' }),
+      'fixtures/sample/.rein/config.json': JSON.stringify({ runner: 'bun' }),
       'fixtures/sample/package.json': JSON.stringify({ packageManager: 'bun@1.4.4' }),
     },
     async (f) => {
@@ -688,7 +688,7 @@ test('orphanブランチの初回commitで走査済みの履歴を報告しな�
 test('無効中にreflogの比較元が消えても手動検査を案内しない', async () => {
   await rootFixture(async (f) => {
     beforeBash(f);
-    writeFileSync(join(f.repo, '.rein.json'), JSON.stringify({ commitHook: false }));
+    writeFileSync(join(f.repo, '.rein/config.json'), JSON.stringify({ commitHook: false }));
     git(f.repo, 'reflog', 'expire', '--expire=now', '--all');
     commitChange(f);
     commitChange(f);
@@ -701,7 +701,7 @@ for (const state of ['削除', '無効化']) {
     await rootFixture(async (f) => {
       beforeBash(f);
       commitChange(f);
-      const path = join(f.repo, '.rein.json');
+      const path = join(f.repo, '.rein/config.json');
       const config = readFileSync(path);
       if (state === '削除') {
         rmSync(path);
@@ -985,8 +985,7 @@ test('commitの無いrepoで前の層を動かした後の最初のcommitを、�
   await rootFixture(async (f) => {
     const fresh = join(f.signalsOutsideRepo, 'fresh');
     for (const [name, body] of Object.entries(feedbackPackage(''))) {
-      mkdirSync(fresh, { recursive: true });
-      writeFileSync(join(fresh, name), body);
+      await Bun.write(join(fresh, name), body);
     }
     git(fresh, 'init', '-b', 'main');
     expect(beforeBash(f, unreadCommit, { cwd: fresh })).toEqual(noChecks);
@@ -1188,8 +1187,8 @@ test('入力にsession_idが無いとき、後ろの層は検査せず、前の�
   });
 });
 
-test('.rein.jsonが無いrepoでは、前の層と後ろの層はTMPDIRの下にファイルを作らない', async () => {
-  const { '.rein.json': _, ...files } = feedbackPackage('');
+test('.rein/config.jsonが無いrepoでは、前の層と後ろの層はTMPDIRの下にファイルを作らない', async () => {
+  const { '.rein/config.json': _, ...files } = feedbackPackage('');
   await fixture(files, async (f) => {
     expect(beforeBash(f)).toEqual(noChecks);
     commitChange(f);
@@ -1273,7 +1272,7 @@ test('事前か事後の一覧に不正なUTF-8の未追跡パスがあると成
       `#!/bin/sh
 if [ "$1" = ls-files ]; then
   case "$*" in
-    *".rein.json"*) ;;
+    *".rein/config.json"*) ;;
     *"--stage"*) printf '? bad-\\377\\000' ;;
     *) printf 'bad-\\377\\000' ;;
   esac
@@ -1317,7 +1316,7 @@ test('一覧を取得できなくても設定だけを探し、事前・事後�
       `#!/bin/sh
 if [ "$1" = ls-files ]; then
   case "$*" in
-    *".rein.json"*) ;;
+    *".rein/config.json"*) ;;
     *) exit 1 ;;
   esac
 fi
@@ -1341,8 +1340,8 @@ exec "${realGit}" "$@"
 
 test('未追跡の設定を拾い、名前の末尾だけが一致するファイルは除外する', async () => {
   await pairFixture(async (f) => {
-    git(f.repo, 'rm', '--cached', 'a/.rein.json');
-    git(f.repo, 'rm', 'b/.rein.json');
+    git(f.repo, 'rm', '--cached', 'a/.rein/config.json');
+    git(f.repo, 'rm', 'b/.rein/config.json');
     git(f.repo, 'commit', '-m', 'remove configs');
     await change(f, 'b/other.rein.json');
     await change(f, 'a/input');
@@ -1973,8 +1972,7 @@ test('改名の両端、削除、未追跡の入れ子を検査し、同名接�
       expect(runHook(f, 'git commit').ran).toEqual(committed);
       git(f.repo, 'commit', '-m', 'move');
       for (const [name, body] of Object.entries(feedbackPackage('new/nested'))) {
-        mkdirSync(dirname(join(f.repo, name)), { recursive: true });
-        writeFileSync(join(f.repo, name), body);
+        await Bun.write(join(f.repo, name), body);
       }
       expect(afterBash(f).ran).toEqual([
         ...committed.slice(0, 4),
@@ -2035,9 +2033,8 @@ for (const kind of ['通常ファイル', 'symlink']) {
       git(f.repo, 'commit', '-m', 'track app');
       rmSync(app);
       for (const name of ['app', 'app/q']) {
-        mkdirSync(join(f.repo, name));
         for (const [path, body] of Object.entries(feedbackPackage(name))) {
-          writeFileSync(join(f.repo, path), body);
+          await Bun.write(join(f.repo, path), body);
         }
       }
       const before = runHook(f, 'git commit').ran;
@@ -2237,7 +2234,7 @@ test('子への直接commitを拒否し、事前通過後に変わった内容�
 
 test('無効な子では直接commitも初見の事後イベントも検査・通知しない', async () => {
   await nestedFixture(async (home, app) => {
-    await writeFile(join(app.repo, '.rein.json'), '{"commitHook":false}');
+    await writeFile(join(app.repo, '.rein/config.json'), '{"commitHook":false}');
     const options = { session: firstSession, call: 'off', exit: 1 };
     const command = 'git -C repos/app commit';
     expect(runHook(home, command, options)).toEqual(noChecks);

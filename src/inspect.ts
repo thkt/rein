@@ -1,3 +1,4 @@
+import { configName } from './config.ts';
 import assert from 'node:assert/strict';
 import { existsSync, readdirSync, realpathSync } from 'node:fs';
 import { join, relative, sep } from 'node:path';
@@ -87,17 +88,20 @@ export function inspect(root: string, checkout?: string) {
   const top = checkout ?? gitRoot(root);
   const manager = detectPackageManager(root, top, pkg.packageManager);
   const inherited = manager.packageManager === null ? undefined : manager.inherited;
-  const configFiles = [...new Set([root, top])].flatMap((directory) =>
-    readdirSync(directory, { withFileTypes: true })
+  const configFiles = [...new Set([root, top])].flatMap((directory) => {
+    const paths = readdirSync(directory, { withFileTypes: true })
       .filter(
         (entry) =>
           entry.isFile() &&
-          /(?:config|lock|mise|bunfig|\.rein\.json|eslint|prettier|biome|oxlint|oxfmt|fallow)/.test(
-            entry.name,
-          ),
+          /(?:config|lock|mise|bunfig|eslint|prettier|biome|oxlint|oxfmt|fallow)/.test(entry.name),
       )
-      .map((entry) => relative(root, join(directory, entry.name))),
-  );
+      .map((entry) => relative(root, join(directory, entry.name)));
+    const config = join(directory, configName);
+    if (existsSync(config)) {
+      paths.push(relative(root, config));
+    }
+    return paths;
+  });
   const workflow = join(top, '.github/workflows');
   if (existsSync(workflow)) {
     configFiles.push(...readdirSync(workflow).map((name) => relative(root, join(workflow, name))));
